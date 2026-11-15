@@ -56,18 +56,20 @@ import java.util.regex.Pattern;
 @Component
 public class GdalDatasetReader {
     private final GisProcessingProperties properties;
+    private final GisStorageService storage;
     private final ControlledWorkspaceResolver sources;
     private final ObjectMapper json;
     private final GdalTileWorkerPool tileWorkers;
     private final GdalTileWorkerPool mapWorkers;
 
-    public GdalDatasetReader(GisProcessingProperties properties, ControlledWorkspaceResolver sources, ObjectMapper json,
+    public GdalDatasetReader(GisStorageService storage, GisProcessingProperties properties, ControlledWorkspaceResolver sources, ObjectMapper json,
                              GdalTileWorkerPool tileWorkers, org.ocean.admin.gis.config.VectorTileProperties limits) {
+        this.storage = storage;
         this.properties = properties;
         this.sources = sources;
         this.json = json;
         this.tileWorkers = tileWorkers;
-        this.mapWorkers = new GdalTileWorkerPool(properties, limits, json, 2);
+        this.mapWorkers = new GdalTileWorkerPool(storage, properties, limits, json, 2);
     }
 
     @jakarta.annotation.PreDestroy
@@ -78,12 +80,22 @@ public class GdalDatasetReader {
     /** 处理准备契约在提交和执行阶段共用，避免已知的输入问题进入切片队列。 */
     public record RasterPlan(String purpose, String targetCrs, List<Integer> bands,
                              List<Double> displayRange, double elevationScale, double elevationOffset,
-                             String resampling, boolean palette) { }
+                             String resampling, boolean palette) {
+        /** 自动亮度统计只针对数值颜色通道，透明度继续按满量程转换。 */
+        private boolean needsDisplayRange(JsonNode info) {
+            if (!"IMAGERY".equals(purpose) || palette || displayRange != null) return false;
+            int colors = bands.size() == 2 || bands.size() == 4 ? bands.size() - 1 : bands.size();
+            for (int index = 0; index < colors; index++) {
+                if (!"Byte".equals(info.path("bands").get(bands.get(index) - 1).path("type").asText())) return true;
+            }
+            return false;
+        }
+    }
 
     public static RasterPlan planRaster(JsonNode info, GisProcessingParameters parameters) {
         JsonNode sourceBands = info.path("bands");
         if (!sourceBands.isArray() || sourceBands.isEmpty())
-            throw new IllegalArgumentException("栅格资源缺少波段描述，请重新解析来源");
+            throw new IllegalArgumentException("栅格资源缺少波段描述，请在文件组中重新解析，完成后再次切片，无需重新上传");
         boolean terrain = parameters instanceof TerrainProcessingParameters;
         if (!terrain && !(parameters instanceof ImageryProcessingParameters))
             throw new IllegalArgumentException("栅格只能生成影像或地形输入");
@@ -111,8 +123,8 @@ public class GdalDatasetReader {
             }
         }
         if (selected == null) throw new IllegalArgumentException(terrain
-                ? "数据包含多个波段，无法自动确定高程内容，暂不能生成地形"
-                : "数据没有明确的颜色组合，暂不能自动生成影像");
+                ? "数据包含多个波段，请明确选择一个高程波段"
+                : "数据没有明确的颜色组合，请选择灰度波段或RGB波段组合");
         if (terrain && selected.size() != 1) throw new IllegalArgumentException("地形处理必须选择一个高程波段");
         for (int band : selected) {
             if (band > sourceBands.size()) throw new IllegalArgumentException("选择的波段不存在: " + band);
@@ -122,18 +134,16 @@ public class GdalDatasetReader {
         List<Double> range = selection == null ? null : selection.displayRange();
         boolean palette = selected.size() == 1
                 && "Palette".equals(sourceBands.get(selected.getFirst() - 1).path("colorInterpretation").asText());
-        if (!terrain && !palette && range == null && selected.stream().anyMatch(index ->
-                !"Byte".equals(sourceBands.get(index - 1).path("type").asText())))
-            throw new IllegalArgumentException("数据需要明确的显示数值范围，暂不能自动生成影像");
         double scale = 1;
         double offset = 0;
         if (terrain) {
             JsonNode band = sourceBands.get(selected.getFirst() - 1);
             String unit = band.path("unit").asText("").trim().toLowerCase(Locale.ROOT);
             if (selection != null && selection.elevationScale() != null) scale = selection.elevationScale();
-            else if (Set.of("m", "meter", "meters", "metre", "metres").contains(unit)) scale = 1;
+            // 地形输入未标注单位时按米解释，前端无需补填；已标注单位仍按实际含义换算。
+            else if (unit.isEmpty() || Set.of("m", "meter", "meters", "metre", "metres").contains(unit)) scale = 1;
             else if (Set.of("ft", "foot", "feet").contains(unit)) scale = 0.3048;
-            else throw new IllegalArgumentException("数据未明确高程单位，无法自动换算为米，暂不能生成地形");
+            else throw new IllegalArgumentException("不支持源数据标注的高程单位: " + unit);
             offset = band.path("offset").asDouble(0) * scale
                     + (selection == null || selection.elevationOffset() == null ? 0 : selection.elevationOffset());
             scale *= band.path("scale").asDouble(1);
@@ -184,10 +194,45 @@ public class GdalDatasetReader {
         return prepare(group, members, heartbeat, progress, false, null);
     }
 
-    /** 按任务中固定的用途生成引擎输入，源数据及所有原始波段保持不变。 */
+    /** 准备任务来源；自动影像先统计范围，由completeProcessing汇总后生成引擎输入。 */
     public ReadContext prepareProcessing(GisFileGroup group, List<GisFileMeta> members,
             GisProcessingParameters parameters, Runnable heartbeat, Consumer<ProgressStage> progress) {
         return prepare(group, members, heartbeat, progress, false, parameters);
+    }
+
+    /** 同一任务先汇总所有来源的有效数值范围，再统一转换，避免按文件拉伸产生接缝。 */
+    public void completeProcessing(List<ReadContext> contexts, Consumer<ProgressStage> progress) {
+        double minimum = Double.POSITIVE_INFINITY;
+        double maximum = Double.NEGATIVE_INFINITY;
+        for (ReadContext context : contexts) {
+            if (context.displayRange == null) continue;
+            minimum = Math.min(minimum, context.displayRange.get(0));
+            maximum = Math.max(maximum, context.displayRange.get(1));
+        }
+        List<Double> range = null;
+        if (Double.isFinite(minimum)) {
+            if (minimum == maximum) {
+                double padding = Math.max(1, Math.abs(minimum) * 0.01);
+                minimum -= padding;
+                maximum += padding;
+            }
+            if (!Double.isFinite(minimum) || !Double.isFinite(maximum) || !Double.isFinite(maximum - minimum))
+                throw new IllegalArgumentException("影像数值范围过大，无法自动转换为显示亮度");
+            range = List.of(minimum, maximum);
+        }
+        for (ReadContext context : contexts) {
+            if (context.processingRequest == null) continue;
+            context.verifySources();
+            ObjectNode request = context.processingRequest.deepCopy();
+            request.remove("operation");
+            if (range != null) request.set("automaticDisplayRange", json.valueToTree(range));
+            try {
+                readWithWorker(context, request, progress);
+                context.verifySources();
+                context.processingRequest = null;
+            } catch (ReaderException ex) { throw ex; }
+            catch (Exception ex) { throw failure("NATIVE_READ_FAILED", "自动影像转换失败: " + ex.getMessage()); }
+        }
     }
 
     /** 原始快照与制图转换独立执行，空层或无效制图数据也可留存供检查。 */
@@ -198,6 +243,24 @@ public class GdalDatasetReader {
 
     private ReadContext prepare(GisFileGroup group, List<GisFileMeta> members, Runnable heartbeat,
                                 Consumer<ProgressStage> progress, boolean snapshotOnly, GisProcessingParameters parameters) {
+        return prepare(group, members, heartbeat, progress, snapshotOnly, parameters, false);
+    }
+
+    /** 只准备受控成员及描述信息，预览不生成全幅标准化栅格。 */
+    public ReadContext preparePreview(GisFileGroup group, List<GisFileMeta> members) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+        var preparing = new java.util.concurrent.atomic.AtomicBoolean(true);
+        try {
+            return prepare(group, members, () -> {
+                if (Thread.currentThread().isInterrupted() || preparing.get() && System.nanoTime() > deadline)
+                    throw failure("PREVIEW_TIMEOUT", "预览来源准备超时，请检查文件大小与存储位置");
+            }, stage -> { }, false, null, true);
+        } finally { preparing.set(false); }
+    }
+
+    private ReadContext prepare(GisFileGroup group, List<GisFileMeta> members, Runnable heartbeat,
+                                Consumer<ProgressStage> progress, boolean snapshotOnly,
+                                GisProcessingParameters parameters, boolean previewOnly) {
         if (group == null || members == null || members.isEmpty()) throw failure("MISSING_GROUP", "文件组没有可读取成员");
         GisFileFormat format;
         try { format = GisFileFormat.valueOf(group.getFormat()); }
@@ -226,7 +289,7 @@ public class GdalDatasetReader {
             if (!zeroColumnMif && !extensions.containsAll(format.requiredExtensions())) throw failure("MISSING_REQUIRED_MEMBERS", "文件组缺少必要配套文件: " + format.requiredExtensions());
             context.verifySources();
             Path entryPath;
-            if (!snapshotOnly && format == GisFileFormat.GEOJSON && members.size() == 1) {
+            if (!snapshotOnly && !previewOnly && format == GisFileFormat.GEOJSON && members.size() == 1) {
                 entryPath = context.snapshots.getFirst().path();
             } else {
                 Path staged = context.directory().resolve("source");
@@ -278,7 +341,19 @@ public class GdalDatasetReader {
                 }
             }
             context.verifySources();
-            if (snapshotOnly) {
+            if (previewOnly) {
+                context.previewRequest = json.createObjectNode().put("operation", "PREVIEW")
+                        .put("input", entryPath.toString()).put("format", format.name());
+                context.previewRequest.set("options", options);
+                context.packageResult = context.preview(json.createObjectNode().put("action", "DESCRIBE"));
+                // 浏览器可直接显示的普通图片保留原始颜色、方向和GIF帧；大图使用有界渲染。
+                if (Set.of(GisFileFormat.PNG, GisFileFormat.JPG, GisFileFormat.GIF).contains(format)) {
+                    JsonNode layer = context.packageResult.path("layers").path(0);
+                    long pixels = layer.path("width").asLong() * layer.path("height").asLong();
+                    if (layer.isObject() && pixels > 0 && pixels <= 32_000_000 && Files.size(entryPath) <= 20 * 1024 * 1024)
+                        ((ObjectNode) layer).put("nativeImage", true);
+                }
+            } else if (snapshotOnly) {
                 ObjectNode request = json.createObjectNode().put("packageOperation", "SNAPSHOT")
                         .put("input", entryPath.toString()).put("format", format.name());
                 request.set("options", options);
@@ -332,7 +407,7 @@ public class GdalDatasetReader {
         try {
             request.put("version", properties.getGdalVersion());
             request.put("maxMetadataBytes", Math.max(properties.getGdalMaxMetadataBytes(), 16 * 1024 * 1024));
-            if (Set.of("QUERY", "TILE", "WINDOW").contains(
+            if (Set.of("QUERY", "TILE", "WINDOW", "SOURCE_PREVIEW").contains(
                     request.path("packageOperation").asText())) {
                 context.timeout = Duration.ofSeconds(30);
             }
@@ -353,7 +428,6 @@ public class GdalDatasetReader {
     /** 主进程只传递受控文件组参数，不在服务 JVM 中加载 JNI。 */
     private void prepareWithWorker(ReadContext context, GisFileFormat format, Path input, String sourceName,
                                    JsonNode options, GisProcessingParameters parameters, Consumer<ProgressStage> progress) throws Exception {
-        Path directory = context.directory();
         ObjectNode request = json.createObjectNode();
         request.put("format", format.name());
         request.put("input", input.toString());
@@ -362,9 +436,19 @@ public class GdalDatasetReader {
         if (parameters != null) {
             request.put("processingType", parameters.processingType().name());
             request.set("parameters", json.valueToTree(parameters));
+            if (parameters instanceof ImageryProcessingParameters
+                    && (parameters.raster() == null || parameters.raster().displayRange() == null)) {
+                request.put("operation", "RASTER_STATISTICS");
+                context.processingRequest = request;
+            }
         }
         request.put("version", properties.getGdalVersion());
         request.put("maxMetadataBytes", properties.getGdalMaxMetadataBytes());
+        readWithWorker(context, request, progress);
+    }
+
+    private void readWithWorker(ReadContext context, ObjectNode request, Consumer<ProgressStage> progress) throws Exception {
+        Path directory = context.directory();
         Path requestFile = directory.resolve("request.json");
         json.writeValue(requestFile.toFile(), request);
         run(context, workerCommand(requestFile), progress);
@@ -377,6 +461,17 @@ public class GdalDatasetReader {
                 error.path("message").asString("GDAL Java 读取失败"));
         if (!result.path("vectors").isArray() || !result.path("rasters").isArray())
             throw failure("INVALID_NATIVE_METADATA", "GDAL 工作进程结果结构无效");
+        if ("RASTER_STATISTICS".equals(request.path("operation").asText())) {
+            JsonNode range = result.path("displayRange");
+            if (!range.isMissingNode()) {
+                if (!range.isArray() || range.size() != 2 || !range.get(0).isNumber() || !range.get(1).isNumber()
+                        || !Double.isFinite(range.get(0).asDouble()) || !Double.isFinite(range.get(1).asDouble())
+                        || range.get(0).asDouble() > range.get(1).asDouble())
+                    throw failure("INVALID_NATIVE_METADATA", "自动显示范围统计无效");
+                context.displayRange = List.of(range.get(0).asDouble(), range.get(1).asDouble());
+            }
+            return;
+        }
         for (JsonNode source : result.path("vectors")) {
             context.vectors.add(new VectorSource(source.path("key").asString(), source.path("name").asString(),
                     resultPath(directory, source), source.path("sourceCrs").asString(null), source.get("sourceExtent"), source.get("metadata")));
@@ -630,6 +725,9 @@ public class GdalDatasetReader {
         private JsonNode packageResult;
         private Duration timeout;
         private Path packageOutput;
+        private ObjectNode previewRequest;
+        private ObjectNode processingRequest;
+        private List<Double> displayRange;
 
         private ReadContext(Runnable heartbeat) { this.heartbeat = heartbeat; }
         public List<VectorSource> vectors() { return List.copyOf(vectors); }
@@ -637,9 +735,49 @@ public class GdalDatasetReader {
         public JsonNode packageResult() { return packageResult; }
         public Path snapshotPath() throws IOException { return directory().resolve("snapshot.gpkg"); }
 
+        /** 同一预览会话串行访问请求文件，调用者负责会话锁及全局并发限制。 */
+        public JsonNode preview(ObjectNode parameters) throws IOException {
+            if (previewRequest == null) throw new IllegalStateException("不是预览读取上下文");
+            verifySources();
+            ObjectNode request = previewRequest.deepCopy();
+            request.set("preview", parameters);
+            request.put("version", properties.getGdalVersion());
+            request.put("maxMetadataBytes", properties.getGdalMaxMetadataBytes());
+            timeout = Duration.ofSeconds(30);
+            Path requestFile = directory().resolve("request.json");
+            json.writeValue(requestFile.toFile(), request);
+            try { run(this, workerCommand(requestFile), stage -> { }); }
+            catch (ReaderException ex) { throw ex; }
+            catch (Exception ex) { throw failure("PREVIEW_FAILED", "预览工作进程读取失败: " + ex.getMessage()); }
+            Path resultFile = directory().resolve("result.json");
+            if (!Files.isRegularFile(resultFile) || Files.size(resultFile) > 8 * 1024 * 1024)
+                throw failure("PREVIEW_LIMIT", "预览描述超过读取限额");
+            JsonNode result = json.readTree(resultFile.toFile());
+            if (result.has("error")) throw failure("PREVIEW_FAILED", result.path("error").path("message").asText());
+            verifySources();
+            return result;
+        }
+
+        public byte[] previewImage() throws IOException {
+            Path output = directory().resolve("preview.png");
+            if (!Files.isRegularFile(output) || Files.size(output) > 20 * 1024 * 1024)
+                throw failure("PREVIEW_LIMIT", "预览图像缺失或超过限额");
+            return Files.readAllBytes(output);
+        }
+
+        public byte[] previewOriginalImage() throws IOException {
+            if (previewRequest == null || !Set.of("PNG", "JPG", "GIF").contains(previewRequest.path("format").asText()))
+                throw new IllegalStateException("该文件不支持浏览器原生图片查看");
+            verifySources();
+            Path input = Path.of(previewRequest.path("input").asText()).toAbsolutePath().normalize();
+            if (!input.startsWith(directory().resolve("source")) || Files.size(input) > 20 * 1024 * 1024)
+                throw failure("PREVIEW_LIMIT", "图片超过直接查看限额");
+            return Files.readAllBytes(input);
+        }
+
         private Path directory() throws IOException {
             if (directory == null) {
-                Path root = Path.of(properties.getBasePath()).toAbsolutePath().normalize().resolve("native-read");
+                Path root = storage.resolveKey("runtime/native-read");
                 Files.createDirectories(root);
                 directory = Files.createTempDirectory(root, "group-");
             }
@@ -759,6 +897,9 @@ public class GdalDatasetReader {
         private final int metadataLimit;
         private final ObjectNode result;
         private final Consumer<ProgressStage> progress;
+        private boolean statisticsOnly;
+        private int selectedRasterCount;
+        private List<Double> automaticDisplayRange;
 
         private Worker(Path directory, int metadataLimit) {
             this.directory = directory; this.metadataLimit = metadataLimit;
@@ -854,6 +995,10 @@ public class GdalDatasetReader {
                     worker.writeResult(GeoPackageStore.executeNative(request, directory, mapper));
                     return;
                 }
+                if ("PREVIEW".equals(request.path("operation").asText())) {
+                    worker.writeResult(GdalPreviewRenderer.execute(request, directory, mapper));
+                    return;
+                }
                 GisFileFormat format = GisFileFormat.valueOf(request.path("format").asString());
                 Path input = Path.of(request.path("input").asString()).toAbsolutePath().normalize();
                 if (!input.startsWith(directory.resolve("source")) || !Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS))
@@ -871,6 +1016,10 @@ public class GdalDatasetReader {
                         case "" -> null;
                         default -> throw failure("INVALID_READ_OPTIONS", "栅格处理用途无效");
                     };
+                    worker.statisticsOnly = "RASTER_STATISTICS".equals(request.path("operation").asText());
+                    JsonNode range = request.path("automaticDisplayRange");
+                    if (range.isArray() && range.size() == 2)
+                        worker.automaticDisplayRange = List.of(range.get(0).asDouble(), range.get(1).asDouble());
                     worker.raster(input, request.path("sourceName").asString(), options, drivers, parameters);
                 }
                 worker.writeResult(worker.result);
@@ -938,6 +1087,7 @@ public class GdalDatasetReader {
         }
 
         private Dataset open(Path input, boolean vector, List<String> drivers, Vector<String> options) {
+            gdal.ErrorReset();
             Dataset source = gdal.OpenEx(input.toString(), gdalconstConstants.OF_READONLY | gdalconstConstants.OF_VERBOSE_ERROR
                     | (vector ? gdalconstConstants.OF_VECTOR : gdalconstConstants.OF_RASTER), new Vector<>(drivers), options);
             if (source == null) throw failure("NATIVE_READ_FAILED", "GDAL 无法只读打开文件组入口");
@@ -1092,6 +1242,9 @@ public class GdalDatasetReader {
                 boolean found = false;
                 JsonNode subdatasets = info.path("metadata").path("SUBDATASETS");
                 boolean hasSubdatasets = subdatasets.propertyNames().stream().anyMatch(field -> field.matches("SUBDATASET_[1-9][0-9]*_NAME"));
+                if (parameters != null && (parameters.raster() == null || parameters.raster().layerKeys() == null)
+                        && subdatasets.propertyNames().stream().filter(field -> field.matches("SUBDATASET_[1-9][0-9]*_NAME")).count() > 1)
+                    throw failure("INPUT_OPTIONS_REQUIRED", "数据包含多个栅格集合，请选择需要切片的集合");
                 if (source.GetRasterCount() > 0 && !hasSubdatasets) {
                     rasterDataset(source, info, "default", sourceName, options, parameters);
                     found = true;
@@ -1112,13 +1265,19 @@ public class GdalDatasetReader {
                     } finally { subset.delete(); }
                 }
                 if (!found) throw failure("EMPTY_RASTER", "数据源没有栅格集合");
-                if (result.path("rasters").isEmpty()) throw failure("INPUT_OPTIONS_REQUIRED", "选定的栅格集合不存在");
+                if (selectedRasterCount == 0) throw failure("INPUT_OPTIONS_REQUIRED", "选定的栅格集合不存在");
             } finally { source.delete(); }
         }
 
         private JsonNode rasterInfo(Dataset source) {
+            String openingWarning = gdal.GetLastErrorType() == gdalconstConstants.CE_Warning ? gdal.GetLastErrorMsg() : null;
             InfoOptions options = new InfoOptions(new Vector<>(List.of("-json", "-mdd", "all")));
-            try { return json.readTree(gdal.GDALInfo(source, options)); }
+            try {
+                ObjectNode info = (ObjectNode) json.readTree(gdal.GDALInfo(source, options));
+                if (openingWarning != null && !openingWarning.isBlank())
+                    info.putArray("nativeWarnings").add(openingWarning.substring(0, Math.min(2000, openingWarning.length())));
+                return info;
+            }
             finally { options.delete(); }
         }
 
@@ -1127,6 +1286,7 @@ public class GdalDatasetReader {
                                    GisProcessingParameters parameters) throws Exception {
             if (parameters != null && parameters.raster() != null && parameters.raster().layerKeys() != null
                     && !parameters.raster().layerKeys().contains(key)) return;
+            selectedRasterCount++;
             String explicit = explicitCrs(options);
             String sourceCrs = explicit != null ? explicit : text(info.path("coordinateSystem").path("wkt"));
             boolean affine = info.path("geoTransform").isArray() && info.path("geoTransform").size() == 6;
@@ -1147,14 +1307,47 @@ public class GdalDatasetReader {
                     throw failure("INVALID_GEOLOCATION", "栅格仿射定位不可逆");
             }
             if (source.GetRasterCount() == 0) throw failure("EMPTY_RASTER", "集合没有可读取波段");
+            var warnings = json.createArrayNode();
+            if (info.path("nativeWarnings").isArray()) warnings.addAll((tools.jackson.databind.node.ArrayNode) info.path("nativeWarnings"));
+            for (int index = 1; index <= source.GetRasterCount(); index++) {
+                progress.accept(ProgressStage.determinate("NATIVE_INSPECTION", "校验栅格波段网格", index - 1,
+                        source.GetRasterCount(), ProgressUnit.OPERATION));
+                var band = source.GetRasterBand(index);
+                try {
+                    if (band.GetXSize() != source.GetRasterXSize() || band.GetYSize() != source.GetRasterYSize())
+                        throw failure("INCONSISTENT_RASTER_GRID", "波段 " + index + " 与数据集网格尺寸不一致");
+                    // 容器驱动可能统一报告尺寸，真实网格冲突直到首次解码才通过原生诊断暴露。
+                    gdal.ErrorReset();
+                    int status = band.ReadRaster(0, 0, 1, 1, new double[1]);
+                    String detail = gdal.GetLastErrorMsg();
+                    if (status != gdalconstConstants.CE_None || gdal.GetLastErrorType() >= gdalconstConstants.CE_Failure)
+                        throw failure("NATIVE_READ_FAILED", "波段 " + index + " 无法读取: " + detail);
+                    if (gdal.GetLastErrorType() == gdalconstConstants.CE_Warning && detail != null && !detail.isBlank()) {
+                        if (detail.contains("Georeferencing of band") && detail.contains("data access may be incomplete"))
+                            throw failure("INCONSISTENT_RASTER_GRID", "波段 " + index + " 的实际网格与容器不一致，定位或读取可能不完整: " + detail);
+                        if (warnings.size() < 64) warnings.add(detail.substring(0, Math.min(2000, detail.length())));
+                    }
+                } finally { band.delete(); gdal.ErrorReset(); }
+            }
             RasterPlan plan = parameters == null ? null : planRaster(info, parameters);
+            if (statisticsOnly) {
+                if (plan != null && plan.needsDisplayRange(info)) collectDisplayRange(source, plan);
+                return;
+            }
+            boolean automaticRange = plan != null && plan.needsDisplayRange(info);
+            if (automaticRange) {
+                if (automaticDisplayRange == null)
+                    throw failure("INPUT_OPTIONS_REQUIRED", "影像缺少自动显示范围统计，请重新提交切片任务");
+                plan = new RasterPlan(plan.purpose(), plan.targetCrs(), plan.bands(), automaticDisplayRange,
+                        plan.elevationScale(), plan.elevationOffset(), plan.resampling(), plan.palette());
+            }
             String filename = "raster-" + result.path("rasters").size() + ".tif";
             Path output = directory.resolve(filename);
             Vector<String> select = new Vector<>(List.of("-of", "VRT"));
             if (explicit != null) select.addAll(List.of("-a_srs", sourceCrs));
             if (plan != null) {
-                // 派生数值可合法等于源NoData；有效性在数值变换前独立保存。
-                select.addAll(List.of("-a_nodata", "none"));
+                // 派生数值可合法等于源NoData；有效性另行保存，避免继承的掩膜阻止创建统一掩膜。
+                select.addAll(List.of("-a_nodata", "none", "-mask", "none"));
                 for (int band : plan.bands()) select.addAll(List.of("-b", Integer.toString(band)));
                 if (plan.palette()) select.addAll(List.of("-expand", "rgba"));
                 if ("IMAGERY".equals(plan.purpose())) {
@@ -1173,7 +1366,8 @@ public class GdalDatasetReader {
                                             default -> 255;
                                         };
                                 select.addAll(List.of("-scale_" + index, "0", Double.toString(maximum), "0", "255"));
-                            } else if (plan.displayRange() != null) {
+                            } else if (plan.displayRange() != null && (!automaticRange
+                                    || !"Byte".equals(info.path("bands").get(plan.bands().get(index - 1) - 1).path("type").asText()))) {
                                 select.addAll(List.of("-scale_" + index, plan.displayRange().get(0).toString(),
                                         plan.displayRange().get(1).toString(), "0", "255", "-exponent_" + index, "1"));
                             }
@@ -1265,6 +1459,7 @@ public class GdalDatasetReader {
                     }
                     ObjectNode metadata = json.createObjectNode();
                     metadata.set("sourceDataset", info); metadata.set("readOptions", options);
+                    if (!warnings.isEmpty()) metadata.set("nativeWarnings", warnings);
                     metadata.set("normalizedDataset", rasterInfo(converted));
                     if (plan == null && metadata.path("normalizedDataset").path("bands").valueStream().anyMatch(band ->
                             !Set.of("Byte", "UInt16", "Int16", "UInt32", "Int32", "Float32", "Float64")
@@ -1288,6 +1483,62 @@ public class GdalDatasetReader {
                 if (selected != null) selected.delete();
                 selection.delete();
             }
+        }
+
+        /** 分块扫描有效颜色值；忽略NoData、非有限值、掩膜外和完全透明的像元，不写回来源统计。 */
+        private void collectDisplayRange(Dataset source, RasterPlan plan) {
+            int width = source.GetRasterXSize(), height = source.GetRasterYSize();
+            int colors = plan.bands().size() == 2 || plan.bands().size() == 4
+                    ? plan.bands().size() - 1 : plan.bands().size();
+            double minimum = Double.POSITIVE_INFINITY, maximum = Double.NEGATIVE_INFINITY;
+            for (int y = 0; y < height; y += 256) {
+                for (int x = 0; x < width; x += 256) {
+                    int columns = Math.min(256, width - x), rows = Math.min(256, height - y);
+                    boolean[] transparent = new boolean[columns * rows];
+                    for (int index = 1; index <= source.GetRasterCount(); index++) {
+                        var band = source.GetRasterBand(index);
+                        try {
+                            boolean selectedAlpha = colors < plan.bands().size() && index == plan.bands().getLast();
+                            if (!selectedAlpha && band.GetColorInterpretation() != gdalconstConstants.GCI_AlphaBand) continue;
+                            double[] alpha = new double[transparent.length];
+                            if (band.ReadRaster(x, y, columns, rows, alpha) != gdalconstConstants.CE_None)
+                                throw failure("NATIVE_READ_FAILED", "统计显示范围时读取透明度失败");
+                            for (int pixel = 0; pixel < alpha.length; pixel++)
+                                if (!Double.isFinite(alpha[pixel]) || alpha[pixel] <= 0) transparent[pixel] = true;
+                        } finally { band.delete(); }
+                    }
+                    for (int index = 0; index < colors; index++) {
+                        var band = source.GetRasterBand(plan.bands().get(index));
+                        var mask = band.GetMaskBand();
+                        try {
+                            if (band.GetRasterDataType() == gdalconstConstants.GDT_Byte) continue;
+                            double[] values = new double[transparent.length];
+                            byte[] validity = new byte[transparent.length];
+                            Double[] noData = new Double[1];
+                            band.GetNoDataValue(noData);
+                            if (band.ReadRaster(x, y, columns, rows, values) != gdalconstConstants.CE_None
+                                    || mask.ReadRaster(x, y, columns, rows, validity) != gdalconstConstants.CE_None)
+                                throw failure("NATIVE_READ_FAILED", "自动显示范围读取失败");
+                            for (int pixel = 0; pixel < values.length; pixel++) {
+                                double value = values[pixel];
+                                if (transparent[pixel] || validity[pixel] == 0 || !Double.isFinite(value)
+                                        || noData[0] != null && value == noData[0]) continue;
+                                minimum = Math.min(minimum, value);
+                                maximum = Math.max(maximum, value);
+                            }
+                        } finally { mask.delete(); band.delete(); }
+                    }
+                }
+                progress.accept(ProgressStage.determinate("RASTER_STATISTICS", "自动统计影像显示范围",
+                        Math.min(height, y + 256), height, ProgressUnit.OPERATION));
+            }
+            if (!Double.isFinite(minimum)) throw failure("EMPTY_RASTER", "所选影像波段没有可用于切片的有效像元");
+            JsonNode previous = result.path("displayRange");
+            if (previous.isArray()) {
+                minimum = Math.min(minimum, previous.get(0).asDouble());
+                maximum = Math.max(maximum, previous.get(1).asDouble());
+            }
+            result.set("displayRange", json.valueToTree(List.of(minimum, maximum)));
         }
 
         /** 原生按所选波段固定有效性，供轮廓提取和处理转换复用，原始数值不降精度。 */
