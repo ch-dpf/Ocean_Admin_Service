@@ -136,6 +136,19 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
 
     @Override public void close() { deleteObjects(); }
 
+    private void beginMeshWork(int minimumDepth, int maximumDepth) {
+        long blocks = 0;
+        int size = context.getMosaicSize();
+        for (int depth = minimumDepth; depth <= maximumDepth; depth++) {
+            for (TileRange range : availableTileSet.getAvailableTileRangesAtDepth(depth)) {
+                long columns = ((long) range.getMaxTileX() - range.getMinTileX() + size) / size;
+                long rows = ((long) range.getMaxTileY() - range.getMinTileY() + size) / size;
+                blocks = Math.addExact(blocks, Math.multiplyExact(columns, rows));
+            }
+        }
+        context.beginWork("generating", "生成量化网格分块", blocks, "BLOCK");
+    }
+
     public void setOriginIsLeftUp(boolean originIsLeftUp) {
         this.originIsLeftUp = originIsLeftUp;
         this.context.setOriginIsLeftUp(originIsLeftUp);
@@ -235,6 +248,7 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
         // 从已有的最深层重算，补齐取消时可能只写了一部分的层级。
         minTileDepth = Math.max(minTileDepth, existentMaxDepth);
         saveLayerJsonBeforeTileGeneration();
+        beginMeshWork(minTileDepth, maxTileDepth);
 
         for (int depth = minTileDepth; depth <= maxTileDepth; depth += 1) {
             context.checkCancelled();
@@ -277,6 +291,7 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
                 boolean isFirstGeneration = (depth == 0);
                 tileMatrix.makeMatrixMesh(isFirstGeneration);
                 tileMatrix.deleteObjects();
+                context.advanceWork();
             }
 
             if (!context.isLeaveTemp()) {
@@ -342,6 +357,7 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
 
         this.availableTileSet.deleteTileRangesOverDepth(maxTileDepth);
         saveLayerJsonBeforeTileGeneration();
+        beginMeshWork(minTileDepth, maxTileDepth);
 
         for (int depth = minTileDepth; depth <= maxTileDepth; depth += 1) {
             context.checkCancelled();
@@ -378,6 +394,8 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
                 boolean isFirstGeneration = (depth == minTileDepth);
                 tileMatrix.makeMatrixMesh(isFirstGeneration);
                 tileMatrix.deleteObjects();
+                // 当前分块已全部生成，邻接瓦片的重复写入不重复计量。
+                context.advanceWork();
 
                 if (!context.isLeaveTemp()) {
 

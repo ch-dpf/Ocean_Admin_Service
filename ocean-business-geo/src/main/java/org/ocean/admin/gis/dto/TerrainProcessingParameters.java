@@ -8,7 +8,7 @@ import org.ocean.admin.gis.processing.GisProcessingType;
 
 import java.util.Locale;
 
-/** Quantized Mesh 地形切片参数。 */
+/** 量化网格与桌面端 PNG16 地形切片参数。 */
 public record TerrainProcessingParameters(
         @Schema(description = "目标坐标系，固定 EPSG:4326",
                 allowableValues = {"EPSG:4326"}, defaultValue = "EPSG:4326")
@@ -16,8 +16,8 @@ public record TerrainProcessingParameters(
         @Schema(description = "瓦片坐标方案，固定 TMS",
                 allowableValues = {"TMS"}, defaultValue = "TMS")
         String tileProfile,
-        @Schema(description = "输出格式，固定 QUANTIZED_MESH",
-                allowableValues = {"QUANTIZED_MESH"}, defaultValue = "QUANTIZED_MESH")
+        @Schema(description = "输出格式：量化网格或单通道16位高程PNG",
+                allowableValues = {"QUANTIZED_MESH", "HEIGHTMAP_PNG16"}, defaultValue = "QUANTIZED_MESH")
         String outputFormat,
         @Min(0) @Max(22)
         @Schema(description = "最小地形层级，默认 0", example = "0", defaultValue = "0")
@@ -49,7 +49,7 @@ public record TerrainProcessingParameters(
         minZoom = minZoom == null ? 0 : minZoom;
         geoid = geoid == null || geoid.isBlank() ? "Ellipsoid" : geoid.trim();
         interpolationType = interpolationType == null ? "BILINEAR" : interpolationType;
-        calculateNormals = calculateNormals == null || calculateNormals;
+        calculateNormals = calculateNormals == null ? !"HEIGHTMAP_PNG16".equals(outputFormat) : calculateNormals;
         continuePrevious = Boolean.TRUE.equals(continuePrevious);
         leaveTemp = Boolean.TRUE.equals(leaveTemp);
         generateLayerJson = generateLayerJson == null || generateLayerJson;

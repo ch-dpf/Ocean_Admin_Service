@@ -145,8 +145,8 @@ public class GeoTiffPreprocessor {
                 FileLock ignored = lockChannel.lock()) {
             PreparedRaster cached = loadValidCache(cacheDirectory, inspection);
             if (cached != null) {
-                progressListener.accept(ProgressStage.indeterminate(
-                        "preparing", "已复用影像分块优化缓存"));
+                progressListener.accept(ProgressStage.determinate(
+                        "preparing", "已复用影像分块优化缓存", cached.parts().size(), cached.parts().size(), ProgressUnit.BLOCK));
                 log.info("[Imagery][Preprocess] 命中分块缓存，分块数: {}，耗时: {} ms",
                         cached.parts().size(), elapsedMillis(startedAt));
                 return cached;

@@ -79,8 +79,8 @@ public class VectorFileProcessingEngine implements GisFileProcessingEngine {
             // 最高原生瓦片保留后续显示层级需要的要素，缩放放大时由配图规则控制显隐。
             ((tools.jackson.databind.node.ObjectNode) definition.path("tilePolicy"))
                     .put("nativeMaxZoom", Math.max(0, p.maxZoom() - 1));
-            progress.accept(ProgressStage.indeterminate(raster ? "VECTOR_RASTER_TILES" : "VECTOR_TILES",
-                    "批量生成静态" + (raster ? "栅格" : "矢量") + "瓦片，共" + total + "块"));
+            progress.accept(ProgressStage.determinate(raster ? "VECTOR_RASTER_TILES" : "VECTOR_TILES",
+                    "批量生成静态" + (raster ? "栅格" : "矢量") + "瓦片", 0, total, ProgressUnit.TILE));
             if (raster) {
                 store.staticRasterTiles(inputs.getFirst(), definition, p.schemeSnapshot(), ranges, workspace.outputPath(),
                         limits.getStaticRasterTimeoutSeconds(), progress);
@@ -88,7 +88,7 @@ public class VectorFileProcessingEngine implements GisFileProcessingEngine {
                 store.staticTiles(inputs.getFirst(), definition, ranges, workspace.outputPath(), limits.getMaxDecodedTileBytes(),
                         limits.getMaxTileBytes(), () -> {
                             if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("静态矢量任务已中断");
-                        });
+                        }, progress);
             }
             json.writeValue(workspace.outputPath().resolve("style.json").toFile(), p.schemeSnapshot());
             var manifest = json.createObjectNode().put("schemaVersion", 1).put("kind", raster ? "STATIC_RASTER_TILE_SET" : "STATIC_VECTOR_TILE_SET")

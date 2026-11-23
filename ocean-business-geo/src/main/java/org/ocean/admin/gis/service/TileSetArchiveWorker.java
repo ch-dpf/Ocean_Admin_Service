@@ -92,14 +92,15 @@ public class TileSetArchiveWorker {
             log.info("开始扫描静态瓦片集归档源文件: archiveNo={}, processingTaskId={}, "
                             + "taskNo={}, tileSetId={}",
                     archive.getArchiveNo(), task.getId(), task.getTaskNo(), tileSet.getId());
-            List<Path> files = scanFiles(tilesRoot, progressHandle);
-            long totalBytes = totalBytes(files);
+            ArchiveSource source = scanFiles(tilesRoot, progressHandle);
+            List<Path> files = source.files();
+            long totalBytes = source.totalBytes();
             log.info("静态瓦片集归档源文件扫描完成: archiveNo={}, totalFiles={}, totalBytes={}",
                     archive.getArchiveNo(), files.size(), totalBytes);
 
             progressService.update(progressHandle,
                     ProgressUpdate.stageChanged(ProgressStage.determinate("PACKING", "正在打包静态瓦片集",
-                            0, files.size(), ProgressUnit.FILE)),
+                            0, totalBytes > 0 ? totalBytes : files.size(), totalBytes > 0 ? ProgressUnit.BYTE : ProgressUnit.FILE)),
                     ProgressUpdate.metric("PACKED_FILES", "已打包文件", 0, (long) files.size(), ProgressUnit.FILE),
                     ProgressUpdate.metric("PACKED_BYTES", "已打包源字节", 0, totalBytes, ProgressUnit.BYTE));
 
@@ -117,7 +118,7 @@ public class TileSetArchiveWorker {
                 throw new IllegalStateException("归档期间静态瓦片集内容发生变化");
             }
             progressService.update(progressHandle, ProgressUpdate.stageChanged(
-                    ProgressStage.indeterminate("FINALIZING", "正在校验并发布归档成果")));
+                    ProgressStage.determinate("FINALIZING", "正在校验并发布归档成果", 0, 1, ProgressUnit.OPERATION)));
             moveAtomically(temporary, target);
             long archiveSize = Files.size(target);
             String sha256 = HexFormat.of().formatHex(digest.digest());
@@ -259,8 +260,8 @@ public class TileSetArchiveWorker {
                 : (int) Math.min(100, (double) processedFiles * 100 / totalFiles);
         progressService.update(progressHandle,
                 ProgressUpdate.stageChanged(ProgressStage.determinate(
-                        "packing", "正在打包静态瓦片集", processedFiles, totalFiles,
-                        ProgressUnit.FILE)),
+                        "PACKING", "正在打包静态瓦片集", totalBytes > 0 ? processedBytes : processedFiles,
+                        totalBytes > 0 ? totalBytes : totalFiles, totalBytes > 0 ? ProgressUnit.BYTE : ProgressUnit.FILE)),
                 ProgressUpdate.overallProgressChanged(null),
                 ProgressUpdate.metric("PACKED_FILES", "已打包文件", processedFiles, totalFiles, ProgressUnit.FILE),
                 ProgressUpdate.metric("PACKED_BYTES", "已打包源字节", processedBytes, totalBytes, ProgressUnit.BYTE));
@@ -270,12 +271,15 @@ public class TileSetArchiveWorker {
                 totalBytes, percent);
     }
 
-    private List<Path> scanFiles(Path tilesRoot, Handle progressHandle) throws IOException {
+    private record ArchiveSource(List<Path> files, long totalBytes) { }
+
+    private ArchiveSource scanFiles(Path tilesRoot, Handle progressHandle) throws IOException {
         if (Files.isSymbolicLink(tilesRoot)) {
             throw new IllegalStateException("静态瓦片集根目录不能是符号链接");
         }
         List<Path> files = new ArrayList<>();
         long scanned = 0;
+        long totalBytes = 0;
         long lastScanPush = System.nanoTime();
         try (Stream<Path> paths = Files.walk(tilesRoot)) {
             Iterator<Path> iterator = paths.iterator();
@@ -284,33 +288,29 @@ public class TileSetArchiveWorker {
                 scanned++;
                 long now = System.nanoTime();
                 if (now - lastScanPush >= PROGRESS_INTERVAL_NANOS) {
-                    progressService.update(progressHandle, ProgressUpdate.metric(
+                    progressService.update(progressHandle, ProgressUpdate.stageChanged(
+                            ProgressStage.counting("SCANNING", "扫描归档源文件", scanned, ProgressUnit.ENTRY)), ProgressUpdate.metric(
                             "SCANNED_ENTRIES", "已扫描条目", scanned, null, ProgressUnit.ENTRY));
                     lastScanPush = now;
                 }
-                if (Files.isSymbolicLink(path)) {
+                var attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attributes.isSymbolicLink()) {
                     throw new IllegalStateException("静态瓦片集包含符号链接: " + path);
                 }
-                if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                if (attributes.isRegularFile()) {
                     files.add(path);
+                    totalBytes = Math.addExact(totalBytes, attributes.size());
                 }
             }
         }
-        progressService.update(progressHandle, ProgressUpdate.metric(
+        progressService.update(progressHandle, ProgressUpdate.stageChanged(
+                ProgressStage.determinate("SCANNING", "归档源文件扫描完成", scanned, scanned, ProgressUnit.ENTRY)), ProgressUpdate.metric(
                 "SCANNED_ENTRIES", "已扫描条目", scanned, scanned, ProgressUnit.ENTRY));
         if (files.isEmpty()) {
             throw new IllegalStateException("静态瓦片集目录中没有可归档文件");
         }
         files.sort(Comparator.comparing(path -> tilesRoot.relativize(path).toString()));
-        return files;
-    }
-
-    private long totalBytes(List<Path> files) throws IOException {
-        long total = 0L;
-        for (Path file : files) {
-            total = Math.addExact(total, Files.size(file));
-        }
-        return total;
+        return new ArchiveSource(files, totalBytes);
     }
 
     private void validateSource(

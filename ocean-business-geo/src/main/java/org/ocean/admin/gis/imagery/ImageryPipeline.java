@@ -31,8 +31,7 @@ public class ImageryPipeline {
         log.info("[Imagery][Pipeline] 开始执行影像处理，源文件: {}, 输出目录: {}",
                 sources, workspace.outputPath());
         try {
-            progressListener.accept(ProgressStage.indeterminate("analyzing", "正在规划影像集合范围和瓦片预算"));
-            GeoTiffTileGenerator.MosaicPlan plan = tileGenerator.plan(sources, options);
+            GeoTiffTileGenerator.MosaicPlan plan = tileGenerator.plan(sources, options, progressListener);
             List<GeoTiffPreprocessor.PreparedRaster> prepared = new ArrayList<>();
             for (GeoTiffTileGenerator.SourceRaster source : plan.sources()) {
                 source.validateUnchanged();

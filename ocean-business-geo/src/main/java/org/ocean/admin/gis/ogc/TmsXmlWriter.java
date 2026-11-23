@@ -82,9 +82,11 @@ public final class TmsXmlWriter {
      * @param layer   已发布图层
      */
     public static String tileMap(String baseUrl, PublicationLayer.RasterLayer layer) {
+        String suffix = layer.tileSet() != null && "HEIGHTMAP_PNG16".equals(layer.tileSet().getOutputFormat())
+                ? "" : spec(layer);
         return tileMap(baseUrl, layer.serviceCode(), layer.serviceName(),
                 layer.matrixSet(), layer.wgs84Bounds(), layer.mediaType(), layer.extension(),
-                layer.minZoom(), layer.maxZoom(), spec(layer));
+                layer.minZoom(), layer.maxZoom(), suffix);
     }
 
     /** 矢量 TileMap 文档；参数与影像一致，取图地址由动态渲染器消费。 */
@@ -133,7 +135,7 @@ public final class TmsXmlWriter {
             writer.writeAttribute("extension", extension);
             writer.writeEndElement();
 
-            String href = root + "/" + hrefSuffix;
+            String href = hrefSuffix.isEmpty() ? root : root + "/" + hrefSuffix;
             writer.writeStartElement("TileSets");
             writer.writeAttribute("profile", matrixSet.tmsProfile());
             for (int zoom = minZoom; zoom <= maxZoom; zoom++) {
@@ -170,7 +172,10 @@ public final class TmsXmlWriter {
     }
 
     private static String tileMapHref(String root, PublicationLayer.RasterLayer layer) {
-        return root + "/" + spec(layer);
+        if (layer.tileSet() != null && "HEIGHTMAP_PNG16".equals(layer.tileSet().getOutputFormat())) {
+            return root + "/tilemapresource.xml";
+        }
+        return root + "/" + spec(layer) + "/tilemapresource.xml";
     }
 
     /**

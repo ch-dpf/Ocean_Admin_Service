@@ -66,6 +66,8 @@ public record ProgressStage(
                 if (value.equals(previous)) return;
                 long now = System.nanoTime();
                 boolean boundary = previous == null || !previous.code().equals(value.code())
+                        || previous.unit() != value.unit() || !java.util.Objects.equals(previous.total(), value.total())
+                        || (value.completed() != null && previous.completed() != null && value.completed() < previous.completed())
                         || (value.total() != null && value.total().equals(value.completed()));
                 if (!boundary && now - reportedAt < 500_000_000L) return;
                 sink.accept(value);

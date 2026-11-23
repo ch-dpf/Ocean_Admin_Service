@@ -122,6 +122,10 @@ public class TerrainRasterPreprocessor {
         context.setGeoTiffFilesCount(rasterFilePaths.size());
 
         log.info("[Pre][Resize] Resizing terrain rasters count: {}", rasterFilePaths.size());
+        long usableRasters = rasterFilePaths.stream()
+                .filter(path -> !context.getMapNoUsableGeotiffPaths().containsKey(new File(path).getAbsolutePath())).count();
+        context.beginWork("resampling", "重采样高程分块的各级数据",
+                Math.multiplyExact(usableRasters, context.getMaximumTileDepth() - context.getMinimumTileDepth() + 1L), "BLOCK");
         resizeRastersByDepth(terrainElevationDataFolderPath, currentFolderPath);
     }
 
@@ -156,6 +160,7 @@ public class TerrainRasterPreprocessor {
 
                 if (desiredPixelSizeXinMeters < pixelSizeMeters.x) {
                     addDepthGeoTiffFile(depth, sourceFile);
+                    context.advanceWork();
                     continue;
                 }
 
@@ -165,6 +170,7 @@ public class TerrainRasterPreprocessor {
 
                 if (resizedFile.isFile()) {
                     addDepthGeoTiffFile(depth, resizedFile);
+                    context.advanceWork();
                     continue;
                 }
 
@@ -173,6 +179,7 @@ public class TerrainRasterPreprocessor {
                 TerrainRasterData resized = new TerrainRasterResizer(context).resize(source, targetWidth, targetHeight);
                 new TerrainRasterWriter(context).write(resizedFile.toPath(), resized);
                 addDepthGeoTiffFile(depth, resizedFile);
+                context.advanceWork();
             }
         }
 

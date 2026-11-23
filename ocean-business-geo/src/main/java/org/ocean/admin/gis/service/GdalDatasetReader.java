@@ -880,7 +880,9 @@ public class GdalDatasetReader {
                 String code = value.path("code").asString();
                 String message = value.path("message").asString();
                 stage = value.path("completed").isNumber()
-                        ? ProgressStage.determinate(code, message, value.path("completed").asLong(), 1000, ProgressUnit.OPERATION)
+                        ? new ProgressStage(code, message, value.path("completed").asLong(),
+                                value.path("total").isNumber() ? value.path("total").asLong() : null,
+                                ProgressUnit.valueOf(value.path("unit").asString()))
                         : ProgressStage.indeterminate(code, message);
                 return true;
             } catch (RuntimeException ignored) {
@@ -908,7 +910,11 @@ public class GdalDatasetReader {
             progress = ProgressStage.throttled(stage -> {
                 ObjectNode event = json.createObjectNode();
                 event.put("event", "progress"); event.put("code", stage.code()); event.put("message", stage.message());
-                if (stage.completed() != null) event.put("completed", stage.completed());
+                if (stage.completed() != null) {
+                    event.put("completed", stage.completed());
+                    if (stage.total() != null) event.put("total", stage.total());
+                    event.put("unit", stage.unit().name());
+                }
                 System.out.println(json.writeValueAsString(event));
                 System.out.flush();
             });

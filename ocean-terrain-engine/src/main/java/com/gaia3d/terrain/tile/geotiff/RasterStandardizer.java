@@ -79,6 +79,7 @@ public class RasterStandardizer {
         try {
             log.info("[Pre][Standardization] Splitting source raster into tiles... {}", outputPath.getName());
             int total = countTiles(source, context.getMaxRasterSize());
+            context.beginWork("preprocessing", "标准化高程源分块：" + outputPath.getName(), total, "BLOCK");
             log.info("[Pre][Standardization] Splitting completed. Total tiles: {}", total);
             AtomicInteger count = new AtomicInteger(0);
             processTileDescriptors(source, context.getMaxRasterSize(), tileDescriptor -> {
@@ -90,7 +91,10 @@ public class RasterStandardizer {
                 GridCoverage2D outputTile = croppedTile;
                 try {
                     // 在重投影前过滤空块，避免背景填充值变成有效高程。
-                    if (isAllNoData(croppedTile)) return;
+                    if (isAllNoData(croppedTile)) {
+                        context.advanceWork();
+                        return;
+                    }
                     CoordinateReferenceSystem sourceCRS = croppedTile.getCoordinateReferenceSystem();
                     if (!isSameCRS(sourceCRS, targetCRS)) {
                         outputTile = resample(croppedTile, targetCRS);
@@ -105,6 +109,7 @@ public class RasterStandardizer {
                     }
                 }
                 log.info("[Pre][Standardization][{}/{}] Completed tile {}", current, total, tileDescriptor.tileName());
+                context.advanceWork();
             });
         } catch (TransformException | IOException e) {
             log.error("Failed to standardization.", e);
@@ -125,6 +130,7 @@ public class RasterStandardizer {
                 final GridCoverage2D geoidCoverageRef = geoidCoverage;
                 log.info("[Pre][Standardization][with Geoid] Splitting source raster into tiles... {}", outputPath.getName());
                 int total = countTiles(source, context.getMaxRasterSize());
+                context.beginWork("preprocessing", "标准化并校正高程源分块：" + outputPath.getName(), total, "BLOCK");
                 log.info("[Pre][Standardization][with Geoid] Splitting completed. Total tiles: {}", total);
                 AtomicInteger count = new AtomicInteger(0);
 
@@ -139,7 +145,10 @@ public class RasterStandardizer {
                     GridCoverage2D ellipsoidalDem = null;
                     try {
                         // 在高程改正前过滤空块，保留显式 NoData 的含义。
-                        if (isAllNoData(croppedTile)) return;
+                        if (isAllNoData(croppedTile)) {
+                            context.advanceWork();
+                            return;
+                        }
                         CoordinateReferenceSystem sourceCRS = croppedTile.getCoordinateReferenceSystem();
                         if (!isSameCRS(sourceCRS, targetCRS)) {
                             GridCoverage2D lazyResampledTile = resample(croppedTile, targetCRS);
@@ -168,6 +177,7 @@ public class RasterStandardizer {
                         }
                     }
                     log.info("[Pre][Standardization][with Geoid][{}/{}] Completed tile {}", current, total, tileDescriptor.tileName());
+                    context.advanceWork();
                 });
             } catch (TransformException | IOException e) {
                 throw new RuntimeException(e);

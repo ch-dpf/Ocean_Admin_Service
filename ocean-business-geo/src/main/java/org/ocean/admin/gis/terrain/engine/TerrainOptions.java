@@ -16,7 +16,8 @@ public record TerrainOptions(
         boolean calculateNormals,
         boolean continuePrevious,
         boolean leaveTemp,
-        boolean generateLayerJson) {
+        boolean generateLayerJson,
+        String outputFormat) {
 
     /** 沿用上游引擎的默认可用深度规则，包含末级细分。 */
     public static int calculateRecommendedMaxZoom(double pixelSizeMeters) {
@@ -31,6 +32,15 @@ public record TerrainOptions(
     }
 
     public TerrainOptions {
+        outputFormat = outputFormat == null ? "QUANTIZED_MESH" : outputFormat;
+        if (!"QUANTIZED_MESH".equals(outputFormat) && !"HEIGHTMAP_PNG16".equals(outputFormat)) {
+            throw new IllegalArgumentException("地形输出格式仅支持 QUANTIZED_MESH 或 HEIGHTMAP_PNG16");
+        }
+        if ("HEIGHTMAP_PNG16".equals(outputFormat)) {
+            if (continuePrevious) throw new IllegalArgumentException("PNG16 地形暂不支持断点续跑，请创建新任务");
+            if (!generateLayerJson) throw new IllegalArgumentException("PNG16 地形必须生成成果元数据");
+            calculateNormals = false;
+        }
         if (minDepth < 0 || minDepth > 22) {
             throw new IllegalArgumentException("地形最小层级必须在 0 到 22 之间");
         }
@@ -64,7 +74,7 @@ public record TerrainOptions(
                 true,
                 false,
                 false,
-                true);
+                true, "QUANTIZED_MESH");
     }
 
     public static TerrainOptions from(TerrainProcessingParameters parameters) {
@@ -76,9 +86,6 @@ public record TerrainOptions(
         }
         if (!"TMS".equals(parameters.tileProfile())) {
             throw new IllegalArgumentException("地形瓦片坐标方案仅支持 TMS");
-        }
-        if (!"QUANTIZED_MESH".equals(parameters.outputFormat())) {
-            throw new IllegalArgumentException("地形输出格式仅支持 QUANTIZED_MESH");
         }
         InterpolationType interpolation;
         try {
@@ -100,7 +107,8 @@ public record TerrainOptions(
                 parameters.calculateNormals() == null || parameters.calculateNormals(),
                 Boolean.TRUE.equals(parameters.continuePrevious()),
                 Boolean.TRUE.equals(parameters.leaveTemp()),
-                parameters.generateLayerJson() == null || parameters.generateLayerJson());
+                parameters.generateLayerJson() == null || parameters.generateLayerJson(),
+                parameters.outputFormat());
     }
 
     public enum InterpolationType {

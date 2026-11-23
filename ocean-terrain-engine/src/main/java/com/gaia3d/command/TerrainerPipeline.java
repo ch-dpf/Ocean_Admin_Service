@@ -17,14 +17,16 @@ public final class TerrainerPipeline {
     public void execute() throws IOException, FactoryException, TransformException {
         context.phase("analyzing", "正在分析地形数据与瓦片范围");
         new AvailableTileAnalyzer(context).calculateAvailableTilesForEachDepth();
+        if ("HEIGHTMAP_PNG16".equals(context.getRequest().options().outputFormat())) {
+            context.setMaximumTileDepth(Math.min(context.getMaximumTileDepth(), 22));
+        }
         context.phase("preprocessing", "正在标准化和重采样地形数据");
         TerrainRasterPreprocessor preprocessor = new TerrainRasterPreprocessor(context);
         preprocessor.standardizeInputRasters();
         preprocessor.prepareDepthRasters(context.getInputPath(), null);
-        context.phase("generating", "正在生成地形瓦片");
-        try (TerrainTileGenerator generator = new TerrainTilesetGenerator(context)) {
+        try (TerrainTileGenerator generator = "HEIGHTMAP_PNG16".equals(context.getRequest().options().outputFormat())
+                ? new HeightmapTilesetGenerator(context) : new TerrainTilesetGenerator(context)) {
             generator.generate();
         }
-        context.phase("finalizing", "地形瓦片与元数据已生成");
     }
 }

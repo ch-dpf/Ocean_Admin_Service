@@ -205,7 +205,7 @@ public class VectorLayerService {
             progress.accept(ProgressStage.determinate("VECTOR_IMPORTING", "源要素处理结束；已提交几何 " + committedParts[0] + " 个",
                     sourceFeatures, Math.max(progressTotal, sourceFeatures), ProgressUnit.FEATURE));
             // 空集合和无位置记录已进入来源资源，不为它们创建虚构的空间工作图层。
-            if (!layers.isEmpty()) resources.importWorking(resourceId, source, List.copyOf(layers.values()), claimGuard, heartbeat);
+            if (!layers.isEmpty()) resources.importWorking(resourceId, source, List.copyOf(layers.values()), committedParts[0], claimGuard, heartbeat, progress);
             if (invalidGeometries[0] > 0) {
                 log.warn("矢量来源读取完成，几何拓扑问题仅记录日志: fileId={}, fileGroupId={}, invalidGeometries={}, issues={}",
                         source.getId(), source.getFileGroupId(), invalidGeometries[0], geometryIssues);

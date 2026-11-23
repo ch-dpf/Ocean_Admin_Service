@@ -88,6 +88,16 @@ public class TerrainLayer {
         objectNodeRoot.put("projection", this.projection);
         objectNodeRoot.putArray("tiles").add(this.tiles[0]);
         objectNodeRoot.putArray("bounds").add(this.bounds[0]).add(this.bounds[1]).add(this.bounds[2]).add(this.bounds[3]);
+        if ("heightmap-png16".equals(format)) {
+            objectNodeRoot.put("tileSize", 256);
+            objectNodeRoot.put("samplePosition", "grid-node");
+            objectNodeRoot.put("rowOrder", "north-to-south");
+            objectNodeRoot.putObject("heightEncoding")
+                    .put("type", "int16-twos-complement").put("unit", "metre")
+                    .put("scale", 1).put("offset", 0).put("noData", 32769)
+                    .put("validMin", -32000).put("validMax", 32000)
+                    .put("pngBitDepth", 16).put("pngColorType", 0);
+        }
 
         if (this.extensions != null && this.extensions.size() > 0) {
             ArrayNode objectNodeExtensions = objectMapper.createArrayNode();
@@ -126,15 +136,19 @@ public class TerrainLayer {
     /** 按实际文件构造可用范围，保留源数据 bounds，避免把空洞声明为存在的瓦片。 */
     public void saveFinalJson(java.nio.file.Path output, com.gaia3d.terrain.tile.generation.TerrainTilingContext context)
             throws IOException {
-        context.phase("finalizing", "正在整理地形元数据");
+        context.beginWork("finalizing", "校验地形层级并保存元数据", 24, "OPERATION");
         ObjectNode json = (ObjectNode) objectMapper.readTree(output.resolve("layer.json").toFile());
         ArrayNode levels = objectMapper.createArrayNode();
         boolean found = false;
+        String suffix = "heightmap-png16".equals(format) ? ".png" : ".terrain";
         for (int depth = 0; depth <= 22; depth++) {
             context.checkCancelled();
             ArrayNode ranges = levels.addArray();
             java.nio.file.Path directory = output.resolve(Integer.toString(depth));
-            if (!java.nio.file.Files.isDirectory(directory)) continue;
+            if (!java.nio.file.Files.isDirectory(directory)) {
+                context.advanceWork();
+                continue;
+            }
             try (var columns = java.nio.file.Files.list(directory)) {
                 for (var column : columns.sorted().toList()) {
                     if (!java.nio.file.Files.isDirectory(column) || !column.getFileName().toString().matches("[0-9]+")) continue;
@@ -145,9 +159,10 @@ public class TerrainLayer {
                         for (var tile : tiles.toList()) {
                             context.checkCancelled();
                             String name = tile.getFileName().toString();
-                            if (!name.matches("[0-9]+[.]terrain") || !java.nio.file.Files.isRegularFile(tile)) continue;
+                            if (!name.endsWith(suffix) || !name.substring(0, name.length() - suffix.length()).matches("[0-9]+")
+                                    || !java.nio.file.Files.isRegularFile(tile)) continue;
                             if (java.nio.file.Files.size(tile) == 0) throw new IOException("地形瓦片为空: " + tile);
-                            int y = Integer.parseInt(name.substring(0, name.length() - 8));
+                            int y = Integer.parseInt(name.substring(0, name.length() - suffix.length()));
                             if (y >= (1L << depth)) throw new IOException("地形瓦片行号越界: " + tile);
                             rows.add(y);
                         }
@@ -162,6 +177,7 @@ public class TerrainLayer {
                     }
                 }
             }
+            context.advanceWork();
         }
         if (!found) throw new IOException("地形引擎未生成有效瓦片");
         while (levels.size() > 0 && levels.get(levels.size() - 1).isEmpty()) levels.remove(levels.size() - 1);
@@ -171,5 +187,6 @@ public class TerrainLayer {
         objectMapper.writeValue(temporary.toFile(), json);
         context.checkCancelled();
         java.nio.file.Files.move(temporary, output.resolve("layer.json"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        context.advanceWork();
     }
 }

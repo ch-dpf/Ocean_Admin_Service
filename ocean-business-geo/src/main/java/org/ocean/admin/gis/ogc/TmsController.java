@@ -23,7 +23,10 @@ import java.time.Duration;
  * <p>每个服务编码独占一套文档与瓦片地址：</p>
  * <pre>
  * /gis/tms/1.0.0/{服务编码}                                             单服务 TileMapService
+ * /gis/tms/1.0.0/{服务编码}/tilemapresource.xml                         PNG16 高程 TileMap
+ * /gis/tms/1.0.0/{服务编码}/{z}/{x}/{y}.png                             PNG16 高程瓦片
  * /gis/tms/1.0.0/{服务编码}/{服务编码}@{矩阵集}@{格式}                   单图层 TileMap
+ * /gis/tms/1.0.0/{服务编码}/{服务编码}@{矩阵集}@{格式}/tilemapresource.xml 桌面客户端 TileMap
  * /gis/tms/1.0.0/{服务编码}/{服务编码}@{矩阵集}@{格式}/{z}/{x}/{y}.{格式} 瓦片
  * </pre>
  *
@@ -56,8 +59,30 @@ public class TmsController {
         }
     }
 
-    /** 单个图层的 TileMap 文档。 */
-    @GetMapping(VERSION_PATH + "/{serviceCode}/{spec}")
+    /** 高程服务编码唯一确定瓦片集，文档与瓦片共享同一目录。 */
+    @GetMapping(VERSION_PATH + "/{serviceCode}/tilemapresource.xml")
+    public ResponseEntity<?> heightmapTileMap(@PathVariable String serviceCode) {
+        try {
+            return document(tmsService.heightmapTileMapXml(serviceCode));
+        } catch (RuntimeException ex) {
+            return failure(ex);
+        }
+    }
+
+    /** PNG16 高程瓦片不再携带重复的矩阵集和格式标识。 */
+    @GetMapping(VERSION_PATH + "/{serviceCode}/{zoom}/{column}/{row}.png")
+    public ResponseEntity<?> heightmapTile(@PathVariable String serviceCode,
+            @PathVariable String zoom, @PathVariable String column, @PathVariable String row) {
+        try {
+            return tileReply(tmsService.resolveHeightmapTile(serviceCode, zoom, column, row));
+        } catch (RuntimeException ex) {
+            return failure(ex);
+        }
+    }
+
+    /** 文件式入口使 osgEarth 按文档所在目录正确定位瓦片。 */
+    @GetMapping({VERSION_PATH + "/{serviceCode}/{spec}",
+            VERSION_PATH + "/{serviceCode}/{spec}/tilemapresource.xml"})
     public ResponseEntity<?> tileMap(@PathVariable String serviceCode,
             @PathVariable String spec) {
         try {

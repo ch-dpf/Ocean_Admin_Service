@@ -99,7 +99,8 @@ public final class TerrainRasterReader {
 
             int offset = 0;
             while (offset < sampleCount) {
-            context.checkCancelled();
+                // 每个有界读取块检查取消，避免逐浮点值查询时钟。
+                context.checkCancelled();
                 int floatsToRead = Math.min(FLOATS_PER_CHUNK, sampleCount - offset);
                 int bytesToRead = floatsToRead * TerrainRasterFormat.FLOAT_BYTES;
                 int bytesRead = inputStream.readNBytes(chunkBytes, 0, bytesToRead);
@@ -109,12 +110,12 @@ public final class TerrainRasterReader {
 
                 ByteBuffer payload = ByteBuffer.wrap(chunkBytes, 0, bytesRead).order(TerrainRasterFormat.BYTE_ORDER);
                 for (int i = 0; i < floatsToRead; i++) {
-            context.checkCancelled();
                     elevations[offset++] = payload.getFloat();
                 }
             }
         }
 
+        context.checkCancelled();
         return elevations;
     }
 }

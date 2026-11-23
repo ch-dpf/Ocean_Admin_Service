@@ -71,11 +71,12 @@ public class GeoTiffTileGenerator {
     }
 
     /** 在读取大量像素前，按源分辨率规划各层覆盖范围并去重。 */
-    public MosaicPlan plan(List<Path> inputs, ImageryTileOptions options) {
+    public MosaicPlan plan(List<Path> inputs, ImageryTileOptions options, Consumer<ProgressStage> progressListener) {
         if (inputs == null || inputs.isEmpty()) {
             throw new IllegalArgumentException("影像切片至少需要一个 GeoTIFF");
         }
         List<SourceRaster> sources = new ArrayList<>();
+        progressListener.accept(ProgressStage.determinate("analyzing", "分析影像源文件", 0, inputs.size(), ProgressUnit.FILE));
         ReferencedEnvelope bounds = new ReferencedEnvelope(coordinateReferenceSystem(options.targetCrs()));
         ReferencedEnvelope geographicBounds = new ReferencedEnvelope(WGS84);
         Path currentSource = null;
@@ -112,6 +113,8 @@ public class GeoTiffTileGenerator {
                             Files.size(path), Files.getLastModifiedTime(path)));
                     bounds.expandToInclude(target);
                     geographicBounds.expandToInclude(geographic);
+                    progressListener.accept(ProgressStage.determinate("analyzing", "分析影像源文件",
+                            sources.size(), inputs.size(), ProgressUnit.FILE));
                 } finally {
                     reader.dispose();
                 }
@@ -132,6 +135,7 @@ public class GeoTiffTileGenerator {
 
         List<PlannedTile> tiles = new ArrayList<>();
         long count = 0;
+        progressListener.accept(ProgressStage.determinate("planning", "规划影像层级和去重瓦片范围", 0, max - min + 1, ProgressUnit.OVERVIEW_LEVEL));
         for (int zoom = min; zoom <= max; zoom++) {
             Map<Long, Integer> masks = new TreeMap<>();
             for (SourceRaster source : sources) {
@@ -163,6 +167,8 @@ public class GeoTiffTileGenerator {
                         y, Math.min(y + META_TILE_SIZE - 1, options.targetCrs().matrixHeight(zoom) - 1),
                         options.targetCrs()), entry.getValue()));
             }
+            progressListener.accept(ProgressStage.determinate("planning", "规划影像层级和去重瓦片范围",
+                    zoom - min + 1, max - min + 1, ProgressUnit.OVERVIEW_LEVEL));
         }
         log.info("[Imagery][Plan] 源文件: {}，层级: {}-{}，去重瓦片: {}，元瓦片: {}",
                 sources.size(), min, max, count, tiles.size());
@@ -224,8 +230,9 @@ public class GeoTiffTileGenerator {
                 throw new IllegalStateException("实际瓦片数量与集合计划不一致");
             }
             progressListener.accept(ProgressStage.determinate("finalizing", "正在写入集合影像元数据",
-                    completed, completed, ProgressUnit.TILE));
+                    0, 1, ProgressUnit.OPERATION));
             writeMetadata(target, name, plan, options);
+            progressListener.accept(ProgressStage.determinate("finalizing", "集合影像元数据已保存", 1, 1, ProgressUnit.OPERATION));
         } catch (Exception ex) {
             throw new IllegalStateException("影像集合切片失败: " + ex.getMessage(), ex);
         }

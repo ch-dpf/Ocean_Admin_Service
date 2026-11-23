@@ -286,6 +286,11 @@
       "attributes": {
         "default": "true"
       }
+    },
+    {
+      "code": "HEIGHTMAP_PNG16",
+      "label": ".png（16 位高程图）",
+      "sort": 20
     }
   ],
   "imageryTargetCrs": [
@@ -349,7 +354,7 @@
       "label": "准备中",
       "sort": 20,
       "attributes": {
-        "imageryOrder": "1"
+        "imageryOrder": "3"
       }
     },
     {
@@ -357,7 +362,7 @@
       "label": "分析中",
       "sort": 30,
       "attributes": {
-        "imageryOrder": "2",
+        "imageryOrder": "1",
         "terrainOrder": "1"
       }
     },
@@ -424,8 +429,8 @@
       "label": "生成中",
       "sort": 150,
       "attributes": {
-        "imageryOrder": "3",
-        "terrainOrder": "3"
+        "imageryOrder": "4",
+        "terrainOrder": "5"
       }
     },
     {
@@ -433,8 +438,8 @@
       "label": "收尾中",
       "sort": 160,
       "attributes": {
-        "imageryOrder": "4",
-        "terrainOrder": "4"
+        "imageryOrder": "5",
+        "terrainOrder": "6"
       }
     },
     {
@@ -456,6 +461,33 @@
       "code": "vector_tiles",
       "label": "生成静态矢量瓦片",
       "sort": 200
+    },
+    {
+      "code": "planning",
+      "label": "计算瓦片总量",
+      "sort": 141,
+      "attributes": {
+        "imageryOrder": "2",
+        "terrainOrder": "4"
+      }
+    },
+    {
+      "code": "resampling",
+      "label": "重采样",
+      "sort": 142,
+      "attributes": {
+        "terrainOrder": "3"
+      }
+    },
+    {
+      "code": "vector_exporting",
+      "label": "合并矢量要素",
+      "sort": 143
+    },
+    {
+      "code": "vector_indexing",
+      "label": "校验矢量索引",
+      "sort": 144
     }
   ],
   "importStage": [

@@ -123,7 +123,7 @@ public final class VectorRasterTileGenerator {
                         if (now - lastReport > TimeUnit.SECONDS.toNanos(1) || completed == total) {
                             ObjectNode event = json.createObjectNode().put("event", "progress").put("code", "VECTOR_RASTER_TILES")
                                     .put("message", "生成栅格瓦片 " + completed + "/" + total)
-                                    .put("completed", completed * 1000 / total);
+                                    .put("completed", completed).put("total", total).put("unit", "TILE");
                             System.out.println(json.writeValueAsString(event));
                             System.out.flush();
                             lastReport = now;
