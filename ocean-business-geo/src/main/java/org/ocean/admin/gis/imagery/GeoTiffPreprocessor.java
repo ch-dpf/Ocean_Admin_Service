@@ -59,6 +59,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -235,21 +239,8 @@ public class GeoTiffPreprocessor {
                     plan.globalTargetGrid().getGridRange2D().width,
                     plan.globalTargetGrid().getGridRange2D().height);
 
-            List<PreparedPart> parts = new ArrayList<>(plan.windows().size());
-            try (MosaicWindows windowReader = new MosaicWindows(members, inspection)) {
-                for (ReadWindow window : plan.windows()) {
-                    PreparedPart part = preparePart(windowReader, inspection, options,
-                            generationDirectory, window);
-                    parts.add(part);
-                    progressListener.accept(ProgressStage.determinate(
-                            "preparing",
-                            "正在标准化影像分块：" + (window.sequence() + 1)
-                                    + "/" + plan.windows().size(),
-                            window.sequence() + 1L,
-                            plan.windows().size(),
-                            ProgressUnit.BLOCK));
-                }
-            }
+            List<PreparedPart> parts = prepareParts(members, inspection, options, generationDirectory,
+                    plan.windows(), progressListener);
 
             for (var member : members) {
                 member.source().validateUnchanged();
@@ -275,6 +266,66 @@ public class GeoTiffPreprocessor {
             }
             throw ex;
         }
+    }
+
+    private List<PreparedPart> prepareParts(List<Member> members, RasterInspection inspection,
+            ImageryTileOptions options, Path directory, List<ReadWindow> windows,
+            Consumer<ProgressStage> progress) throws Exception {
+        int processors = Runtime.getRuntime().availableProcessors();
+        long heap = Runtime.getRuntime().maxMemory();
+        long largestWindow = 1;
+        for (ReadWindow window : windows) {
+            var source = window.sourceRead();
+            var target = window.targetGrid().getGridRange2D();
+            largestWindow = Math.max(largestWindow,
+                    Math.max((long) source.width * source.height, (long) target.width * target.height));
+        }
+        // 每个窗口同时持有源、重采样输出及概览，按像元数限制并行窗口。
+        int workers = (int) Math.max(1, Math.min(8, Math.min(processors / 3, heap / 64 / largestWindow)));
+        workers = Math.max(1, Math.min(workers, windows.size()));
+        var next = new AtomicInteger();
+        var parts = new PreparedPart[windows.size()];
+        try (var executor = Executors.newFixedThreadPool(workers)) {
+            var completed = new ExecutorCompletionService<Void>(executor);
+            var count = new AtomicInteger();
+            try {
+                for (int worker = 0; worker < workers; worker++) {
+                    completed.submit(() -> {
+                        try (var reader = new MosaicWindows(members, inspection)) {
+                            int index;
+                            while ((index = next.getAndIncrement()) < windows.size()) {
+                                if (Thread.currentThread().isInterrupted())
+                                    throw new InterruptedException("影像预处理已中断");
+                                parts[index] = preparePart(reader, inspection, options, directory, windows.get(index));
+                                count.incrementAndGet();
+                            }
+                        }
+                        return null;
+                    });
+                }
+                int reported = 0;
+                while (workers > 0) {
+                    var finished = completed.poll(2, TimeUnit.SECONDS);
+                    if (finished != null) {
+                        finished.get();
+                        workers--;
+                    }
+                    int done = count.get();
+                    if (done != reported) {
+                        progress.accept(ProgressStage.determinate("preparing",
+                                "正在标准化影像分块：" + done + "/" + windows.size(),
+                                done, windows.size(), ProgressUnit.BLOCK));
+                        reported = done;
+                    }
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw ex;
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+        return List.of(parts);
     }
 
     private PreparedPart preparePart(MosaicWindows windowReader,
@@ -946,7 +997,7 @@ public class GeoTiffPreprocessor {
         }
 
         BufferedImage read(GridEnvelope2D region) throws IOException {
-            if (single != null) return reader(single).read(region);
+            if (single != null) return reader(single).read(region, false);
             var hits = new ArrayList<Placed>();
             for (Object item : index.query(new Envelope(region.x, region.getMaxX(), region.y, region.getMaxY()))) {
                 hits.add((Placed) item);
@@ -960,7 +1011,7 @@ public class GeoTiffPreprocessor {
                     if (clipped.isEmpty()) continue;
                     var local = new GridEnvelope2D(clipped.x - hit.extent().x, clipped.y - hit.extent().y,
                             clipped.width, clipped.height);
-                    var pixels = reader(hit.member()).read(local);
+                    var pixels = reader(hit.member()).read(local, true);
                     try {
                         graphics.drawImage(pixels, clipped.x - region.x, clipped.y - region.y, null);
                     } finally {
@@ -1038,7 +1089,7 @@ public class GeoTiffPreprocessor {
             }
         }
 
-        private BufferedImage read(GridEnvelope2D region) throws IOException {
+        private BufferedImage read(GridEnvelope2D region, boolean compositing) throws IOException {
             Rectangle rectangle = new Rectangle(region.x, region.y, region.width, region.height);
             ImageReadParam parameters = reader.getDefaultReadParam();
             parameters.setSourceRegion(rectangle);
@@ -1046,6 +1097,11 @@ public class GeoTiffPreprocessor {
             if (image == null) {
                 throw new IOException("GeoTIFF ImageReader 返回空窗口: " + region);
             }
+            // 合成画布已有透明通道，可直接绘制无需有效性转换的 RGB 窗口。
+            var color = image.getColorModel();
+            if (compositing && maskReader == null && noData == null && !color.hasAlpha()
+                    && color.getColorSpace().isCS_sRGB()
+                    && image.getRaster().getTransferType() == DataBuffer.TYPE_BYTE) return image;
             BufferedImage mask = null;
             try {
                 if (maskReader != null) {

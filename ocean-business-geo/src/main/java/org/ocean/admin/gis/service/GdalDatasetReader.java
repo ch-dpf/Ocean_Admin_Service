@@ -436,6 +436,8 @@ public class GdalDatasetReader {
         if (parameters != null) {
             request.put("processingType", parameters.processingType().name());
             request.set("parameters", json.valueToTree(parameters));
+            if (parameters instanceof ImageryProcessingParameters)
+                request.put("reuseAlignedRgb", properties.isImageryOptimizationEnabled());
             if (parameters instanceof ImageryProcessingParameters
                     && (parameters.raster() == null || parameters.raster().displayRange() == null)) {
                 request.put("operation", "RASTER_STATISTICS");
@@ -461,7 +463,7 @@ public class GdalDatasetReader {
                 error.path("message").asString("GDAL Java 读取失败"));
         if (!result.path("vectors").isArray() || !result.path("rasters").isArray())
             throw failure("INVALID_NATIVE_METADATA", "GDAL 工作进程结果结构无效");
-        if ("RASTER_STATISTICS".equals(request.path("operation").asText())) {
+        if ("RASTER_STATISTICS".equals(request.path("operation").asText()) && result.path("rasters").isEmpty()) {
             JsonNode range = result.path("displayRange");
             if (!range.isMissingNode()) {
                 if (!range.isArray() || range.size() != 2 || !range.get(0).isNumber() || !range.get(1).isNumber()
@@ -472,6 +474,7 @@ public class GdalDatasetReader {
             }
             return;
         }
+        context.processingRequest = null;
         for (JsonNode source : result.path("vectors")) {
             context.vectors.add(new VectorSource(source.path("key").asString(), source.path("name").asString(),
                     resultPath(directory, source), source.path("sourceCrs").asString(null), source.get("sourceExtent"), source.get("metadata")));
@@ -900,6 +903,7 @@ public class GdalDatasetReader {
         private final ObjectNode result;
         private final Consumer<ProgressStage> progress;
         private boolean statisticsOnly;
+        private boolean reuseAlignedRgb;
         private int selectedRasterCount;
         private List<Double> automaticDisplayRange;
 
@@ -1023,6 +1027,7 @@ public class GdalDatasetReader {
                         default -> throw failure("INVALID_READ_OPTIONS", "栅格处理用途无效");
                     };
                     worker.statisticsOnly = "RASTER_STATISTICS".equals(request.path("operation").asText());
+                    worker.reuseAlignedRgb = request.path("reuseAlignedRgb").asBoolean();
                     JsonNode range = request.path("automaticDisplayRange");
                     if (range.isArray() && range.size() == 2)
                         worker.automaticDisplayRange = List.of(range.get(0).asDouble(), range.get(1).asDouble());
@@ -1336,6 +1341,7 @@ public class GdalDatasetReader {
                 } finally { band.delete(); gdal.ErrorReset(); }
             }
             RasterPlan plan = parameters == null ? null : planRaster(info, parameters);
+            if (reuseAlignedRgb(source, info, key, sourceName, options, warnings, plan, explicit)) return;
             if (statisticsOnly) {
                 if (plan != null && plan.needsDisplayRange(info)) collectDisplayRange(source, plan);
                 return;
@@ -1489,6 +1495,69 @@ public class GdalDatasetReader {
                 if (selected != null) selected.delete();
                 selection.delete();
             }
+        }
+
+        /** 原网格及像元与派生输入等价时，复用隔离目录中的 TIFF，避免全图生成全不透明的 alpha。 */
+        private boolean reuseAlignedRgb(Dataset source, JsonNode info, String key, String sourceName,
+                JsonNode options, JsonNode warnings, RasterPlan plan, String explicitCrs) throws IOException {
+            if (!reuseAlignedRgb || plan == null || !"IMAGERY".equals(plan.purpose())
+                    || !"EPSG:3857".equals(plan.targetCrs()) || !"default".equals(key)
+                    || explicitCrs != null || !warnings.isEmpty() || plan.displayRange() != null
+                    || !plan.bands().equals(List.of(1, 2, 3)) || source.GetRasterCount() != 3
+                    || !"GTiff".equals(info.path("driverShortName").asText())
+                    || !info.path("gcps").isMissingNode() || !info.path("metadata").path("RPC").isEmpty()) return false;
+            var metadataDomains = info.path("metadata");
+            String compression = metadataDomains.path("IMAGE_STRUCTURE").path("COMPRESSION").asText("");
+            if (!Set.of("", "LZW", "DEFLATE").contains(compression)
+                    || !metadataDomains.path("COLOR_PROFILE").isEmpty()) return false;
+            var grid = info.path("geoTransform");
+            if (grid.size() != 6 || grid.get(1).asDouble() <= 0 || grid.get(5).asDouble() >= 0
+                    || grid.get(1).asDouble() != -grid.get(5).asDouble()
+                    || grid.get(2).asDouble() != 0 || grid.get(4).asDouble() != 0) return false;
+            var actual = source.GetSpatialRef();
+            var target = new SpatialReference();
+            try {
+                if (actual == null || target.ImportFromEPSG(3857) != 0) return false;
+                actual.SetAxisMappingStrategy(org.gdal.osr.osrConstants.OAMS_TRADITIONAL_GIS_ORDER);
+                target.SetAxisMappingStrategy(org.gdal.osr.osrConstants.OAMS_TRADITIONAL_GIS_ORDER);
+                if (actual.IsSame(target) != 1) return false;
+            } finally {
+                if (actual != null) actual.delete();
+                target.delete();
+            }
+            var colors = List.of("Red", "Green", "Blue");
+            for (int index = 0; index < colors.size(); index++) {
+                var description = info.path("bands").get(index);
+                if (!"Byte".equals(description.path("type").asText())
+                        || !colors.get(index).equals(description.path("colorInterpretation").asText())
+                        || description.path("metadata").path("IMAGE_STRUCTURE").path("NBITS").asInt(8) != 8
+                        || description.path("scale").asDouble(1) != 1 || description.path("offset").asDouble(0) != 0)
+                    return false;
+                var band = source.GetRasterBand(index + 1);
+                try {
+                    if (band.GetMaskFlags() != gdalconstConstants.GMF_ALL_VALID) return false;
+                } finally { band.delete(); }
+            }
+            var files = source.GetFileList();
+            if (files == null || files.size() != 1) return false;
+            Path input = Path.of(source.GetDescription()).toAbsolutePath().normalize();
+            if (!input.startsWith(directory.resolve("source")) || !Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS))
+                return false;
+            String filename = "raster-" + result.path("rasters").size() + ".tif";
+            try {
+                Files.createLink(directory.resolve(filename), input);
+            } catch (IOException | UnsupportedOperationException | SecurityException ex) {
+                return false;
+            }
+            var metadata = json.createObjectNode();
+            metadata.set("sourceDataset", info);
+            metadata.set("normalizedDataset", info);
+            metadata.set("readOptions", options);
+            metadata.set("processingPlan", json.valueToTree(plan));
+            metadata.putObject("normalization").put("resampled", false).put("resampling", "NONE")
+                    .put("coordinateErrorThresholdPixels", 0).put("rawSourceUnchanged", true);
+            append("rasters", key, sourceName, filename, plan.targetCrs(), info.get("cornerCoordinates"), metadata);
+            return true;
         }
 
         /** 分块扫描有效颜色值；忽略NoData、非有限值、掩膜外和完全透明的像元，不写回来源统计。 */

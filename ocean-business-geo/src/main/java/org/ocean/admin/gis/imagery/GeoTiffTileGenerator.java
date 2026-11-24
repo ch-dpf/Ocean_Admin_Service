@@ -23,8 +23,12 @@ import org.ocean.admin.gis.progress.ProgressUnit;
 import org.ocean.admin.gis.progress.ProgressStage;
 
 import javax.imageio.ImageIO;
+import javax.imageio.IIOImage;
 import javax.imageio.ImageReader;
-import javax.imageio.stream.ImageInputStream;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.FileImageInputStream;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -38,12 +42,18 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import tools.jackson.databind.ObjectMapper;
 
@@ -55,7 +65,7 @@ public class GeoTiffTileGenerator {
     private static final double GEOGRAPHIC_BOUNDARY_TOLERANCE = 1e-6;
     private static final int META_TILE_SIZE = 4;
     private static final int MIN_VISIBLE_PIXELS = 1;
-    private static final long PROGRESS_REPORT_INTERVAL_NANOS = 2_000_000_000L;
+    private static final int META_TILE_BATCH = 16;
     private static final CoordinateReferenceSystem WEB_MERCATOR = decode("EPSG:3857");
     private static final CoordinateReferenceSystem WGS84 = decode("EPSG:4326");
 
@@ -198,31 +208,7 @@ public class GeoTiffTileGenerator {
                 }
             }
             index.build();
-            long completed = 0;
-            long lastReport = 0;
-            try (PartReaderCache readers = new PartReaderCache(8);
-                    PartImageCache images = new PartImageCache(2)) {
-                RasterSymbolizer symbolizer = new StyleBuilder().createRasterSymbolizer();
-                Interpolation interpolation = interpolation(options.resampling());
-                progressListener.accept(ProgressStage.determinate("generating", "开始生成集合影像瓦片",
-                        0, plan.tileCount(), ProgressUnit.TILE));
-                for (PlannedTile tile : plan.tiles()) {
-                    BufferedImage rendered = renderMetaTile(index, readers, images,
-                            symbolizer, interpolation, tile.range(), options);
-                    try {
-                        completed += splitAndWrite(rendered, tile, target, options);
-                    } finally {
-                        rendered.flush();
-                    }
-                    long now = System.nanoTime();
-                    if (completed == plan.tileCount() || now - lastReport >= PROGRESS_REPORT_INTERVAL_NANOS) {
-                        lastReport = now;
-                        progressListener.accept(ProgressStage.determinate("generating",
-                                "正在生成集合影像瓦片：" + completed + "/" + plan.tileCount(),
-                                completed, plan.tileCount(), ProgressUnit.TILE));
-                    }
-                }
-            }
+            long completed = generateTiles(plan, index, target, options, progressListener);
             for (SourceRaster source : plan.sources()) {
                 source.validateUnchanged();
             }
@@ -235,6 +221,106 @@ public class GeoTiffTileGenerator {
             progressListener.accept(ProgressStage.determinate("finalizing", "集合影像元数据已保存", 1, 1, ProgressUnit.OPERATION));
         } catch (Exception ex) {
             throw new IllegalStateException("影像集合切片失败: " + ex.getMessage(), ex);
+        }
+    }
+
+    private long generateTiles(MosaicPlan plan, STRtree index, Path output, ImageryTileOptions options,
+            Consumer<ProgressStage> progress) throws Exception {
+        int processors = Runtime.getRuntime().availableProcessors();
+        long heap = Runtime.getRuntime().maxMemory();
+        int workers = (int) Math.max(1, Math.min(12, Math.min(processors / 2, heap / (256L << 20))));
+        int batches = (plan.tiles().size() - 1) / META_TILE_BATCH + 1;
+        workers = Math.min(workers, batches);
+        // 每个列目录只创建一次，避免不同元瓦片重复触发文件系统检查。
+        var columns = new BitSet();
+        int zoom = -1;
+        Path level = output;
+        for (PlannedTile tile : plan.tiles()) {
+            var range = tile.range();
+            if (range.zoom() != zoom) {
+                zoom = range.zoom();
+                level = output.resolve(Integer.toString(zoom));
+                columns.clear();
+            }
+            for (int x = range.minX(); x <= range.maxX(); x++) {
+                if (!columns.get(x)) {
+                    Files.createDirectories(level.resolve(Integer.toString(x)));
+                    columns.set(x);
+                }
+            }
+        }
+        progress.accept(ProgressStage.determinate("generating", "开始生成集合影像瓦片",
+                0, plan.tileCount(), ProgressUnit.TILE));
+        var nextBatch = new AtomicInteger();
+        var written = new AtomicLong();
+        try (var executor = Executors.newFixedThreadPool(workers)) {
+            var completions = new ExecutorCompletionService<Void>(executor);
+            try {
+                for (int worker = 0; worker < workers; worker++) {
+                    completions.submit(() -> {
+                        writeBatches(plan.tiles(), index, output, options, nextBatch, written);
+                        return null;
+                    });
+                }
+                long reported = 0;
+                while (workers > 0) {
+                    var finished = completions.poll(2, TimeUnit.SECONDS);
+                    if (finished != null) {
+                        finished.get();
+                        workers--;
+                    }
+                    long count = written.get();
+                    if (count != reported) {
+                        progress.accept(ProgressStage.determinate("generating",
+                                "正在生成集合影像瓦片：" + count + "/" + plan.tileCount(),
+                                count, plan.tileCount(), ProgressUnit.TILE));
+                        reported = count;
+                    }
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw ex;
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+        return written.get();
+    }
+
+    private void writeBatches(List<PlannedTile> tiles, STRtree index, Path output, ImageryTileOptions options,
+            AtomicInteger nextBatch, AtomicLong written) throws Exception {
+        var writers = ImageIO.getImageWritersByFormatName(options.outputFormat().extension());
+        if (!writers.hasNext()) throw new IOException("当前 JVM 没有可用的影像编码器: " + options.outputFormat());
+        ImageWriter writer = writers.next();
+        try (var readers = new PartReaderCache(8); var images = new PartImageCache(8)) {
+            RasterSymbolizer symbolizer = new StyleBuilder().createRasterSymbolizer();
+            Interpolation interpolation = interpolation(options.resampling());
+            ImageWriteParam encoding = writer.getDefaultWriteParam();
+            String[] compressionTypes = encoding.canWriteCompressed() ? encoding.getCompressionTypes() : null;
+            if (options.outputFormat() == ImageryTileOptions.OutputFormat.PNG && compressionTypes != null
+                    && compressionTypes.length > 0) {
+                // PNG 压缩等级只影响编码耗时和字节数，颜色与 alpha 保持无损。
+                encoding.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                encoding.setCompressionType(compressionTypes[0]);
+                encoding.setCompressionQuality(2f / 3f);
+            }
+            int start;
+            while ((start = nextBatch.getAndAdd(META_TILE_BATCH)) < tiles.size()) {
+                int end = Math.min(start + META_TILE_BATCH, tiles.size());
+                for (int i = start; i < end; i++) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException("影像切片已中断");
+                    var tile = tiles.get(i);
+                    BufferedImage rendered = renderMetaTile(index, readers, images,
+                            symbolizer, interpolation, tile.range(), options);
+                    try {
+                        written.addAndGet(splitAndWrite(rendered, tile, output, options, writer, encoding));
+                    } finally {
+                        rendered.flush();
+                    }
+                }
+            }
+        } finally {
+            writer.dispose();
         }
     }
 
@@ -354,24 +440,29 @@ public class GeoTiffTileGenerator {
                 * metaTile.pixelWidth() / metaTile.bounds().getWidth()));
         int desiredHeight = Math.max(1, (int) Math.ceil(part.bounds().getHeight()
                 * metaTile.pixelHeight() / metaTile.bounds().getHeight()));
-        BufferedImage image = imageCache.image(part, desiredWidth, desiredHeight);
+        var window = imageCache.window(part, desiredWidth, desiredHeight, metaTile.bounds());
+        if (window == null) return;
         AffineTransform pixelToWorld = new AffineTransform(
-                part.bounds().getWidth() / image.getWidth(), 0.0,
-                0.0, -part.bounds().getHeight() / image.getHeight(),
+                part.bounds().getWidth() / window.rasterWidth(), 0.0,
+                0.0, -part.bounds().getHeight() / window.rasterHeight(),
                 part.bounds().getMinX(), part.bounds().getMaxY());
         AffineTransform pixelToScreen = new AffineTransform(worldToScreen);
         pixelToScreen.concatenate(pixelToWorld);
-        graphics.drawImage(image, pixelToScreen, null);
+        pixelToScreen.translate(window.region().x, window.region().y);
+        try {
+            graphics.drawImage(window.image(), pixelToScreen, null);
+        } finally {
+            window.image().flush();
+        }
     }
 
     private int splitAndWrite(BufferedImage rendered, PlannedTile planned,
-            Path output, ImageryTileOptions options) throws IOException {
+            Path output, ImageryTileOptions options, ImageWriter writer, ImageWriteParam encoding) throws IOException {
         MetaTileRange metaTile = planned.range();
         int written = 0;
         for (int x = metaTile.minX(); x <= metaTile.maxX(); x++) {
             Path tileDirectory = output.resolve(Integer.toString(metaTile.zoom()))
                     .resolve(Integer.toString(x));
-            Files.createDirectories(tileDirectory);
             for (int y = metaTile.minY(); y <= metaTile.maxY(); y++) {
                 int bit = 1 << ((y - metaTile.minY()) * META_TILE_SIZE + x - metaTile.minX());
                 if ((planned.mask() & bit) == 0) {
@@ -398,9 +489,13 @@ public class GeoTiffTileGenerator {
                         options.targetCrs().matrixHeight(metaTile.zoom()), y);
                 Path tilePath = tileDirectory.resolve(
                         storedY + "." + options.outputFormat().extension());
-                if (!ImageIO.write(tile, options.outputFormat().extension(), tilePath.toFile())) {
-                    throw new IOException("当前 JVM 没有可用的影像编码器: "
-                            + options.outputFormat().extension());
+                try (var file = Files.newOutputStream(tilePath);
+                        var stream = new MemoryCacheImageOutputStream(file)) {
+                    writer.setOutput(stream);
+                    writer.write(null, new IIOImage(tile, null, null), encoding);
+                } finally {
+                    writer.reset();
+                    tile.flush();
                 }
                 written++;
             }
@@ -683,35 +778,43 @@ public class GeoTiffTileGenerator {
 
     private static final class PartImageCache implements AutoCloseable {
         private final int capacity;
-        private final LinkedHashMap<PartImageKey, BufferedImage> images =
+        private final LinkedHashMap<Path, TiffInput> inputs =
                 new LinkedHashMap<>(8, 0.75f, true);
 
         private PartImageCache(int capacity) {
             this.capacity = capacity;
         }
 
-        private BufferedImage image(GeoTiffPreprocessor.PreparedPart part,
-                int desiredWidth, int desiredHeight) throws IOException {
+        private PartWindow window(GeoTiffPreprocessor.PreparedPart part, int desiredWidth, int desiredHeight,
+                ReferencedEnvelope bounds) throws IOException {
             int level = overviewLevel(part, desiredWidth, desiredHeight);
-            PartImageKey key = new PartImageKey(part.path(), level);
-            BufferedImage existing = images.get(key);
-            if (existing != null) {
-                return existing;
+            Path path = level == 0 ? part.path()
+                    : part.path().resolveSibling(part.path().getFileName() + ".ovr");
+            int page = Math.max(0, level - 1);
+            var source = inputs.get(path);
+            if (source == null) {
+                if (inputs.size() == capacity) inputs.pollFirstEntry().getValue().close();
+                source = new TiffInput(path);
+                inputs.put(path, source);
             }
-            BufferedImage loaded = level == 0
-                    ? ImageIO.read(part.path().toFile())
-                    : readOverview(part.path(), level - 1);
-            if (loaded == null) {
-                throw new IOException("无法读取影像预处理分块: " + part.path());
-            }
-            images.put(key, loaded);
-            if (images.size() > capacity) {
-                Map.Entry<PartImageKey, BufferedImage> eldest =
-                        images.entrySet().iterator().next();
-                images.remove(eldest.getKey());
-                eldest.getValue().flush();
-            }
-            return loaded;
+            var reader = source.reader;
+            int width = reader.getWidth(page);
+            int height = reader.getHeight(page);
+            var extent = part.bounds();
+            double xScale = width / extent.getWidth();
+            double yScale = height / extent.getHeight();
+            // 插值需要窗口边缘的相邻像元，留出两个像元并保留整幅仿射网格。
+            int left = Math.max(0, (int) Math.floor((bounds.getMinX() - extent.getMinX()) * xScale) - 2);
+            int top = Math.max(0, (int) Math.floor((extent.getMaxY() - bounds.getMaxY()) * yScale) - 2);
+            int right = Math.min(width, (int) Math.ceil((bounds.getMaxX() - extent.getMinX()) * xScale) + 2);
+            int bottom = Math.min(height, (int) Math.ceil((extent.getMaxY() - bounds.getMinY()) * yScale) + 2);
+            if (left >= right || top >= bottom) return null;
+            var region = new Rectangle(left, top, right - left, bottom - top);
+            var parameters = reader.getDefaultReadParam();
+            parameters.setSourceRegion(region);
+            var image = reader.read(page, parameters);
+            if (image == null) throw new IOException("无法读取影像预处理分块: " + path);
+            return new PartWindow(image, region, width, height);
         }
 
         private int overviewLevel(GeoTiffPreprocessor.PreparedPart part,
@@ -725,36 +828,50 @@ public class GeoTiffTileGenerator {
             return Math.max(0, Math.min(part.overviewCount(), nearest));
         }
 
-        private BufferedImage readOverview(Path base, int imageIndex) throws IOException {
-            Path overview = base.resolveSibling(base.getFileName() + ".ovr");
-            try (ImageInputStream input = ImageIO.createImageInputStream(overview.toFile())) {
-                if (input == null) {
-                    throw new IOException("无法打开影像分块概览: " + overview);
-                }
-                Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
-                if (!readers.hasNext()) {
-                    throw new IOException("没有可用的 TIFF overview 读取器: " + overview);
-                }
-                ImageReader reader = readers.next();
+        @Override
+        public void close() throws IOException {
+            IOException failure = null;
+            for (var input : inputs.values()) {
                 try {
-                    reader.setInput(input, true, true);
-                    return reader.read(imageIndex);
-                } finally {
-                    reader.dispose();
+                    input.close();
+                } catch (IOException ex) {
+                    if (failure == null) failure = ex;
+                    else failure.addSuppressed(ex);
                 }
+            }
+            if (failure != null) throw failure;
+        }
+    }
+
+    private static final class TiffInput implements AutoCloseable {
+        private final FileImageInputStream stream;
+        private final ImageReader reader;
+
+        private TiffInput(Path path) throws IOException {
+            stream = new FileImageInputStream(path.toFile());
+            ImageReader selected = null;
+            try {
+                Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+                if (!readers.hasNext()) throw new IOException("没有可用的 TIFF 读取器: " + path);
+                selected = readers.next();
+                selected.setInput(stream, false, true);
+                reader = selected;
+            } catch (IOException | RuntimeException ex) {
+                if (selected != null) selected.dispose();
+                try { stream.close(); }
+                catch (IOException closeFailure) { ex.addSuppressed(closeFailure); }
+                throw ex;
             }
         }
 
         @Override
-        public void close() {
-            for (BufferedImage image : images.values()) {
-                image.flush();
-            }
-            images.clear();
+        public void close() throws IOException {
+            try { reader.dispose(); }
+            finally { stream.close(); }
         }
     }
 
-    private record PartImageKey(Path path, int level) { }
+    private record PartWindow(BufferedImage image, Rectangle region, int rasterWidth, int rasterHeight) { }
 
     public record MosaicPlan(List<SourceRaster> sources, ReferencedEnvelope geographicBounds,
             ZoomRange zooms, List<PlannedTile> tiles, long tileCount) { }
