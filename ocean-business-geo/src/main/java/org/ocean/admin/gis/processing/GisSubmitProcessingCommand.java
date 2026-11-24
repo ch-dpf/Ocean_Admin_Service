@@ -1,7 +1,6 @@
 package org.ocean.admin.gis.processing;
 
 import org.ocean.admin.gis.dto.GisProcessingParameters;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -11,9 +10,6 @@ public record GisSubmitProcessingCommand(
         GisProcessingType processingType,
         String taskName,
         GisProcessingParameters parameters,
-        List<MultipartFile> uploadFiles,
-        String workspaceCode,
-        String relativePath,
         List<Long> fileMetaIds,
         Long dataSetId) {
 }

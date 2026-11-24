@@ -22,7 +22,7 @@ deploy/
 
 ## 部署前准备
 
-1. 克隆仓库后执行 `git lfs pull`，确保 `ocean-terrain-engine/src/main/resources/geoid/` 中的高程基准数据已下载。
+1. 克隆仓库后执行 `git lfs pull`，取得 `ocean-terrain-engine/src/main/resources/geoid/` 下的高程基准数据和 `deploy/resources/basemap/world.200408.3x21600x10800_geo.tif`。裸机部署时从项目根目录启动并随包保留底图文件；应用镜像构建时会将其复制到同一相对路径。底图通过同源 `/gis/wms` 的 `world_2000m` 图层读取。
 2. 复制配置模板并修改所有 `change-me`：
 
 ```bash

@@ -30,7 +30,7 @@ public class VectorResourceInputResolver implements GisProcessingInputResolver {
 
     @Override public GisInputSourceType type() { return GisInputSourceType.VECTOR_RESOURCE; }
 
-    @Override public PreparedInputs prepare(GisSubmitProcessingCommand command, String taskNo, long tileSetId) {
+    @Override public List<GisProcessingInput> prepare(GisSubmitProcessingCommand command, String taskNo, long tileSetId) {
         var parameters = (VectorProcessingParameters) command.parameters();
         var state = styles.require(parameters.dataSetId(), false);
         if (!state.getDataRevision().equals(parameters.dataRevision()))
@@ -43,7 +43,7 @@ public class VectorResourceInputResolver implements GisProcessingInputResolver {
         input.setOriginalName("source.gpkg");
         input.setExtension("gpkg");
         input.setStorageKey(storage.taskWorkspace(tileSetId, taskNo).outputKey());
-        return new PreparedInputs(List.of(input), null);
+        return List.of(input);
     }
 
     @Override public List<Path> resolveRuntime(List<GisProcessingInput> inputs) {

@@ -2,17 +2,12 @@ package org.ocean.admin.gis.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.media.Content;
-import io.swagger.v3.oas.annotations.media.Encoding;
-import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.ocean.admin.gis.dto.GisCreateProcessingTaskRequest;
 import org.ocean.admin.gis.dto.GisManagedProcessingRequest;
-import org.ocean.admin.gis.dto.GisWorkspaceProcessingRequest;
 import org.ocean.admin.gis.service.ProcessingTaskRecordService;
 import org.ocean.admin.gis.service.ProcessingService;
 import org.ocean.admin.gis.vo.GisBatchProcessingTaskVO;
@@ -31,9 +26,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -138,33 +131,6 @@ public class ProcessingTaskController {
     public ResponseResult<GisProcessingTaskDetailVO> getTaskDetail(
             @PathVariable Long taskId) {
         return ResponseResult.success(taskService.getTaskDetail(taskId));
-    }
-
-    @PostMapping(value = "/process", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "新建多文件处理任务",
-            description = "request 为 JSON，files 为本次上传的文件；地形和影像均支持多个 GeoTIFF 生成一个静态瓦片集")
-    @OperationLog(module = "GIS_PROCESSING_TASK", type = OperationType.SUBMIT,
-            description = "新建GIS多文件处理任务", recordResponse = true)
-    public ResponseResult<GisBatchProcessingTaskVO> createProcessingTask(
-            @RequestBody(content = @Content(encoding = @Encoding(
-                    name = "request", contentType = MediaType.APPLICATION_JSON_VALUE)))
-            @Valid @RequestPart("request") GisCreateProcessingTaskRequest request,
-            @Parameter(description = "待处理文件列表", required = true)
-            @RequestPart("files") List<MultipartFile> files) {
-        return ResponseResult.success("处理任务已提交",
-                processingService.submitBatch(request, files));
-    }
-
-    @PostMapping("/process-workspace")
-    @Operation(summary = "提交受控工作空间切片任务",
-            description = "仅接受已配置工作空间编码及其根目录下的相对文件或目录路径")
-    @OperationLog(module = "GIS_PROCESSING_TASK", type = OperationType.SUBMIT,
-            description = "提交GIS受控工作空间切片任务", recordResponse = true)
-    public ResponseResult<GisBatchProcessingTaskVO> processWorkspace(
-            @Valid @org.springframework.web.bind.annotation.RequestBody
-            GisWorkspaceProcessingRequest request) {
-        return ResponseResult.success("工作空间处理任务已提交",
-                processingService.submitWorkspace(request));
     }
 
     @PostMapping("/process-managed")

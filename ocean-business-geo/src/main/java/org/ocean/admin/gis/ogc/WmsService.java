@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,6 +28,10 @@ import java.util.Map;
 @Slf4j
 @Service
 public class WmsService {
+
+    static final String BASEMAP_LAYER = "world_2000m";
+    private static final Path BASEMAP_FILE = Path.of("deploy", "resources", "basemap",
+            "world.200408.3x21600x10800_geo.tif");
 
     private static final String SERVICE_TYPE = "WMS";
     private static final String VERSION = "1.3.0";
@@ -150,6 +155,9 @@ public class WmsService {
 
         List<WmsInfoWriter.FeatureInfo> features = new ArrayList<>();
         for (String layerCode : request.queryLayers()) {
+            if (BASEMAP_LAYER.equals(layerCode)) {
+                throw new OgcException("LayerNotQueryable", "QUERY_LAYERS", "底图不提供像元查询");
+            }
             if (catalog.loadVector(layerCode, null) != null) {
                 // WFS 提供矢量要素属性查询；WMS 的矢量图层不做像元采样
                 continue;
@@ -194,6 +202,12 @@ public class WmsService {
                 // 多图层按请求顺序叠放，后画的在前
                 for (int index = 0; index < request.layers().size(); index++) {
                     String layerCode = request.layers().get(index);
+                    if (BASEMAP_LAYER.equals(layerCode)) {
+                        BufferedImage image = renderBasemap(request, index);
+                        graphics.drawImage(image, 0, 0, null);
+                        image.flush();
+                        continue;
+                    }
                     PublicationLayer.RasterLayer raster =
                             catalog.loadRaster(layerCode, OgcProtocol.WMS);
                     if (raster != null) {
@@ -236,6 +250,22 @@ public class WmsService {
             log.error("[OGC][WMS] 渲染地图失败", ex);
             throw new OgcException("NoApplicableCode", null, "渲染地图失败: " + ex.getMessage());
         }
+    }
+
+    /** 内置底图按原生经纬度取图，由客户端重投影到当前地图视图。 */
+    private BufferedImage renderBasemap(WmsMapRequest request, int index) throws Exception {
+        if (!WGS84.equalsIgnoreCase(request.crs())) {
+            throw new OgcException("InvalidCRS", "CRS", "全球影像底图使用 EPSG:4326");
+        }
+        String style = index < request.styles().size() ? request.styles().get(index) : "";
+        if (!style.isBlank() && !DEFAULT_STYLE.equalsIgnoreCase(style)) {
+            throw new OgcException("StyleNotDefined", "STYLES", "全球影像底图仅支持默认样式");
+        }
+        if (!Files.isRegularFile(BASEMAP_FILE)) {
+            throw new OgcException("NoApplicableCode", "LAYERS", "缺少全球影像底图资源");
+        }
+        var bounds = new ReferencedEnvelope(-180, 180, -90, 90, decodeCrs(WGS84));
+        return rasterRenderer.render(List.of(BASEMAP_FILE), bounds, request);
     }
 
     /** 把已发布影像图层的 WGS84 范围变换到请求坐标系，供源 GeoTIFF 窗口读取。 */

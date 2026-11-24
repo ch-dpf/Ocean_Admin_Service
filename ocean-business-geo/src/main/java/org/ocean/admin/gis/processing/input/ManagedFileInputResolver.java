@@ -85,7 +85,7 @@ public class ManagedFileInputResolver implements GisProcessingInputResolver {
     }
 
     @Override
-    public PreparedInputs prepare(GisSubmitProcessingCommand command, String taskNo, long tileSetId) {
+    public List<GisProcessingInput> prepare(GisSubmitProcessingCommand command, String taskNo, long tileSetId) {
         List<GroupSnapshot> snapshots;
         if (command.dataSetId() != null) {
             if (command.fileMetaIds() != null) throw new IllegalArgumentException("数据集整体提交不能同时指定文件ID");
@@ -179,7 +179,7 @@ public class ManagedFileInputResolver implements GisProcessingInputResolver {
             input.setSha256(meta.getSha256());
             inputs.add(input);
         }
-        return new PreparedInputs(inputs, null);
+        return List.copyOf(inputs);
     }
 
     /** 批量读取数据集，不能将未解析、未归组或不可用文件静默排除。 */

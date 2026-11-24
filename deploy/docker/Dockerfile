@@ -90,6 +90,8 @@ WORKDIR /app
 
 COPY --from=builder /workspace/ocean-bootstrap/target/ocean-bootstrap-1.0.0-SNAPSHOT.jar /app/app.jar
 COPY --from=builder /workspace/db/migration /app/db/migration
+COPY deploy/resources/basemap /app/deploy/resources/basemap
+RUN test "$(wc -c < /app/deploy/resources/basemap/world.200408.3x21600x10800_geo.tif)" -eq 176483200
 
 RUN mkdir -p /app/data /app/logs && chown -R ocean:ocean /app
 

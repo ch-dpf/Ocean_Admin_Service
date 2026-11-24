@@ -125,7 +125,15 @@ public final class WmsXmlWriter {
         // 顶层 Root Layer 容纳所有已发布图层（GeoServer 经典结构）
         writer.writeStartElement("", "Layer", NAMESPACE);
         writeText(writer, "Title", "Ocean Admin Root Layer");
-        writeSupportedCrs(writer);
+        writeText(writer, "CRS", "EPSG:4326");
+
+        writer.writeStartElement("", "Layer", NAMESPACE);
+        writer.writeAttribute("queryable", "0");
+        writeText(writer, "Name", WmsService.BASEMAP_LAYER);
+        writeText(writer, "Title", "全球2000米影像");
+        writeGeographicBounds(writer, new double[]{-180, -90, 180, 90});
+        writeBoundingBox(writer, "EPSG:4326", -90, -180, 90, 180);
+        writer.writeEndElement();
 
         for (PublicationLayer.RasterLayer layer : layers) {
             writeLayer(writer, layer);
@@ -149,12 +157,7 @@ public final class WmsXmlWriter {
         writeSupportedCrs(writer);
 
         double[] b = layer.wgs84Bounds();
-        writer.writeStartElement("", "EX_GeographicBoundingBox", NAMESPACE);
-        writeText(writer, "westBoundLongitude", Double.toString(b[0]));
-        writeText(writer, "eastBoundLongitude", Double.toString(b[2]));
-        writeText(writer, "southBoundLatitude", Double.toString(b[1]));
-        writeText(writer, "northBoundLatitude", Double.toString(b[3]));
-        writer.writeEndElement();
+        writeGeographicBounds(writer, b);
 
         writeBoundingBox(writer, "CRS:84", b[0], b[1], b[2], b[3]);
         writeBoundingBox(writer, "EPSG:3857", b[0] * 20037508.342789244 / 180d,
@@ -214,12 +217,7 @@ public final class WmsXmlWriter {
 
         double[] b = layer.wgs84Bounds();
         // WMS 1.3.0 的 EX_GeographicBoundingBox，顺序: westBoundLongitude, eastBoundLongitude, southBoundLatitude, northBoundLatitude
-        writer.writeStartElement("", "EX_GeographicBoundingBox", NAMESPACE);
-        writeText(writer, "westBoundLongitude", Double.toString(b[0]));
-        writeText(writer, "eastBoundLongitude", Double.toString(b[2]));
-        writeText(writer, "southBoundLatitude", Double.toString(b[1]));
-        writeText(writer, "northBoundLatitude", Double.toString(b[3]));
-        writer.writeEndElement(); // EX_GeographicBoundingBox
+        writeGeographicBounds(writer, b);
 
         // 默认 CRS:84 BoundingBox (经度在前，纬度在后)
         writeBoundingBox(writer, "CRS:84", b[0], b[1], b[2], b[3]);
@@ -238,6 +236,15 @@ public final class WmsXmlWriter {
         writer.writeEndElement();
 
         writer.writeEndElement(); // Layer
+    }
+
+    private static void writeGeographicBounds(XMLStreamWriter writer, double[] b) throws XMLStreamException {
+        writer.writeStartElement("", "EX_GeographicBoundingBox", NAMESPACE);
+        writeText(writer, "westBoundLongitude", Double.toString(b[0]));
+        writeText(writer, "eastBoundLongitude", Double.toString(b[2]));
+        writeText(writer, "southBoundLatitude", Double.toString(b[1]));
+        writeText(writer, "northBoundLatitude", Double.toString(b[3]));
+        writer.writeEndElement();
     }
 
     private static void writeBoundingBox(XMLStreamWriter writer, String crs,

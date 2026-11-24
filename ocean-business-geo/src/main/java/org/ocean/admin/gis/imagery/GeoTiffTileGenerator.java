@@ -176,25 +176,25 @@ public class GeoTiffTileGenerator {
                 new ZoomRange(min, max), List.copyOf(tiles), count);
     }
 
-    public void generate(MosaicPlan plan, List<GeoTiffPreprocessor.PreparedRaster> rasters,
+    public void generate(MosaicPlan plan, Map<SourceRaster, GeoTiffPreprocessor.PreparedRaster> rasters,
             String name, Path output, ImageryTileOptions options, Consumer<ProgressStage> progressListener) {
-        if (rasters.size() != plan.sources().size()) {
-            throw new IllegalArgumentException("预处理结果与集合输入数量不一致");
-        }
         Path target = output.toAbsolutePath().normalize();
         STRtree index = new STRtree();
         try {
             Files.createDirectories(target);
-            for (int i = 0; i < rasters.size(); i++) {
-                SourceRaster source = plan.sources().get(i);
+            for (SourceRaster source : plan.sources()) {
                 source.validateUnchanged();
-                for (GeoTiffPreprocessor.PreparedPart part : rasters.get(i).parts()) {
+            }
+            for (var entry : rasters.entrySet()) {
+                SourceRaster source = entry.getKey();
+                var raster = entry.getValue();
+                for (var part : raster.parts()) {
                     if (!Files.isReadable(part.path())) {
                         throw new IllegalStateException("影像分块不可读: " + part.path());
                     }
-                    ReferencedEnvelope bounds = rasters.get(i).singleSource() ? source.bounds()
+                    ReferencedEnvelope bounds = raster.singleSource() ? source.bounds()
                             : part.bounds().transform(coordinateReferenceSystem(options.targetCrs()), true);
-                    index.insert(bounds, new IndexedPart(part, source, rasters.get(i).singleSource()));
+                    index.insert(bounds, new IndexedPart(part, source, raster.singleSource()));
                 }
             }
             index.build();

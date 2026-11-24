@@ -8,13 +8,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import org.ocean.admin.gis.config.VectorTileProperties;
 import org.ocean.admin.gis.dto.GisVectorRequests;
-import org.ocean.admin.gis.dto.GisCreateProcessingTaskRequest;
 import org.ocean.admin.gis.dto.GisManagedProcessingRequest;
 import org.ocean.admin.gis.dto.ImageryProcessingParameters;
 import org.ocean.admin.gis.dto.GisProcessingParameters;
 import org.ocean.admin.gis.dto.TerrainProcessingParameters;
 import org.ocean.admin.gis.dto.TaskStatus;
-import org.ocean.admin.gis.dto.GisWorkspaceProcessingRequest;
 import org.ocean.admin.gis.entity.GisProcessingInput;
 import org.ocean.admin.gis.entity.GisFileFormat;
 import org.ocean.admin.gis.imagery.ImageryTileOptions;
@@ -28,17 +26,14 @@ import org.ocean.admin.gis.processing.engine.GisFileProcessingEngineRegistry;
 import org.ocean.admin.gis.processing.engine.VectorFileProcessingEngine;
 import org.ocean.admin.gis.processing.input.GisProcessingInputResolver;
 import org.ocean.admin.gis.processing.input.GisProcessingInputResolverRegistry;
-import org.ocean.admin.gis.util.FileUploadUtil;
 import org.ocean.admin.gis.terrain.engine.TerrainOptions;
 import org.ocean.admin.gis.vo.GisBatchProcessingTaskVO;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -46,10 +41,6 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class ProcessingService {
-    private static final int MAX_FILES = 100;
-    private static final long MAX_TOTAL_SIZE = 5L * 1024 * 1024 * 1024;
-    private static final String DEFAULT_WORKSPACE_CODE = "default";
-    private static final String DEFAULT_WORKSPACE_RELATIVE_PATH = ".";
 
     private final GisDictionaryService dictionaries;
     private final GisProcessingStorageService storageService;
@@ -100,7 +91,7 @@ public class ProcessingService {
             throw new IllegalArgumentException("该数据集分类不支持静态瓦片生成");
         }
         return submit(new GisSubmitProcessingCommand(GisInputSourceType.MANAGED_FILE, type,
-                request.taskName(), readParameters(type, request.parameters()), null, null, null, null, dataSetId));
+                request.taskName(), readParameters(type, request.parameters()), null, dataSetId));
     }
 
     public GisBatchProcessingTaskVO submitVector(Long dataSetId, GisVectorRequests.TileBuild request, String outputFormat) {
@@ -113,31 +104,14 @@ public class ProcessingService {
         if (tileCount > vectorLimits.getMaxStaticTileCount())
             throw new IllegalArgumentException("预计生成" + tileCount + "块瓦片，超过任务上限" + vectorLimits.getMaxStaticTileCount() + "，请缩小范围或层级");
         return submit(new GisSubmitProcessingCommand(GisInputSourceType.VECTOR_RESOURCE, GisProcessingType.VECTOR,
-                request.taskName(), parameters, null, null, null, null, null));
-    }
-
-    public GisBatchProcessingTaskVO submitBatch(GisCreateProcessingTaskRequest request,
-            List<MultipartFile> files) {
-        validateUploadRequest(request, files);
-        return submit(new GisSubmitProcessingCommand(GisInputSourceType.UPLOAD,
-                request.processingType(), request.taskName(),
-                readParameters(request.processingType(), request.parameters()), files,
-                null, null, null, null));
-    }
-
-    public GisBatchProcessingTaskVO submitWorkspace(GisWorkspaceProcessingRequest request) {
-        return submit(new GisSubmitProcessingCommand(GisInputSourceType.WORKSPACE,
-                request.processingType(), request.taskName(),
-                readParameters(request.processingType(), request.parameters()), null,
-                defaultIfBlank(request.workspaceCode(), DEFAULT_WORKSPACE_CODE),
-                defaultIfBlank(request.relativePath(), DEFAULT_WORKSPACE_RELATIVE_PATH), null, null));
+                request.taskName(), parameters, null, null));
     }
 
     public GisBatchProcessingTaskVO submitManaged(GisManagedProcessingRequest request) {
         return submit(new GisSubmitProcessingCommand(GisInputSourceType.MANAGED_FILE,
                 request.processingType(), request.taskName(),
-                readParameters(request.processingType(), request.parameters()), null,
-                null, null, request.fileMetaIds(), null));
+                readParameters(request.processingType(), request.parameters()),
+                request.fileMetaIds(), null));
     }
 
     private GisProcessingParameters readParameters(
@@ -192,10 +166,6 @@ public class ProcessingService {
         parameters.remove(legacyName);
     }
 
-    private static String defaultIfBlank(String value, String defaultValue) {
-        return value == null || value.isBlank() ? defaultValue : value;
-    }
-
     private GisBatchProcessingTaskVO submit(GisSubmitProcessingCommand command) {
         validateCommand(command);
         if (command.processingType() == GisProcessingType.VECTOR && command.sourceType() != GisInputSourceType.VECTOR_RESOURCE)
@@ -205,35 +175,30 @@ public class ProcessingService {
         long tileSetId = com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
         GisProcessingWorkspace workspace = storageService.taskWorkspace(tileSetId, taskNo);
         GisProcessingInputResolver resolver = inputResolverRegistry.require(command.sourceType());
-        GisProcessingInputResolver.PreparedInputs prepared = resolver.prepare(command, taskNo, tileSetId);
-        try {
-            validateResolvedInputs(command, engine, prepared.inputs(),
-                    resolver.resolveRuntime(prepared.inputs()));
-            ProcessingTaskService.CreatedProcessingTask created = transactionService.create(
-                    taskNo, tileSetId, command, workspace, prepared.inputs());
-            taskLifecycle.dispatch(created.taskId(), taskNo, command.taskName().trim(),
-                    prepared.inputs().size(), "GIS_" + command.processingType().name(),
-                    () -> {
-                        if (command.processingType() == GisProcessingType.VECTOR) worker.processVector(created.taskId());
-                        else worker.process(created.taskId());
-                    }, "处理任务启动失败: ");
-            return GisBatchProcessingTaskVO.builder()
-                    .taskId(created.taskId())
-                    .tileSetId(created.tileSetId())
-                    .taskNo(taskNo)
-                    .sourceType(command.sourceType())
-                    .sourceTypeName(dictionaries.label("inputSourceType", command.sourceType().name()))
-                    .processingType(command.processingType())
-                    .outputKey(workspace.outputKey())
-                    .totalCount((long) prepared.inputs().size())
-                    .progress(org.ocean.admin.gis.progress.ProgressSnapshot.reference(
-                            taskNo, "GIS_PROCESSING", TaskStatus.QUEUED))
-                    .taskStatus(TaskStatus.QUEUED)
-                    .build();
-        } catch (RuntimeException ex) {
-            prepared.rollback().run();
-            throw ex;
-        }
+        List<GisProcessingInput> inputs = resolver.prepare(command, taskNo, tileSetId);
+        validateResolvedInputs(command, engine, inputs,
+                resolver.resolveRuntime(inputs));
+        ProcessingTaskService.CreatedProcessingTask created = transactionService.create(
+                taskNo, tileSetId, command, workspace, inputs);
+        taskLifecycle.dispatch(created.taskId(), taskNo, command.taskName().trim(),
+                inputs.size(), "GIS_" + command.processingType().name(),
+                () -> {
+                    if (command.processingType() == GisProcessingType.VECTOR) worker.processVector(created.taskId());
+                    else worker.process(created.taskId());
+                }, "处理任务启动失败: ");
+        return GisBatchProcessingTaskVO.builder()
+                .taskId(created.taskId())
+                .tileSetId(created.tileSetId())
+                .taskNo(taskNo)
+                .sourceType(command.sourceType())
+                .sourceTypeName(dictionaries.label("inputSourceType", command.sourceType().name()))
+                .processingType(command.processingType())
+                .outputKey(workspace.outputKey())
+                .totalCount((long) inputs.size())
+                .progress(org.ocean.admin.gis.progress.ProgressSnapshot.reference(
+                        taskNo, "GIS_PROCESSING", TaskStatus.QUEUED))
+                .taskStatus(TaskStatus.QUEUED)
+                .build();
     }
 
     private void validateResolvedInputs(GisSubmitProcessingCommand command,
@@ -244,12 +209,6 @@ public class ProcessingService {
         for (int i = 0; i < inputs.size(); i++) {
             GisProcessingInput input = inputs.get(i);
             Path path = paths.get(i);
-            if (Files.isDirectory(path)) {
-                if (command.processingType() != GisProcessingType.TERRAIN || inputs.size() != 1) {
-                    throw new IllegalArgumentException("当前仅地形处理支持单个目录输入");
-                }
-                continue;
-            }
             if (command.sourceType() == GisInputSourceType.MANAGED_FILE) {
                 GisFileFormat format = GisFileFormat.fromFileName(input.getOriginalName());
                 if (command.processingType() == GisProcessingType.VECTOR || format == null || !format.isRaster()
@@ -276,16 +235,6 @@ public class ProcessingService {
             throw new IllegalArgumentException("处理参数不能为空");
         }
         validateParameters(command.processingType(), command.parameters());
-    }
-
-    private void validateUploadRequest(GisCreateProcessingTaskRequest request,
-            List<MultipartFile> files) {
-        if (request == null || request.processingType() == null) {
-            throw new IllegalArgumentException("处理类型不能为空");
-        }
-        FileUploadUtil.validateBatch(files, MAX_FILES, MAX_TOTAL_SIZE,
-                "文件数量必须在1到100之间", "处理文件不能为空",
-                "单次处理文件总大小不能超过5GB");
     }
 
     private void validateParameters(GisProcessingType type, GisProcessingParameters parameters) {

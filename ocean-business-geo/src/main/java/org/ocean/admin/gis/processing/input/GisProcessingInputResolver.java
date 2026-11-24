@@ -13,7 +13,10 @@ import java.util.function.Consumer;
 public interface GisProcessingInputResolver {
     GisInputSourceType type();
 
-    PreparedInputs prepare(GisSubmitProcessingCommand command, String taskNo, long tileSetId);
+    /** 历史来源只提供执行期读取。 */
+    default List<GisProcessingInput> prepare(GisSubmitProcessingCommand command, String taskNo, long tileSetId) {
+        throw new IllegalStateException("该来源不支持创建处理任务: " + type());
+    }
 
     List<Path> resolveRuntime(List<GisProcessingInput> inputs);
 
@@ -33,12 +36,5 @@ public interface GisProcessingInputResolver {
         public void verifySources() { verify.run(); }
 
         @Override public void close() { cleanup.run(); }
-    }
-
-    record PreparedInputs(List<GisProcessingInput> inputs, Runnable rollback) {
-        public PreparedInputs {
-            inputs = List.copyOf(inputs);
-            rollback = rollback == null ? () -> { } : rollback;
-        }
     }
 }

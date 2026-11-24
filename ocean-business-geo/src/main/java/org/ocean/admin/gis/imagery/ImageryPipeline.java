@@ -5,7 +5,6 @@ import org.ocean.admin.gis.progress.ProgressStage;
 import org.ocean.admin.gis.processing.GisProcessingWorkspace;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -32,15 +31,7 @@ public class ImageryPipeline {
                 sources, workspace.outputPath());
         try {
             GeoTiffTileGenerator.MosaicPlan plan = tileGenerator.plan(sources, options, progressListener);
-            List<GeoTiffPreprocessor.PreparedRaster> prepared = new ArrayList<>();
-            for (GeoTiffTileGenerator.SourceRaster source : plan.sources()) {
-                source.validateUnchanged();
-                prepared.add(preprocessRaster(source.path(), source.nativeZoom(), options,
-                        stage -> progressListener.accept(new ProgressStage(stage.code(),
-                                "源文件" + (source.sequence() + 1) + "/" + sources.size()
-                                        + "：" + stage.message(),
-                                stage.completed(), stage.total(), stage.unit()))));
-            }
+            var prepared = preprocessor.prepare(plan.sources(), options, progressListener);
 
             phase = PipelinePhase.TILING;
             tileGenerator.generate(plan, prepared, workspace.outputKey(), workspace.outputPath(),
@@ -55,19 +46,6 @@ public class ImageryPipeline {
                     successful ? "成功" : "失败", phase.displayName,
                     elapsedMillis(pipelineStartedAt));
         }
-    }
-
-    private GeoTiffPreprocessor.PreparedRaster preprocessRaster(
-            Path source, int nativeZoom, ImageryTileOptions options,
-            Consumer<ProgressStage> progressListener) {
-        long startedAt = System.nanoTime();
-        log.info("[Imagery][Pipeline] 开始预处理阶段，源文件: {}", source);
-        GeoTiffPreprocessor.PreparedRaster prepared = preprocessor.prepare(
-                source, nativeZoom, options, progressListener);
-        log.info("[Imagery][Pipeline] 预处理阶段完成，处理文件: {}, 已优化: {}, 命中缓存: {}, 耗时: {} ms",
-                prepared.parts().getFirst().path(), prepared.optimized(), prepared.cacheHit(),
-                elapsedMillis(startedAt));
-        return prepared;
     }
 
     private long elapsedMillis(long startedAt) {

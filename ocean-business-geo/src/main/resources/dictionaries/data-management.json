@@ -199,26 +199,17 @@
     {
       "code": "UPLOAD",
       "label": "文件上传",
-      "sort": 10,
-      "attributes": {
-        "tabKey": "local"
-      }
+      "sort": 10
     },
     {
       "code": "WORKSPACE",
       "label": "工作空间",
-      "sort": 20,
-      "attributes": {
-        "tabKey": "server"
-      }
+      "sort": 20
     },
     {
       "code": "MANAGED_FILE",
       "label": "已管理文件",
-      "sort": 30,
-      "attributes": {
-        "tabKey": "managed"
-      }
+      "sort": 30
     },
     {
       "code": "VECTOR_RESOURCE",
