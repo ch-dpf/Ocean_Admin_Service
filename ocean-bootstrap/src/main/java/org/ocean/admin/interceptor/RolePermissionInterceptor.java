@@ -13,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -46,7 +47,11 @@ public class RolePermissionInterceptor implements HandlerInterceptor {
         if (path == null || !path.startsWith("/api/")) {
             return true;
         }
-        boolean privatePreview = path.startsWith("/api/gis/previews/");
+        // 依据 MVC 匹配到的路由模板识别任务预览，覆盖清单、样式及每一张瓦片。
+        String route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        boolean privatePreview = path.startsWith("/api/gis/previews/")
+                || route.startsWith("/api/gis/task/{taskId}/preview")
+                || route.startsWith("/api/gis/task/{taskId}/vector/");
         if (PUBLIC_PATHS.contains(path) || path.startsWith("/api/gis") && !privatePreview) {
             return true;
         }

@@ -80,9 +80,7 @@ public class GisDataSetVO {
     public record FootprintFeature(String type, String id, JsonNode geometry, FootprintProperties properties) { }
 
     public record FootprintProperties(Long dataSetId, long sourceFileCount, long sourceLayerCount,
-            @Schema(description = "来源范围类型：RASTER_FOOTPRINT、VECTOR_ENVELOPE 或 MIXED") String extentKind,
-            @Schema(description = "是否应用预览简化与精度对齐；小于预览精度的孔洞或分块可能消失") boolean simplified,
-            @Schema(description = "预览简化容差及对齐网格大小，单位为度；0表示完整精度合并") double simplifyTolerance) { }
+            @Schema(description = "ENVELOPE_UNION 表示图层经纬度外接矩形的并集") String extentKind) { }
 
     /** 轮廓批量查询投影；数据库 GeoJSON 文本在业务层转换为 JSON 对象。 */
     @Data
@@ -90,7 +88,6 @@ public class GisDataSetVO {
         private Long dataSetId;
         private long sourceFileCount;
         private long sourceLayerCount;
-        private String extentKind;
         private String geoJson;
     }
 

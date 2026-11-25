@@ -55,6 +55,10 @@ public class FileGroupService {
 
     public List<GisFileMeta> members(Long groupId) { return groups.members(groupId); }
 
+    GisFileGroup findPreviewGroup(Long id) { return groups.selectById(id); }
+
+    GisFileGroup lockPreviewGroup(Long id) { return groups.lock(id); }
+
     /** 先锁组再锁入口，领取版本和输入修订必须同时有效。 */
     public GisFileGroup startExtraction(GisFileMeta claimedEntry) {
         return transactions.execute(status -> {
@@ -91,6 +95,8 @@ public class FileGroupService {
             setState(current, blocked ? "BLOCKED" : "COMPLETE", blocked ? "PARKED" : metadataStatus, errorCode, errorMessage);
             if ("SOURCE_CHANGED".equals(errorCode) || "SOURCE_UNAVAILABLE".equals(errorCode)) current.setFingerprint(null);
             groups.updateState(current);
+            if ("COMPLETED".equals(metadataStatus) && "GEOTIFF".equals(current.getFormat()))
+                events.publishEvent(new FilePreviewService.SourceReady(current));
         });
     }
 
@@ -148,6 +154,7 @@ public class FileGroupService {
             String encoded = json.writeValueAsString(normalized);
             if (json.readTree(encoded).equals(json.readTree(group.getReadOptionsJson()))) return;
             group.setReadOptionsJson(encoded);
+            events.publishEvent(new FilePreviewService.CacheInvalidated(group.getDataSetId(), id, group.getInputRevision()));
             group.setInputRevision(group.getInputRevision() + 1);
             if (hasSuccessfulOutput(group, members(id))) {
                 setState(group, "COMPLETE", "REIMPORT_REQUIRED", "INPUT_CHANGED", "读取配置已变化，请显式重导；已有成果保持原样");
@@ -208,6 +215,7 @@ public class FileGroupService {
         setState(group, "INCOMPLETE", hadSuccess ? "REIMPORT_REQUIRED" : "PARKED", "MEMBER_REMOVED", "组成员已删除，需要重新检查输入");
         groups.updateState(group);
         parkMembers(members(groupId), group);
+        events.publishEvent(new FilePreviewService.CacheInvalidated(group.getDataSetId(), groupId, group.getInputRevision() - 1));
     }
 
     public void delete(Long id) {
@@ -235,6 +243,7 @@ public class FileGroupService {
                 files.physicallyDeleteActiveById(file.getId());
             }
             groups.physicallyDelete(id);
+            events.publishEvent(new FilePreviewService.CacheInvalidated(group.getDataSetId(), id, null));
             long size = members.stream().filter(file -> "READY".equals(file.getFileStatus())).mapToLong(GisFileMeta::getSizeBytes).sum();
             int count = (int) members.stream().filter(file -> "READY".equals(file.getFileStatus())).count();
             if (dataSets.adjustFileStatistics(group.getDataSetId(), -count, -size) != 1) throw new IllegalStateException("数据集文件统计更新失败");

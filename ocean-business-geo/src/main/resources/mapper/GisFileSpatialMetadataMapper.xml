@@ -45,52 +45,46 @@
         ) chosen
     </select>
     <select id="selectDataSetFootprints" resultType="org.ocean.admin.gis.vo.GisDataSetVO$FootprintRow">
-        <!-- 先减少复杂栅格轮廓的坐标，再对齐预览精度；物化避免昂贵的几何处理被重复执行。 -->
-        WITH source AS MATERIALIZED (
-            SELECT fm.data_set_id, fm.id AS file_id, sm.extent_kind,
-                   <choose>
-                       <when test="tolerance > 0">ST_SimplifyPreserveTopology(sm.geographic_extent, #{tolerance})</when>
-                       <otherwise>sm.geographic_extent</otherwise>
-                   </choose> AS geographic_extent
+        WITH layers AS MATERIALIZED (
+            SELECT fm.data_set_id, fm.id AS file_id, sm.id AS layer_id, ST_Envelope(sm.geographic_extent) AS box
             FROM ocean_gis.gis_file_spatial_metadata sm
             JOIN ocean_gis.gis_file_meta fm ON fm.id = sm.file_meta_id
             WHERE fm.deleted = 0 AND fm.file_status = 'READY' AND fm.metadata_status = 'COMPLETED'
               AND sm.geographic_extent IS NOT NULL
               AND fm.data_set_id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
-        ), prepared AS MATERIALIZED (
-            SELECT source.*,
-                   <choose>
-                       <when test="tolerance > 0">ST_ReducePrecision(geographic_extent, #{tolerance})</when>
-                       <otherwise>geographic_extent</otherwise>
-                   </choose> AS preview_extent
-            FROM source
-        ), bounded AS (
-            SELECT prepared.*,
-                   <!-- 任意预览网格可能将经纬度极值舍入到世界范围外，只裁切这些越界结果。 -->
-                   CASE WHEN ST_XMin(Box3D(preview_extent)) &lt; -180 OR ST_XMax(Box3D(preview_extent)) &gt; 180
-                             OR ST_YMin(Box3D(preview_extent)) &lt; -90 OR ST_YMax(Box3D(preview_extent)) &gt; 90
-                        THEN ST_Intersection(preview_extent, ST_MakeEnvelope(-180, -90, 180, 90, 4326))
-                        ELSE preview_extent
-                   END AS bounded_extent
-            FROM prepared
-        ), merged AS (
-            SELECT data_set_id, COUNT(DISTINCT file_id) AS source_file_count,
-                   COUNT(*) AS source_layer_count,
-                   CASE WHEN COUNT(DISTINCT extent_kind) = 1 THEN MIN(extent_kind) ELSE 'MIXED' END AS extent_kind,
-                   <!-- 微小范围不能因精度对齐而整体消失；点、线和面均参与并集。 -->
-                   ST_Union(CASE WHEN ST_IsEmpty(bounded_extent) THEN geographic_extent ELSE bounded_extent END) AS geographic_extent
-            FROM bounded
+        ), halves AS MATERIALIZED (
+            <!-- 常规图层只读外接框。仅对横跨两半球的大跨度多部件图层检查经度分片。 -->
+            SELECT l.layer_id, sides.west, sides.east
+            FROM layers l JOIN ocean_gis.gis_file_spatial_metadata sm ON sm.id = l.layer_id
+            CROSS JOIN LATERAL (
+                SELECT ST_SetSRID(ST_Extent(p.geom) FILTER (WHERE ST_XMin(p.geom) &lt; 0)::geometry, 4326) AS west,
+                       ST_SetSRID(ST_Extent(p.geom) FILTER (WHERE ST_XMin(p.geom) >= 0)::geometry, 4326) AS east
+                FROM ST_Dump(sm.geographic_extent) p
+            ) sides
+            WHERE ST_XMin(l.box) &lt; 0 AND ST_XMax(l.box) > 0
+              AND ST_XMax(l.box) - ST_XMin(l.box) > 180 AND ST_NumGeometries(sm.geographic_extent) > 1
+        ), boxes AS (
+            SELECT l.data_set_id, l.file_id,
+                   <!-- 日期线两侧更接近时分别取框，保留中间经度带的空白。 -->
+                   CASE WHEN ST_XMin(h.east) - ST_XMax(h.west) > 360 - (ST_XMax(l.box) - ST_XMin(l.box))
+                        THEN ST_Collect(h.west, h.east) ELSE l.box END AS box
+            FROM layers l LEFT JOIN halves h ON h.layer_id = l.layer_id
+        ), grouped AS (
+            SELECT data_set_id, COUNT(DISTINCT file_id) AS source_file_count, COUNT(*) AS source_layer_count,
+                   ST_ClusterIntersecting(box) AS clusters
+            FROM boxes
             GROUP BY data_set_id
         )
-        SELECT data_set_id, source_file_count, source_layer_count, extent_kind,
-               ST_AsGeoJSON(ST_ForcePolygonCCW(
-                   <choose>
-                       <when test="tolerance > 0">ST_SimplifyPreserveTopology(geographic_extent, #{tolerance})</when>
-                       <otherwise>geographic_extent</otherwise>
-                   </choose>
-               ), 15, 0) AS geo_json
-        FROM merged
+        SELECT data_set_id, source_file_count, source_layer_count,
+               ST_AsGeoJSON(ST_ForcePolygonCCW((
+                   <!-- 独立框直接收集，只对同一相交组执行并集，保留组间空白。 -->
+                   SELECT ST_CollectionHomogenize(ST_Collect(
+                       CASE WHEN ST_NumGeometries(cluster) = 1 THEN ST_GeometryN(cluster, 1)
+                            ELSE ST_UnaryUnion(cluster) END))
+                   FROM unnest(clusters) cluster
+               )), 15, 0) AS geo_json
+        FROM grouped
         ORDER BY data_set_id
     </select>
     <sql id="eligible">

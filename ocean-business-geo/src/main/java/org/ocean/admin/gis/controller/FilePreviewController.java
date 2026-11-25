@@ -23,36 +23,24 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** 内部数据预览接口，只接受本人会话；公开发布WMS继续使用原有入口。 */
+/** 登录后按文件组读取预览，图像与要素请求绑定来源修订。 */
 @RestController
-@RequestMapping("/api/gis/previews")
+@RequestMapping("/api/gis/previews/groups/{groupId}")
 @RequiredArgsConstructor
 public class FilePreviewController {
     private final FilePreviewService previews;
 
-    @PostMapping("/groups/{groupId}")
-    public ResponseEntity<?> create(@PathVariable Long groupId, HttpServletRequest request) {
-        return ResponseEntity.accepted()
-                .header("Cache-Control", "private, no-store")
-                .body(ResponseResult.success(previews.create(groupId, owner(request))));
-    }
-
-    @GetMapping("/{id}")
-    public ResponseEntity<?> status(@PathVariable String id, HttpServletRequest request) {
+    @GetMapping
+    public ResponseEntity<?> describe(@PathVariable Long groupId, HttpServletRequest request) throws IOException {
         return ResponseEntity.ok()
                 .header("Cache-Control", "private, no-store")
-                .body(ResponseResult.success(previews.status(id, owner(request))));
+                .body(ResponseResult.success(previews.describe(groupId, owner(request))));
     }
 
-    @DeleteMapping("/{id}")
-    public ResponseResult<?> close(@PathVariable String id, HttpServletRequest request) {
-        previews.close(id, owner(request));
-        return ResponseResult.success("预览已关闭");
-    }
-
-    @GetMapping("/{id}/features")
+    @GetMapping("/features")
     public ResponseEntity<?> features(
-            @PathVariable String id,
+            @PathVariable Long groupId,
+            @RequestParam String revision,
             @RequestParam String layerKey,
             @RequestParam(defaultValue = "0") long after,
             @RequestParam(defaultValue = "50") int limit,
@@ -62,19 +50,20 @@ public class FilePreviewController {
                 .header("Cache-Control", "private, no-store")
                 .body(
                         ResponseResult.success(
-                                previews.features(id, owner(request), layerKey, after, limit)));
+                                previews.features(groupId, owner(request), revision, layerKey, after, limit)));
     }
 
-    @GetMapping("/{id}/image")
+    @GetMapping("/image")
     public ResponseEntity<byte[]> image(
-            @PathVariable String id,
+            @PathVariable Long groupId,
             @RequestParam Map<String, String> parameters,
             HttpServletRequest request)
             throws IOException {
         var image =
                 previews.image(
-                        id,
+                        groupId,
                         owner(request),
+                        required(parameters, "revision"),
                         options(parameters, required(parameters, "layerKey")),
                         null,
                         null,
@@ -87,9 +76,9 @@ public class FilePreviewController {
     }
 
     /** 内部WMS仅提供1.3.0，固定单个来源集合，仅返回PNG图像。 */
-    @GetMapping("/{id}/wms")
+    @GetMapping("/wms")
     public ResponseEntity<?> wms(
-            @PathVariable String id,
+            @PathVariable Long groupId,
             @RequestParam Map<String, String> input,
             HttpServletRequest request)
             throws IOException {
@@ -108,7 +97,7 @@ public class FilePreviewController {
                         .header("Cache-Control", "private, no-store")
                         .body(
                                 capabilities(
-                                        previews.status(id, owner),
+                                        previews.describe(groupId, owner),
                                         request.getRequestURL().toString()));
             if (!Set.of("GETMAP").contains(operation))
                 throw new IllegalArgumentException("不支持该WMS操作");
@@ -127,7 +116,7 @@ public class FilePreviewController {
             String style = parameters.getOrDefault("STYLES", "");
             if (!style.isBlank()) throw new IllegalArgumentException("文件预览仅支持原始默认样式");
             var options = options(Map.of("band", parameters.getOrDefault("BAND", "")), layer);
-            var image = previews.image(id, owner, options, bbox, crs, width, height);
+            var image = previews.image(groupId, owner, required(parameters, "REVISION"), options, bbox, crs, width, height);
             byte[] body = image.bytes();
             if (!"TRUE".equalsIgnoreCase(parameters.getOrDefault("TRANSPARENT", "FALSE"))) {
                 String background = parameters.getOrDefault("BGCOLOR", "0xFFFFFF");
@@ -167,14 +156,14 @@ public class FilePreviewController {
         }
     }
 
-    private String capabilities(JsonNode session, String url) {
-        if (!"READY".equals(session.path("status").asText()))
-            throw new IllegalArgumentException("预览尚未就绪");
+    private String capabilities(JsonNode preview, String url) {
         String online =
                 "<OnlineResource xmlns:xlink=\"http://www.w3.org/1999/xlink\" xlink:type=\"simple\""
                         + " xlink:href=\""
                         + xml(url)
-                        + "?\"/>";
+                        + "?REVISION="
+                        + xml(preview.path("revision").asText())
+                        + "&amp;\"/>";
         StringBuilder result =
                 new StringBuilder(
                                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?><WMS_Capabilities"
@@ -199,14 +188,14 @@ public class FilePreviewController {
         }
         result.append(
                 "</Request><Exception><Format>XML</Format></Exception><Layer><Title>原始数据</Title><CRS>EPSG:3857</CRS><CRS>EPSG:4326</CRS><CRS>CRS:84</CRS>");
-        if ("RASTER".equals(session.path("descriptor").path("kind").asText())) {
-            for (JsonNode layer : session.path("descriptor").path("layers")) {
+        if ("RASTER".equals(preview.path("descriptor").path("kind").asText())) {
+            for (JsonNode layer : preview.path("descriptor").path("layers")) {
                 if (!layer.path("mapAvailable").asBoolean()) continue;
                 JsonNode b = layer.path("bounds");
                 result.append("<Layer queryable=\"0\"><Name>")
                         .append(xml(layer.path("key").asText()))
                         .append("</Name><Title>")
-                        .append(xml(session.path("name").asText()))
+                        .append(xml(preview.path("name").asText()))
                         .append("</Title><EX_GeographicBoundingBox><westBoundLongitude>")
                         .append(b.get(0).asDouble())
                         .append("</westBoundLongitude><eastBoundLongitude>")
