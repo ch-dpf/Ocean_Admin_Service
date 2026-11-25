@@ -87,13 +87,9 @@ public class PublicationService {
             throw new IllegalStateException("只有 COMPLETED 状态的任务可以发布");
         }
         OgcProtocol protocol = OgcProtocol.parsePublishable(request.protocol());
-        // 协议与任务类型必须配对：量化地形只有专用 TERRAIN 协议，
-        // 影像与矢量瓦片走 OGC 协议，不允许互串。
+        // 地形还需按实际成果格式匹配协议。
         if (protocol == OgcProtocol.TERRAIN && processingType != GisProcessingType.TERRAIN) {
             throw new IllegalArgumentException("TERRAIN 协议仅用于地形任务发布");
-        }
-        if (protocol != OgcProtocol.TERRAIN && processingType == GisProcessingType.TERRAIN) {
-            throw new IllegalArgumentException("地形任务仅支持 TERRAIN 协议发布");
         }
         // 仅匹配同任务同协议的记录，保证各协议独立成条互不覆盖。
         GisPublication existing = publicationMapper.selectOne(
@@ -108,6 +104,16 @@ public class PublicationService {
             throw new IllegalStateException("任务没有对应类型且已就绪的瓦片集");
         }
         PublicationLayer.TileArtifact artifact = catalog.readTileArtifact(tileSet);
+        boolean heightmap = processingType == GisProcessingType.TERRAIN
+                && "HEIGHTMAP_PNG16".equals(tileSet.getOutputFormat());
+        if (processingType == GisProcessingType.TERRAIN) {
+            OgcProtocol expected = heightmap ? OgcProtocol.TMS : OgcProtocol.TERRAIN;
+            if (protocol != expected)
+                throw new IllegalArgumentException(heightmap
+                        ? "PNG16 高程仅支持 TMS 协议发布" : "量化网格地形仅支持 TERRAIN 协议发布");
+            if (!(heightmap ? "png" : "terrain").equals(artifact.extension()))
+                throw new IllegalStateException("地形成果格式与任务声明不一致");
+        }
         int minZoom = request.minZoom() == null ? artifact.minZoom() : request.minZoom();
         int maxZoom = request.maxZoom() == null ? artifact.maxZoom() : request.maxZoom();
         if (minZoom < 0 || maxZoom < minZoom || maxZoom > TileMatrixSetDefinition.MAX_ZOOM) {
@@ -115,7 +121,7 @@ public class PublicationService {
         }
         // 地形服务的层级必须与切片产物 layer.json 的 available 完全一致，
         // 否则客户端按元数据请求不到瓦片，因此不接受自定义覆盖。
-        if (protocol == OgcProtocol.TERRAIN) {
+        if (processingType == GisProcessingType.TERRAIN) {
             minZoom = artifact.minZoom();
             maxZoom = artifact.maxZoom();
         }
@@ -144,8 +150,11 @@ public class PublicationService {
                     + "/default/" + matrixSetId
                     + "/{TileMatrix}/{TileRow}/{TileCol}." + extension);
         } else if (protocol == OgcProtocol.TMS) {
-            capabilitiesUrls.put(protocol.name(), serviceRoot);
-            tileUrlTemplates.put(protocol.name(), serviceRoot + "/" + tileMapSpec
+            // 高程服务编码已唯一确定瓦片集，文档与瓦片直接放在服务目录下。
+            capabilitiesUrls.put(protocol.name(), heightmap
+                    ? serviceRoot + "/tilemapresource.xml" : serviceRoot);
+            String tileRoot = heightmap ? serviceRoot : serviceRoot + "/" + tileMapSpec;
+            tileUrlTemplates.put(protocol.name(), tileRoot
                     + "/{z}/{x}/{y}." + extension);
         } else {
             // TERRAIN 的能力地址即量化地形元数据 layer.json，客户端直接以此为入口。
@@ -218,9 +227,9 @@ public class PublicationService {
     /** 统一发布视图：JSON 文本列反序列化，单值地址字段从单协议 URL 映射派生。 */
     private GisPublicationVO toVO(GisPublication publication) {
         String protocol = publication.getServiceProtocol();
-        Map<String, String> capabilitiesUrls = readStringMap(publication.getCapabilitiesUrlsJson());
+        Map<String, String> capabilitiesUrls = new LinkedHashMap<>(readStringMap(publication.getCapabilitiesUrlsJson()));
         Map<String, String> serviceUrls = readStringMap(publication.getServiceUrlsJson());
-        Map<String, String> tileUrlTemplates = readStringMap(publication.getTileUrlTemplatesJson());
+        Map<String, String> tileUrlTemplates = new LinkedHashMap<>(readStringMap(publication.getTileUrlTemplatesJson()));
         List<Double> bounds = readDoubleList(publication.getBoundsWgs84Json());
         TileMatrixSetDefinition matrixSet = TileMatrixSetDefinition.resolve(publication.getTileMatrixSet());
         if (matrixSet != null && bounds.size() == 4) {
@@ -230,6 +239,15 @@ public class PublicationService {
         }
         GisTileSet tileSet = publication.getTileSetId() == null ? null
                 : tileSetMapper.selectById(publication.getTileSetId());
+        if ("TMS".equals(protocol) && tileSet != null
+                && "HEIGHTMAP_PNG16".equals(tileSet.getOutputFormat())) {
+            // 文档和瓦片地址统一由服务根地址派生，避免重复存储的链接产生分歧。
+            String serviceRoot = serviceUrls.get("TMS");
+            if (serviceRoot == null || serviceRoot.isBlank())
+                throw new IllegalStateException("PNG16 发布缺少有效的 TMS 服务地址");
+            capabilitiesUrls.put("TMS", serviceRoot + "/tilemapresource.xml");
+            tileUrlTemplates.put("TMS", serviceRoot + "/{z}/{x}/{y}.png");
+        }
         GisDataSet dataSet = publication.getDataSetId() == null ? null
                 : dataSetMapper.selectById(publication.getDataSetId());
         String taskName = null;

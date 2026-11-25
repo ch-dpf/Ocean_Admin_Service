@@ -64,6 +64,9 @@ public final class TerrainTilingContext implements AutoCloseable {
     private String splitTiffTempPath;
     private BufferedWriter progressLog;
     private long completedTiles;
+    private TerrainTilingService.Progress currentWork;
+    private TerrainTilingService.Progress lastReported;
+    private long lastReportedNanos;
     private final Map<Integer, List<File>> depthGeoTiffFilesMap = new HashMap<>();
     private final Map<Integer, Double> depthDesiredPixelSizeXinMetersMap = new HashMap<>();
     private final Map<String, String> mapNoUsableGeotiffPaths = new HashMap<>();
@@ -87,7 +90,10 @@ public final class TerrainTilingContext implements AutoCloseable {
         minimumTileDepth = options.minDepth();
         maximumTileDepth = options.maxDepth() == null ? -1 : options.maxDepth();
         interpolationType = InterpolationType.valueOf(options.interpolation());
-        noDataValue = options.noDataValue() == null ? -9999d : options.noDataValue();
+        // PNG16 保留真实的 -9999 米水深，未指定的源 NoData 使用非数值标记。
+        noDataValue = options.noDataValue() == null
+                ? ("HEIGHTMAP_PNG16".equals(options.outputFormat()) ? Double.NaN : -9999d)
+                : options.noDataValue();
         mosaicSize = options.mosaicSize() == null ? 8 : options.mosaicSize();
         maxRasterSize = options.rasterMaxSize() == null ? 4096 : options.rasterMaxSize();
         calculateNormalsExtension = options.calculateNormals();
@@ -96,7 +102,8 @@ public final class TerrainTilingContext implements AutoCloseable {
         geoTiffCoverageStore = new GeoTiffCoverageStore(this);
         for (int depth = 0; depth <= 28; depth++) {
             depthDesiredPixelSizeXinMetersMap.put(depth,
-                    com.gaia3d.terrain.util.GeographicTerrainTileUtils.getTileSizeInMetersByDepth(depth) / 256d);
+                    com.gaia3d.terrain.util.GeographicTerrainTileUtils.getTileSizeInMetersByDepth(depth)
+                            / ("HEIGHTMAP_PNG16".equals(options.outputFormat()) ? 255d : 256d));
         }
     }
 
@@ -152,15 +159,43 @@ public final class TerrainTilingContext implements AutoCloseable {
 
     public void phase(String phase, String message) {
         checkCancelled();
-        report(new TerrainTilingService.Progress(phase, message, null, null));
+        currentWork = null;
+        report(new TerrainTilingService.Progress(phase, message, null, null, null));
+    }
+
+    /** 工作计划确定后按实际文件、分块或瓦片计数，阶段结束必须发出最后一次更新。 */
+    public void beginWork(String phase, String message, long total, String unit) {
+        if (total < 1) throw new IllegalArgumentException("阶段工作总量必须大于零");
+        currentWork = new TerrainTilingService.Progress(phase, message, 0L, total, unit);
+        report(currentWork);
+    }
+
+    public void advanceWork() {
+        checkCancelled();
+        if (currentWork == null || currentWork.completed() >= currentWork.total())
+            throw new IllegalStateException("阶段工作量超出计划");
+        currentWork = new TerrainTilingService.Progress(currentWork.phase(), currentWork.message(),
+                currentWork.completed() + 1, currentWork.total(), currentWork.unit());
+        report(currentWork);
     }
 
     public void tileWritten() {
         checkCancelled();
-        report(new TerrainTilingService.Progress("generating", "正在生成地形瓦片", ++completedTiles, null));
+        completedTiles++;
+        // 量化网格会重写邻接瓦片，以计划分块计量；PNG 按唯一输出瓦片计量。
+        if (currentWork != null && "generating".equals(currentWork.phase()) && "TILE".equals(currentWork.unit()))
+            advanceWork();
     }
 
     private void report(TerrainTilingService.Progress progress) {
+        long now = System.nanoTime();
+        boolean boundary = lastReported == null || !lastReported.phase().equals(progress.phase())
+                || !Objects.equals(lastReported.unit(), progress.unit())
+                || progress.completed() == null || progress.completed() == 0
+                || Objects.equals(progress.completed(), progress.total());
+        if (progress.equals(lastReported) || !boundary && now - lastReportedNanos < 250_000_000L) return;
+        lastReported = progress;
+        lastReportedNanos = now;
         if (progressLog != null) {
             try {
                 progressLog.write(progress.phase() + " " + progress.message()

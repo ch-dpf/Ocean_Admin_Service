@@ -42,6 +42,7 @@ public class AvailableTileAnalyzer {
 
         int geoTiffFilesSize = rasterFileNames.size();
         int geoTiffFilesCount = 0;
+        context.beginWork("analyzing", "分析高程源文件", geoTiffFilesSize, "FILE");
 
         TileRange tilesRange = new TileRange();
         tilesRange.setMinTileX(0);
@@ -57,6 +58,7 @@ public class AvailableTileAnalyzer {
             context.checkCancelled();
             log.info("[Pre][Resize GeoTiff][{}/{}] resizing geoTiff : {} ", ++geoTiffFilesCount, geoTiffFilesSize, geoTiffFileName);
             if (context.getMapNoUsableGeotiffPaths().containsKey(geoTiffFileName)) {
+                context.advanceWork();
                 continue;
             }
 
@@ -78,10 +80,12 @@ public class AvailableTileAnalyzer {
                 GaiaGeoTiffUtils.getGeographicExtension(originalGridCoverage2D, gf, targetToWgs, geographicExtension);
             } catch (Exception ex) {
                 log.error("Error calculating geographic extension for geotiff: {}", geoTiffFileName, ex);
+                context.advanceWork();
                 continue;
             }
 
             availableTileSet.addAvailableExtensions(pixelSizeMeters.x, geographicExtension);
+            context.advanceWork();
         }
         availableTileSet.recombineTileRanges();
 

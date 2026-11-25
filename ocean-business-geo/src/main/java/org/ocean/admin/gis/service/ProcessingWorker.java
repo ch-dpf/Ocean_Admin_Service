@@ -16,6 +16,7 @@ import org.ocean.admin.gis.processing.engine.GisFileProcessingEngine;
 import org.ocean.admin.gis.processing.engine.GisFileProcessingEngineRegistry;
 import org.ocean.admin.gis.processing.input.GisProcessingInputResolverRegistry;
 import org.ocean.admin.gis.util.FileUploadUtil;
+import org.ocean.admin.gis.progress.ProgressStage;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -54,6 +55,7 @@ public class ProcessingWorker {
             throw new IllegalStateException("处理任务对应的瓦片集不存在: " + taskId);
         }
         List<GisProcessingInput> inputs = inputMapper.selectByTaskId(taskId);
+        var reporter = ProgressStage.throttled(stage -> taskLifecycle.reportProgress(progressHandle, stage));
         try {
             GisProcessingType processingType = task.getProcessingType();
             GisInputSourceType sourceType = task.getSourceType();
@@ -66,7 +68,7 @@ public class ProcessingWorker {
             inputMapper.updateTaskStatus(taskId, "RUNNING", null);
             try (var runtime = inputResolverRegistry.require(sourceType).openRuntime(inputs, parameters, () -> {
                 if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("切片任务已中断");
-            }, progress -> taskLifecycle.reportProgress(progressHandle, progress))) {
+            }, reporter)) {
                 List<Path> paths = runtime.paths();
                 if (sourceType == GisInputSourceType.MANAGED_FILE) {
                     for (Path path : paths) {
@@ -76,10 +78,10 @@ public class ProcessingWorker {
                 }
                 if (inputs.size() == 1 && "DIRECTORY".equals(inputs.get(0).getInputKind())) {
                     engine.processFolder(paths.get(0), workspace, parameters,
-                            progress -> taskLifecycle.reportProgress(progressHandle, progress));
+                            reporter);
                 } else {
                     engine.process(paths, workspace, parameters,
-                            progress -> taskLifecycle.reportProgress(progressHandle, progress));
+                            reporter);
                 }
                 runtime.verifySources();
             }

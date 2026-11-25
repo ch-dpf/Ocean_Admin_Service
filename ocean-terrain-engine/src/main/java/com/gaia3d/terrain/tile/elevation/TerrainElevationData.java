@@ -340,6 +340,37 @@ public class TerrainElevationData {
         return resultAltitude;
     }
 
+    /** 按源栅格像素中心采样高程图；缺测保持 NaN，避免生成零米平台。 */
+    public double getHeightmapElevation(double longitude, double latitude) {
+        ensureGeographicScaleInitialized();
+        if (longitude < minLongitudeDeg || longitude > maxLongitudeDeg
+                || latitude < minLatitudeDeg || latitude > maxLatitudeDeg) return Double.NaN;
+        if (!ensureRasterInitialized()) return Double.NaN;
+        int width = terrainRasterData != null ? terrainRasterData.width() : renderedImage.getWidth();
+        int height = terrainRasterData != null ? terrainRasterData.height() : renderedImage.getHeight();
+        double x = Math.clamp((longitude - minLongitudeDeg) * inverseLongitudeRange * width - 0.5, 0, width - 1);
+        double y = Math.clamp((maxLatitudeDeg - latitude) * inverseLatitudeRange * height - 0.5, 0, height - 1);
+        double nearest = getGridValue((int) Math.round(x), (int) Math.round(y));
+        if (!Double.isFinite(nearest) || nearest == context.getNoDataValue()) return Double.NaN;
+        if (context.getInterpolationType() == InterpolationType.NEAREST) return nearest;
+
+        int left = (int) Math.floor(x);
+        int top = (int) Math.floor(y);
+        double sum = 0;
+        double weightSum = 0;
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int dx = 0; dx <= 1; dx++) {
+                double value = getGridValue(Math.min(left + dx, width - 1), Math.min(top + dy, height - 1));
+                if (!Double.isFinite(value) || value == context.getNoDataValue()) continue;
+                double weight = (dx == 0 ? 1 - (x - left) : x - left)
+                        * (dy == 0 ? 1 - (y - top) : y - top);
+                sum += value * weight;
+                weightSum += weight;
+            }
+        }
+        return weightSum > 0 ? sum / weightSum : Double.NaN;
+    }
+
     private double calcNearestInterpolation(int column, int row) {
         if (materializedRasterData != null) {
             return readMaterializedGridValue(column, row);

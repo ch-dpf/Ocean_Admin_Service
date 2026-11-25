@@ -61,6 +61,6 @@ public class ProcessingTaskLifecycleService {
         GisProcessingTask task = taskService.getRequired(taskId);
         progressService.update(handle, ProgressUpdate.summaryChanged(new ProgressSummary(task.getTotalCount(),
                 task.getCompletedCount(), task.getFailedCount(), ProgressUnit.INPUT)));
-        progressService.finish(handle, task.getTaskStatus(), message + ex.getMessage());
+        progressService.finish(handle, task.getTaskStatus(), message + ProcessingTaskRecordService.failureHint(task.getTaskStatus().name(), task.getErrorMessage()));
     }
 }

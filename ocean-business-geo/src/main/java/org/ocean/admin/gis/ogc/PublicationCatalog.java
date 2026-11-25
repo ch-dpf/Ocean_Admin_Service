@@ -188,6 +188,22 @@ public class PublicationCatalog {
             }
             String format = descriptor.path("format").asText(tileSet.getOutputFormat())
                     .toLowerCase(Locale.ROOT);
+            if (tileSet.getTileType() == GisProcessingType.TERRAIN
+                    && "HEIGHTMAP_PNG16".equals(tileSet.getOutputFormat())) {
+                JsonNode encoding = descriptor.path("heightEncoding");
+                if (!"heightmap-png16".equals(format)
+                        || matrixSet != TileMatrixSetDefinition.WORLD_CRS84_QUAD
+                        || !"tms".equals(descriptor.path("scheme").asText())
+                        || descriptor.path("tileSize").asInt() != 256
+                        || !"int16-twos-complement".equals(encoding.path("type").asText())
+                        || encoding.path("pngBitDepth").asInt() != 16
+                        || encoding.path("pngColorType").asInt(-1) != 0
+                        || encoding.path("scale").asDouble() != 1
+                        || encoding.path("offset").asDouble(Double.NaN) != 0
+                        || encoding.path("noData").asInt() != 32769) {
+                    throw new IllegalStateException("PNG16 高程元数据不符合桌面引擎契约");
+                }
+            }
             String extension;
             String mediaType;
             if (format.contains("quantized-mesh") || format.contains("terrain")) {

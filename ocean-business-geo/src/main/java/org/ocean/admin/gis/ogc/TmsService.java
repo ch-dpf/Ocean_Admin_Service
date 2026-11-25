@@ -46,6 +46,17 @@ public class TmsService {
                 requireLayer(serviceCode, spec));
     }
 
+    /** PNG16 高程只按服务编码定位瓦片集。 */
+    public String heightmapTileMapXml(String serviceCode) {
+        return TmsXmlWriter.tileMap(serviceUrl(serviceCode), requireHeightmapLayer(serviceCode));
+    }
+
+    /** 复用行列校验和存储定位，简化地址不改变瓦片文件组织。 */
+    public TileResource resolveHeightmapTile(String serviceCode,
+            String zoom, String column, String row) {
+        return resolveTile(requireHeightmapLayer(serviceCode), zoom, column, row);
+    }
+
     /** 单服务根地址，用于文档中的 TileMap 与 TileSet 链接。 */
     public String serviceUrl(String serviceCode) {
         return recordService.buildPublicUrl(BASE_PATH + "/" + serviceCode);
@@ -61,7 +72,11 @@ public class TmsService {
      */
     public TileResource resolveTile(String serviceCode, String spec,
             String zoom, String column, String row) {
-        PublicationLayer.RasterLayer layer = requireLayer(serviceCode, spec);
+        return resolveTile(requireLayer(serviceCode, spec), zoom, column, row);
+    }
+
+    private TileResource resolveTile(PublicationLayer.RasterLayer layer,
+            String zoom, String column, String row) {
         int z = parseInt(zoom, "zoom");
         int x = parseInt(column, "x");
         int y = parseInt(row, "y");
@@ -113,6 +128,9 @@ public class TmsService {
             throw new TmsException(404, "图层不存在或已停用: " + code);
         }
         if (spec != null && !spec.isBlank()) {
+            if (layer.tileSet() != null && "HEIGHTMAP_PNG16".equals(layer.tileSet().getOutputFormat())) {
+                throw new TmsException(404, "PNG16 高程请使用服务目录下的 tilemapresource.xml 和 z/x/y.png");
+            }
             String[] parts = spec.trim().split(SPEC_SEPARATOR, -1);
             if (!layer.matrixSet().id().equalsIgnoreCase(parts[1].trim())) {
                 throw new TmsException(404,
@@ -122,6 +140,15 @@ public class TmsService {
                 throw new TmsException(404,
                         "图层 " + layer.serviceCode() + " 仅提供 " + layer.extension() + " 格式");
             }
+        }
+        return layer;
+    }
+
+    private PublicationLayer.RasterLayer requireHeightmapLayer(String serviceCode) {
+        PublicationLayer.RasterLayer layer = requireLayer(serviceCode, null);
+        if (layer.tileSet() == null || !"HEIGHTMAP_PNG16".equals(layer.tileSet().getOutputFormat())
+                || !"png".equals(layer.extension())) {
+            throw new TmsException(404, "服务未发布 PNG16 高程瓦片: " + serviceCode);
         }
         return layer;
     }

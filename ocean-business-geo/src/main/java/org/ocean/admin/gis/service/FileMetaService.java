@@ -169,6 +169,8 @@ public class FileMetaService {
             org.springframework.beans.BeanUtils.copyProperties(file, after); after.setRawRetention(state);
             dataSetService.updateFileStatistics(file, after);
         }
+        if (group != null)
+            events.publishEvent(new FilePreviewService.CacheInvalidated(group.getDataSetId(), group.getId(), null));
         events.publishEvent(new RawFilesReleased());
         return preview;
     }

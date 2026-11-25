@@ -5,6 +5,8 @@ import org.gdal.ogr.*;
 import org.gdal.osr.SpatialReference;
 import org.ocean.admin.gis.entity.GisVectorFeature;
 import org.ocean.admin.gis.entity.GisVectorLayer;
+import org.ocean.admin.gis.progress.ProgressStage;
+import org.ocean.admin.gis.progress.ProgressUnit;
 import org.ocean.admin.gis.util.VectorTileEncoder;
 import org.ocean.admin.gis.util.GeoJsonFeatureReader;
 import org.ocean.admin.gis.util.VectorTemplateRules;
@@ -87,11 +89,13 @@ public class GeoPackageStore {
         } catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
     }
 
-    public JsonNode build(long dataSetId, long id, JsonNode definition, Runnable heartbeat) throws IOException {
+    public JsonNode build(long dataSetId, long id, JsonNode definition, long featureCount,
+                          Runnable heartbeat, java.util.function.Consumer<ProgressStage> progress) throws IOException {
         ObjectNode request = json.createObjectNode().put("packageOperation", "BUILD")
+                .put("featureCount", featureCount)
                 .put("input", path(storage.vectorKey(dataSetId, id, "ndjson")).toString()).put("output", path(storage.vectorKey(dataSetId, id, "partial")).toString());
         request.set("definition", definition);
-        JsonNode result = reader.executePackage(request, heartbeat);
+        JsonNode result = reader.executePackage(request, heartbeat, progress);
         Files.move(path(storage.vectorKey(dataSetId, id, "partial")), path(storage.vectorKey(dataSetId, id, "gpkg")));
         Files.delete(path(storage.vectorKey(dataSetId, id, "ndjson")));
         return result;
@@ -188,14 +192,15 @@ public class GeoPackageStore {
 
     /** 静态任务一次启动一个进程并复用数据源，不经动态瓦片HTTP接口。 */
     public void staticTiles(Path input, JsonNode definition, List<int[]> ranges, Path output,
-                            int maxBytes, int maxCompressedBytes, Runnable heartbeat) {
+                            int maxBytes, int maxCompressedBytes, Runnable heartbeat,
+                            java.util.function.Consumer<org.ocean.admin.gis.progress.ProgressStage> progress) {
         ObjectNode request = json.createObjectNode().put("packageOperation", "TILES")
                 .put("input", input.toString()).put("output", output.toString())
                 .put("maxBytes", maxBytes).put("maxCompressedBytes", maxCompressedBytes)
                 .put("maxOutputBytes", properties.getGdalMaxOutputBytes());
         request.set("definition", definition);
         request.set("ranges", json.valueToTree(ranges));
-        reader.executePackage(request, heartbeat);
+        reader.executePackage(request, heartbeat, progress);
     }
 
     /** 栅格绘图复用受控进程和进度协议，不进入动态瓦片工作池。 */
@@ -366,6 +371,11 @@ public class GeoPackageStore {
         Path output = Path.of(request.path("output").asText()).toAbsolutePath().normalize();
         long completed = 0;
         long outputBytes = 0;
+        long total = 0;
+        long lastReport = 0;
+        for (JsonNode range : request.path("ranges"))
+            total = Math.addExact(total, Math.multiplyExact((long) range.get(2).asInt() - range.get(1).asInt() + 1,
+                    (long) range.get(4).asInt() - range.get(3).asInt() + 1));
         try {
             ObjectNode tileRequest = (ObjectNode) request.deepCopy();
             for (JsonNode range : request.path("ranges")) {
@@ -385,6 +395,12 @@ public class GeoPackageStore {
                             throw new IllegalStateException("静态瓦片超过压缩体积上限: " + z + "/" + x + "/" + y);
                         Files.write(directory.resolve(y + ".mvt"), body, StandardOpenOption.CREATE_NEW);
                         completed++;
+                        long now = System.nanoTime();
+                        if (now - lastReport >= 500_000_000L || completed == total) {
+                            emitProgress(json, ProgressStage.determinate("VECTOR_TILES", "生成静态矢量瓦片",
+                                    completed, total, ProgressUnit.TILE));
+                            lastReport = now;
+                        }
                     }
                 }
             }
@@ -625,6 +641,14 @@ public class GeoPackageStore {
         } finally { target.delete(); }
     }
 
+    private static void emitProgress(ObjectMapper json, ProgressStage stage) {
+        var event = json.createObjectNode().put("event", "progress").put("code", stage.code())
+                .put("message", stage.message()).put("completed", stage.completed()).put("unit", stage.unit().name());
+        if (stage.total() != null) event.put("total", stage.total());
+        System.out.println(json.writeValueAsString(event));
+        System.out.flush();
+    }
+
     private static ObjectNode buildNative(JsonNode request, ObjectMapper json) throws IOException {
         DataSource target = create(Path.of(request.path("output").asText()));
         SpatialReference srs = new SpatialReference(); srs.ImportFromEPSG(4326);
@@ -632,6 +656,9 @@ public class GeoPackageStore {
         JsonNode definition = request.path("definition");
         var descriptions = new java.util.HashMap<Long, GisVectorLayer>();
         var expectedCounts = new java.util.HashMap<Long, Long>();
+        long total = request.path("featureCount").asLong();
+        var progress = ProgressStage.throttled(stage -> emitProgress(json, stage));
+        if (total > 0) progress.accept(ProgressStage.determinate("VECTOR_SNAPSHOT", "建立工作要素与显示索引", 0, total, ProgressUnit.FEATURE));
         try {
             check(target.StartTransaction());
             for (JsonNode node : definition.path("layers")) {
@@ -654,10 +681,19 @@ public class GeoPackageStore {
                     appendDisplay(target, encoder, json.treeToValue(row, GisVectorFeature.class), descriptions.get(row.path("layerId").asLong()), definition, json);
                     expectedCounts.merge(row.path("layerId").asLong(), 1L, Long::sum);
                     count++;
+                    progress.accept(ProgressStage.determinate("VECTOR_SNAPSHOT", "建立工作要素与显示索引", count, total, ProgressUnit.FEATURE));
                 }
             }
+            if (count != total) throw new IOException("工作包输入数量与计划不符");
+            long finalized = 0;
+            long finalTotal = layers.size() * 2L + 2;
+            progress.accept(ProgressStage.determinate("VECTOR_INDEXING", "提交工作包并校验图层索引", 0, finalTotal, ProgressUnit.OPERATION));
             check(target.CommitTransaction());
-            for (var entry : layers.entrySet()) execute(target, "CREATE INDEX idx_" + entry.getKey() + "_kind ON " + entry.getKey() + "(geometry_type)");
+            progress.accept(ProgressStage.determinate("VECTOR_INDEXING", "提交工作包并校验图层索引", ++finalized, finalTotal, ProgressUnit.OPERATION));
+            for (var entry : layers.entrySet()) {
+                execute(target, "CREATE INDEX idx_" + entry.getKey() + "_kind ON " + entry.getKey() + "(geometry_type)");
+                progress.accept(ProgressStage.determinate("VECTOR_INDEXING", "提交工作包并校验图层索引", ++finalized, finalTotal, ProgressUnit.OPERATION));
+            }
             ObjectNode result = json.createObjectNode().put("featureCount", count);
             var statistics = result.putArray("layers");
             for (long id : descriptions.keySet()) {
@@ -665,6 +701,7 @@ public class GeoPackageStore {
                 if (actual.path("count").asLong() != expectedCounts.getOrDefault(id, 0L))
                     throw new IOException("工作包要素数量校验失败: " + id);
                 statistics.add(actual);
+                progress.accept(ProgressStage.determinate("VECTOR_INDEXING", "提交工作包并校验图层索引", ++finalized, finalTotal, ProgressUnit.OPERATION));
             }
             Layer integrity = target.ExecuteSQL("PRAGMA quick_check(1)");
             try {
@@ -673,6 +710,7 @@ public class GeoPackageStore {
                     if (row == null || !"ok".equals(row.GetFieldAsString(0))) throw new IOException("工作包完整性校验失败");
                 } finally { if (row != null) row.delete(); }
             } finally { target.ReleaseResultSet(integrity); }
+            progress.accept(ProgressStage.determinate("VECTOR_INDEXING", "提交工作包并校验图层索引", ++finalized, finalTotal, ProgressUnit.OPERATION));
             return result;
         } finally { target.delete(); srs.delete(); }
     }

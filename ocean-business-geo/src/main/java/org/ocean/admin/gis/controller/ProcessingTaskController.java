@@ -2,17 +2,12 @@ package org.ocean.admin.gis.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.media.Content;
-import io.swagger.v3.oas.annotations.media.Encoding;
-import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.ocean.admin.gis.dto.GisCreateProcessingTaskRequest;
 import org.ocean.admin.gis.dto.GisManagedProcessingRequest;
-import org.ocean.admin.gis.dto.GisWorkspaceProcessingRequest;
 import org.ocean.admin.gis.service.ProcessingTaskRecordService;
 import org.ocean.admin.gis.service.ProcessingService;
 import org.ocean.admin.gis.vo.GisBatchProcessingTaskVO;
@@ -31,10 +26,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 
+import org.springframework.core.io.Resource;
+import org.springframework.http.ResponseEntity;
+import tools.jackson.databind.node.ObjectNode;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -64,7 +60,7 @@ public class ProcessingTaskController {
             @PathVariable int z, @PathVariable int x, @PathVariable int y) {
         var path = taskService.vectorArtifact(taskId, z + "/" + x + "/" + y + ".mvt");
         return org.springframework.http.ResponseEntity.ok().header("Cache-Control", "private, max-age=300")
-                .header("Vary", "Accept-Encoding").body(new org.springframework.core.io.FileSystemResource(path));
+                .varyBy("Authorization", "Accept-Encoding").body(new org.springframework.core.io.FileSystemResource(path));
     }
 
     /** 读取已完成任务的 PNG，沿用任务接口的权限约束。 */
@@ -74,7 +70,39 @@ public class ProcessingTaskController {
         var path = taskService.vectorArtifact(taskId, z + "/" + x + "/" + y + ".png");
         return org.springframework.http.ResponseEntity.ok().contentType(MediaType.IMAGE_PNG)
                 .header("Cache-Control", "private, max-age=300")
-                .body(new org.springframework.core.io.FileSystemResource(path));
+                .varyBy("Authorization").body(new org.springframework.core.io.FileSystemResource(path));
+    }
+
+    @GetMapping("/{taskId}/preview")
+    public ResponseResult<ObjectNode> preview(@PathVariable Long taskId) {
+        return ResponseResult.success(taskService.previewMetadata(taskId, false));
+    }
+
+    @GetMapping("/{taskId}/preview/elevation")
+    public ResponseResult<Integer> elevation(@PathVariable Long taskId, @RequestParam double longitude,
+                                             @RequestParam double latitude) {
+        return ResponseResult.success(taskService.previewElevation(taskId, longitude, latitude));
+    }
+
+    /** 三维客户端需要标准的地形描述文档。 */
+    @GetMapping("/{taskId}/preview/layer.json")
+    public ObjectNode previewLayer(@PathVariable Long taskId) {
+        return taskService.previewMetadata(taskId, true);
+    }
+
+    @GetMapping("/{taskId}/preview/{z}/{x}/{y}.{ext:png|jpg|mvt|terrain}")
+    public ResponseEntity<Resource> previewTile(@PathVariable Long taskId, @PathVariable int z, @PathVariable int x,
+                                         @PathVariable int y, @PathVariable String ext) {
+        var tile = taskService.readPreviewTile(taskId, z, x, y, ext);
+        if (tile == null) return ResponseEntity.noContent().build();
+        var type = switch (ext) {
+            case "png" -> MediaType.IMAGE_PNG;
+            case "jpg" -> MediaType.IMAGE_JPEG;
+            case "mvt" -> MediaType.parseMediaType("application/vnd.mapbox-vector-tile");
+            default -> MediaType.APPLICATION_OCTET_STREAM;
+        };
+        return ResponseEntity.ok().contentType(type).header("Cache-Control", "private, max-age=300")
+                .varyBy("Authorization").body(tile);
     }
 
     /** 静态瓦片生成任务的名称修改请求。 */
@@ -132,39 +160,12 @@ public class ProcessingTaskController {
 
     @GetMapping("/{taskId}")
     @Operation(summary = "查询 GIS 处理任务详情",
-            description = "返回任务状态、处理参数快照、完整输入列表和唯一静态瓦片集")
+            description = "返回业务状态、输入文件和成果操作所需信息")
     @OperationLog(module = "GIS_PROCESSING_TASK", type = OperationType.QUERY,
             description = "查询 GIS 处理任务详情", recordResponse = true)
     public ResponseResult<GisProcessingTaskDetailVO> getTaskDetail(
             @PathVariable Long taskId) {
         return ResponseResult.success(taskService.getTaskDetail(taskId));
-    }
-
-    @PostMapping(value = "/process", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "新建多文件处理任务",
-            description = "request 为 JSON，files 为本次上传的文件；地形和影像均支持多个 GeoTIFF 生成一个静态瓦片集")
-    @OperationLog(module = "GIS_PROCESSING_TASK", type = OperationType.SUBMIT,
-            description = "新建GIS多文件处理任务", recordResponse = true)
-    public ResponseResult<GisBatchProcessingTaskVO> createProcessingTask(
-            @RequestBody(content = @Content(encoding = @Encoding(
-                    name = "request", contentType = MediaType.APPLICATION_JSON_VALUE)))
-            @Valid @RequestPart("request") GisCreateProcessingTaskRequest request,
-            @Parameter(description = "待处理文件列表", required = true)
-            @RequestPart("files") List<MultipartFile> files) {
-        return ResponseResult.success("处理任务已提交",
-                processingService.submitBatch(request, files));
-    }
-
-    @PostMapping("/process-workspace")
-    @Operation(summary = "提交受控工作空间切片任务",
-            description = "仅接受已配置工作空间编码及其根目录下的相对文件或目录路径")
-    @OperationLog(module = "GIS_PROCESSING_TASK", type = OperationType.SUBMIT,
-            description = "提交GIS受控工作空间切片任务", recordResponse = true)
-    public ResponseResult<GisBatchProcessingTaskVO> processWorkspace(
-            @Valid @org.springframework.web.bind.annotation.RequestBody
-            GisWorkspaceProcessingRequest request) {
-        return ResponseResult.success("工作空间处理任务已提交",
-                processingService.submitWorkspace(request));
     }
 
     @PostMapping("/process-managed")

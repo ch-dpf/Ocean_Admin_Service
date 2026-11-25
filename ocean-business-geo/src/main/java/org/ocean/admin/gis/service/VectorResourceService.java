@@ -52,12 +52,12 @@ public class VectorResourceService {
     public Path workingInput(long dataSetId, long id) throws IOException { return store.path(storage.vectorKey(dataSetId, id, "ndjson")); }
 
     public void importWorking(long id, GisFileMeta source, List<GisVectorLayer> layers,
-                              Runnable guard, Runnable heartbeat) throws IOException {
+                              long featureCount, Runnable guard, Runnable heartbeat, java.util.function.Consumer<ProgressStage> progress) throws IOException {
         ObjectNode definition = workingDefinition(source.getDataSetId());
         definition.set("layers", json.valueToTree(layers));
         boolean registered = false;
         try {
-            JsonNode result = store.build(source.getDataSetId(), id, definition, heartbeat);
+            JsonNode result = store.build(source.getDataSetId(), id, definition, featureCount, heartbeat, progress);
             var resource = resource(id, source.getDataSetId(), source.getId(), "WORKING", definition);
             transactions.executeWithoutResult(tx -> {
                 guard.run();
@@ -396,14 +396,19 @@ public class VectorResourceService {
         if (copyPackage) {
             store.install(store.path(source.getStorageKey()), dataSetId, id, heartbeat, progress);
         } else {
-            progress.accept(ProgressStage.indeterminate("VECTOR_SNAPSHOT", "合并工作资源并建立显示索引"));
+            long[] exported = {0};
+            var reporter = ProgressStage.throttled(progress);
+            reporter.accept(ProgressStage.counting("VECTOR_EXPORTING", "读取并合并工作要素", 0, org.ocean.admin.gis.progress.ProgressUnit.FEATURE));
             try (var writer = Files.newBufferedWriter(store.path(storage.vectorKey(dataSetId, id, "ndjson")))) {
                 forEachBatch(layers, batch -> {
                     heartbeat.run();
                     for (var feature : batch) { writer.write(json.writeValueAsString(feature)); writer.newLine(); }
+                    exported[0] += batch.size();
+                    reporter.accept(ProgressStage.counting("VECTOR_EXPORTING", "读取并合并工作要素", exported[0], org.ocean.admin.gis.progress.ProgressUnit.FEATURE));
                 });
             }
-            store.build(dataSetId, id, definition, heartbeat);
+            if (exported[0] > 0) reporter.accept(ProgressStage.determinate("VECTOR_EXPORTING", "工作要素读取完成", exported[0], exported[0], org.ocean.admin.gis.progress.ProgressUnit.FEATURE));
+            store.build(dataSetId, id, definition, exported[0], heartbeat, progress);
         }
         var resource = resource(id, dataSetId, null, kind, definition);
         resource.setDataVersion(state.getDataRevision()); gisVectorResourceMapper.insertResource(resource);

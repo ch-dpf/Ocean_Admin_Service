@@ -127,18 +127,16 @@ JAVA_TOOL_OPTIONS=-Dapp.redis.progress-timeout=2s -Docean.gis.realtime.sse.max-c
 
 后端仅提取本页属性与有界几何，避免重复传输完整Feature。单条属性超过16KiB时保留记录并说明未展开；单个源几何超过8MiB时不加载几何。每个显示几何最多2000个顶点、32KiB，超限时在临时副本上尝试保持拓扑的简化，仍不满足则仅保留表格；简化、无几何、超限或无法转换均逐行说明，不改写来源数据。原坐标图形与地图转换独立，地图不可用不影响属性和原坐标图形。空集合显示总数0；无属性记录仍有序号。集合能力范围来自GPKG缓存，不为打开窗口执行全文件范围扫描。跨日期变更线栅格使用保守全经度范围，避免截断西半球内容。
 
-普通图片在20MiB、3200万像素以内返回受控主文件原始字节，超限则使用GDAL有界渲染；专业栅格也按需读取，输出单边最多2048像素。图像视图不依赖地图底图。矢量由OpenLayers绘制行内缩略图和单条交互视图，栅格地图使用私有WMS；OSM底图不可用时提示原因，文件内容仍可查看。不依赖GeoServer或Cesium。
+普通图片在20MiB、3200万像素以内返回受控主文件原始字节，超限则使用GDAL有界渲染；专业栅格也按需读取，输出单边最多2048像素。图像视图不依赖地图底图。矢量由OpenLayers绘制行内缩略图和单条交互视图，栅格地图使用私有WMS；地理预览、空间筛选和矢量制图使用同源 `/gis/wms` 的 `world_2000m` 全球影像底图，底图取图失败时仍可查看业务图层。不依赖GeoServer或Cesium。
 
-私有接口前缀 `/api/gis/previews`，均要求登录和本人会话：
+私有接口前缀 `/api/gis/previews/groups/{groupId}`，每次请求都走预览鉴权。
 
-- `POST /groups/{groupId}`：创建主文件读取会话，返回202。
-- `GET /{id}`：返回准备状态、主文件名称及实际内容能力。
-- `GET /{id}/features?layerKey=...&after=0&limit=50`：返回当前集合`total`、`rows`和有后续页时的`nextAfter`；数量与来源行号使用十进制字符串。每行含`sourceRowId`、仅包含原属性文本的`featureJson`、`geometry`、`mapGeometry`、`geometryStatus`、`mapStatus`及必要的`propertyNotice`。几何状态为`READY/SIMPLIFIED/EMPTY/LIMIT/UNAVAILABLE`，不可绘制时几何为null。`after`非负，`limit`为1至50；不再接收窗口或图形模式参数。
-- `GET /{id}/image?layerKey=...&band=...`：原生PNG/JPEG/GIF或渲染PNG；`band`仅供必要内容切换，省略时自动选择默认颜色。
-- `GET /{id}/wms`：WMS 1.3.0 GetCapabilities/GetMap，支持EPSG:3857、EPSG:4326、CRS:84，EPSG:4326遵循轴序；仅默认样式，扩展参数BAND选择内容，无GetFeatureInfo。
-- `DELETE /{id}`：释放本人会话，可重复关闭。
+- `GET` 返回主文件名称、内容能力及来源修订标识 `revision`。
+- `GET /features?revision=...&layerKey=...&after=0&limit=50` 按游标返回 `total`、`rows` 和可选的 `nextAfter`。数量与来源行号使用十进制字符串。`after` 非负，`limit` 为 1 至 50。每行包含属性文本、原坐标和地图几何及各自的状态。几何状态为 `READY/SIMPLIFIED/EMPTY/LIMIT/UNAVAILABLE`。
+- `GET /image?revision=...&layerKey=...&band=...` 返回原生 PNG/JPEG/GIF 或渲染 PNG。省略 `band` 时使用默认颜色。
+- `GET /wms` 提供 WMS 1.3.0 GetCapabilities 和 GetMap。GetMap 携带 `REVISION`，可用 `BAND` 选择波段。坐标系支持 EPSG:3857、EPSG:4326 和 CRS:84。EPSG:4326 遵循 WMS 轴序。
 
-会话15分钟到期，绑定输入修订；版本或来源变化后须重新打开。单用户最多4个、单实例32个；准备并发2/排队8、读取并发2，原生读取30秒超时；前端同会话串行、总并发2，传输45秒超时，错误不自动循环重试。资源使用 `private, no-store`。关闭后清理临时目录，已启动读取完成后回收资源。多实例部署需粘性路由，服务重启后重新打开；前后端需配套部署。
+来源修订变化后，取图或要素接口返回 409。每次栅格读取使用单独的临时目录，响应使用 `private, no-store`。接入解析完成后，符合条件的 GeoTIFF 在后台生成概览。库存文件可在首次查看时触发准备。描述和生成的概览按数据集、文件组、来源修订及文件状态保存到 `cache/file-previews/v1`。删除文件组、原始文件或数据集时，相关缓存随事务提交后清理。定时任务回收失效目录。多实例可通过共享源文件和预览缓存复用产物。新预览路由需前后端配套部署。
 
 2026-11-13验证：11项临时JUnit回归通过，包括真实GDAL栅格、无坐标/投影GPKG、空集合、容量限制、跨线地图、PNG/JPG/GIF隔离进程及原始字节、会话所有权和已移除接口拒绝；临时测试完成后删除。浏览器模拟接口验证主文件视图、按需地图、内容切换、分页失败重试、异常响应、会话到期与清理，无未捕获异常。后端模块链编译、前端类型检查/构建与lint通过。尚未重启现有业务服务，真实业务数据联调需加载新构建后进行。
 
@@ -163,22 +161,13 @@ JAVA_TOOL_OPTIONS=-Dapp.redis.progress-timeout=2s -Docean.gis.realtime.sse.max-c
 
 ## GIS 空间元数据与范围查询
 
-`GET /api/gis/dataSet/page` 仅接受 `current`、`size`、`categoryId`、`dataSetName`，返回数据集基本信息及文件数、文件组数、总大小，不查询或返回 `filePoints`，也不加载文件解析状态汇总。卡片按分类显示 `GET /api/gis/dataSet/thumbnails/{imagery|terrain|vector}.png` 提供的类型示意图，原图位于 GIS 模块的 `src/main/resources/static/dataset-thumbnails/`，浏览器缓存一天。示意图不代表数据集实际覆盖范围；详情按需调用 `GET /api/gis/dataSet/{id}/footprints?simplifyTolerance=0.001`，返回合并后的概略范围。前后端需同步更新。
+`GET /api/gis/dataSet/page` 仅接受 `current`、`size`、`categoryId`、`dataSetName`，返回数据集基本信息及文件数、文件组数、总大小，不查询或返回 `filePoints`，也不加载文件解析状态汇总。卡片按分类显示 `GET /api/gis/dataSet/thumbnails/{imagery|terrain|vector}.png` 提供的类型示意图，原图位于 GIS 模块的 `src/main/resources/static/dataset-thumbnails/`，浏览器缓存一天。示意图不代表数据集实际覆盖范围；详情按需调用 `GET /api/gis/dataSet/{id}/footprints`，返回合并后的概略范围。前后端需同步更新。
 
-范围接口仅合并未删除、源状态 READY 且元数据 COMPLETED 的文件图层。有范围时返回一个数据集级 GeoJSON Feature，属性为 `dataSetId`、`sourceFileCount`、`sourceLayerCount`、`extentKind`、`simplified` 和 `simplifyTolerance`；无范围时返回空 FeatureCollection。矢量仍表示包围范围，影像和地形表示有效像元范围，点线混合结果允许 GeometryCollection。详情同时提示待解析、失败文件数量。
+范围接口按当前可用图层（文件未删除、源状态 READY、元数据 COMPLETED 且具有经纬度范围）取 EPSG:4326 外接矩形，并返回这些矩形的几何并集。相交部分融合，分离区域和框间孔洞保留。局部跨日期线的已切分范围按两侧取框；单点和零宽、零高的范围可返回点或线。
 
-默认预览精度为 0.001 度：先拓扑保持简化、再按同等网格对齐、合并并再次简化，消除文件内部边界、重叠填色及细小拼接缝。该精度是各处理步骤的参数，不是最终边界偏差上限；细小孔洞或分块可能省略，单个文件图层不能因精度对齐而整体消失。源空间元数据保持完整；显式传 0 时执行完整精度并集，复杂轮廓可能耗时很长。未引入缓存，文件删除或元数据更新在下一次查询直接生效。
+为消除栅格瓦片坐标尾差造成的细缝，详情查询在合并前对有行列数的栅格面框做边界对齐。对齐步长最多为 2⁻¹⁷ 度，且不超过按框宽高估算的较小像元边长的 1/32。矢量范围沿用原始坐标。
 
-2026-11-06 开发库实测（PostGIS 3.5.7 / GEOS 3.14.1，最终 Mapper SQL，每组首次执行后重复三次取中位数；大小仅统计未压缩几何 JSON，不包含属性或网络耗时）：
-
-| 数据 | 可用图层数 | 原几何 JSON | 合并预览 JSON | 合并预览查询中位耗时 |
-| --- | ---: | ---: | ---: | ---: |
-| 安徽 POI 矢量 | 665 | 122,519 B | 1,708 B | 93 ms |
-| 全球 90 米 DEM | 2,592 | 47,652,985 B | 87 B | 927 ms |
-| 国内部分省份影像 | 4 | 43,440,641 B | 260,344 B | 2,542 ms |
-| 全球 500 米影像 | 8 | 123,334 B | 86 B | 6.5 ms |
-
-省份影像完整精度直接合并触发 60 秒语句超时，GEOS 运算的中断存在延迟，不适合作为详情默认请求。验证覆盖 10 个真实数据集，以及两种容差下的相邻/重叠范围、孔洞、分离区域、跨经线、全球覆盖、点线混合、微小栅格与不可用文件过滤。另验证 0、0.001、0.13、0.7 度网格的世界边缘数据，精度对齐结果始终裁切到合法经纬度范围。
+有范围时，`footprints` 包含一个数据集级 Feature，属性为 `dataSetId`、`sourceFileCount`、`sourceLayerCount` 和 `extentKind=ENVELOPE_UNION`；无范围时返回空 FeatureCollection。文件数和图层数按来源统计。详情查询实时使用已入库的空间元数据，不接受精度选择。
 
 上传或工作区扫描整批收口后，后台自动识别文件组，再进入 `EXTRACTING_METADATA`。文件组是业务管理和解析单位，单个独立文件也建立组；同一数据集可包含多个组，每个物理文件最多属于一个组。矢量组在同一次提取中生成可编辑图层与要素，所有图层 READY 后才计为解析成功。接入仍使用现有数据集、文件或工作区路径参数，不要求客户端提供分组清单。
 
@@ -219,7 +208,7 @@ GDAL 标准化前逐波段校验尺寸并触发解码，发现原生驱动报告
 
 需 GDAL 处理的格式统一通过 GDAL 3.13.0 Java API 读取和转换，由主服务启动独立 Java 工作进程加载 JNI，业务不调用 GDAL 命令行程序。父 POM 固定 `org.gdal:gdal` 版本；该 JAR 只提供 Java API，运行环境还须具备同版本的 `gdalalljni` 桥接库、GDAL 核心库、格式驱动与 PROJ 数据。部署镜像从固定版本源码和 SHA256 构建核心库及 JNI，构建时检查目标驱动、GeoJSON/GeoTIFF 写入能力和 EPSG 解析。直接在 Windows 启动 Java 时，配置 `GIS_GDAL_NATIVE_LIBRARY_PATH` 为同版本 `gdalalljni.dll` 所在目录，并把 GDAL 及其依赖 DLL 的目录加入 `PATH`，正确配置 `GDAL_DATA`、`PROJ_DATA`。工作进程使用主服务同一 JRE；`GIS_GDAL_WORKER_MAX_HEAP` 默认 `1g`，只约束 Java 堆，原生缓存与驱动内存另计。`GET /api/gis/file-groups/formats` 返回格式及配件规则，实际驱动能力在读取时检查。DWG 依赖 GDAL 构建中可用的 CAD/DWG 驱动及其支持的文件版本，普通安装不保证具备该能力；缺驱动明确阻塞。无 CRS 或无有效定位的栅格不会生成虚构范围，world file 也不能代替 CRS 声明。
 
-从已管理文件提交影像或地形处理任务时，`fileMetaIds` 必须选择已完整解析栅格组的主入口。任务保存整组成员、来源、SHA、读取配置及输入修订的不可变快照，活动任务保护全组成员；执行时按该快照核验来源并准备临时 GeoTIFF，继续交给既有切片引擎。当前 `MANAGED_FILE` 不承接矢量组切片，矢量接入直接生成可编辑图层。
+新建按文件切片任务统一使用 `POST /api/gis/task/process-managed`。上传和工作空间登记在数据管理中完成。从已管理文件提交影像或地形处理任务时，`fileMetaIds` 必须选择已完整解析栅格组的主入口。任务保存整组成员、来源、SHA、读取配置及输入修订的不可变快照，活动任务保护全组成员；执行时按该快照核验来源并准备临时 GeoTIFF，继续交给既有切片引擎。当前 `MANAGED_FILE` 不承接矢量组切片，矢量接入直接生成可编辑图层。
 
 接入保留所有栅格子数据集和原始波段描述；处理阶段才选择业务用途。前端创建任务不展示集合标识、波段、显示范围和高程换算的手填项，由后台自动处理。地形高程未标注单位时默认按米解释，已标注米或英尺时自动换算；无法确定用途或明确标注了不支持的单位时说明数据不满足当前处理条件。接口的 `parameters.raster` 仍支持程序调用时显式指定以下字段：
 

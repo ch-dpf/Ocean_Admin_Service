@@ -20,6 +20,9 @@ import org.geotools.gce.geotiff.GeoTiffWriteParams;
 import org.geotools.gce.geotiff.GeoTiffWriter;
 import org.geotools.geometry.jts.ReferencedEnvelope;
 import org.geotools.referencing.CRS;
+import org.locationtech.jts.geom.Envelope;
+import org.locationtech.jts.index.strtree.STRtree;
+import org.ocean.admin.gis.imagery.GeoTiffTileGenerator.SourceRaster;
 import org.ocean.admin.gis.progress.ProgressUnit;
 import org.ocean.admin.gis.progress.ProgressStage;
 import org.ocean.admin.gis.processing.config.GisProcessingProperties;
@@ -50,9 +53,16 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -61,7 +71,7 @@ import java.util.stream.Stream;
 @Slf4j
 public class GeoTiffPreprocessor {
 
-    private static final String CACHE_VERSION = "v12-source-native-zoom";
+    private static final String CACHE_VERSION = "v13-mosaic-overviews";
     private static final String COMPLETE_MARKER = "complete.marker";
     private static final int TIFF_TILE_SIZE = 256;
     private static final int MAX_ZOOM = ImageryTileOptions.MAX_ZOOM;
@@ -73,6 +83,7 @@ public class GeoTiffPreprocessor {
             new ConcurrentHashMap<>();
 
     private final Path cacheRoot;
+    private final Path normalizedRoot;
     private final boolean enabled;
     private final long maxWindowPixels;
     private final int overviewMinimumSize;
@@ -81,60 +92,117 @@ public class GeoTiffPreprocessor {
     public GeoTiffPreprocessor(GisProcessingProperties properties, org.ocean.admin.gis.service.GisStorageService storage,
             GeoTiffOverviewBuilder overviewBuilder) {
         this.cacheRoot = storage.resolveKey("cache/imagery");
+        this.normalizedRoot = storage.resolveKey("runtime/native-read");
         this.enabled = properties.isImageryOptimizationEnabled();
         this.maxWindowPixels = properties.getImageryPreprocessingMaxWindowPixels();
         this.overviewMinimumSize = properties.getImageryOverviewMinSize();
         this.overviewBuilder = overviewBuilder;
     }
 
-    public PreparedRaster prepare(Path input, int nativeZoom, ImageryTileOptions options,
+    /** 按绘制顺序归并连续的同网格来源，维持不同分辨率和不同输入的覆盖优先级。 */
+    public Map<SourceRaster, PreparedRaster> prepare(List<SourceRaster> sources, ImageryTileOptions options,
             Consumer<ProgressStage> progressListener) {
-        long startedAt = System.nanoTime();
-        Path source = input.toAbsolutePath().normalize();
-        GeoTiffReader reader = null;
+        var prepared = new LinkedHashMap<SourceRaster, PreparedRaster>();
+        var group = new ArrayList<Member>();
+        var groupBounds = new Envelope();
+        var ordered = sources.stream().sorted(Comparator.comparingDouble(SourceRaster::pixelArea)
+                .reversed().thenComparingInt(SourceRaster::sequence)).toList();
         try {
-            reader = new GeoTiffReader(source.toFile());
-            // 检查源栅格信息
-            RasterInspection inspection = inspect(source, reader, options);
-            log.info("[Imagery][Preprocess] 影像检查完成，尺寸: {}x{}，波段: {}，内部块: {}x{}，"
-                            + "已有概览: {}，需要重投影: {}",
-                    inspection.width(), inspection.height(), inspection.bands(),
-                    inspection.blockWidth(), inspection.blockHeight(),
-                    inspection.hasOverviews(), inspection.reprojectionRequired());
-            if (!enabled) {
-                // 如果未启用，则直接返回源栅格信息
-                return PreparedRaster.direct(source, inspection.sourceBounds(),
-                        inspection.width(), inspection.height());
+            for (SourceRaster source : ordered) {
+                source.validateUnchanged();
+                GeoTiffReader reader = new GeoTiffReader(source.path().toFile());
+                RasterInspection inspection;
+                try {
+                    inspection = inspect(reader, options);
+                } finally {
+                    reader.dispose();
+                }
+                if (!enabled) {
+                    prepared.put(source, PreparedRaster.direct(source.path(), inspection.sourceBounds(),
+                            inspection.width(), inspection.height()));
+                    continue;
+                }
+                var member = new Member(source, inspection);
+                groupBounds.expandToInclude(inspection.sourceBounds());
+                if (!group.isEmpty() && !sameGrid(group.getFirst(), member, groupBounds)) {
+                    prepared.put(group.getLast().source(), prepareGroup(group, options, progressListener));
+                    group.clear();
+                    groupBounds = new Envelope(inspection.sourceBounds());
+                }
+                group.add(member);
             }
-
-            if (nativeZoom < 0 || nativeZoom > MAX_ZOOM) {
-                throw new IllegalArgumentException("影像原生最大层级必须在0到22之间");
+            if (!group.isEmpty()) {
+                prepared.put(group.getLast().source(), prepareGroup(group, options, progressListener));
             }
-            String key = cacheKey(source, inspection, nativeZoom, options);
-            ReentrantLock jvmLock = JVM_CACHE_LOCKS.computeIfAbsent(key, ignored -> new ReentrantLock());
-            jvmLock.lock();
-            try {
-                return prepareLocked(source, reader, inspection, nativeZoom, options,
-                        progressListener, key, startedAt);
-            } finally {
-                jvmLock.unlock();
-            }
+            return prepared;
+        } catch (RuntimeException ex) {
+            throw ex;
         } catch (Exception ex) {
-            if (ex instanceof IllegalArgumentException || ex instanceof IllegalStateException) {
-                throw (RuntimeException) ex;
-            }
-            throw new IllegalStateException("GeoTIFF 预处理失败: " + ex.getMessage(), ex);
-        } finally {
-            if (reader != null) {
-                reader.dispose();
-            }
+            throw new IllegalStateException("影像预处理失败: " + ex.getMessage(), ex);
         }
     }
 
-//    核心方法：持有文件锁的情况下，安全地生成或复用影像分块优化缓存，并提供了进度反馈和异常清理
-    private PreparedRaster prepareLocked(Path source, GeoTiffReader reader,
-            RasterInspection inspection, int nativeZoom, ImageryTileOptions options,
-            Consumer<ProgressStage> progressListener, String key,
+    private record Member(SourceRaster source, RasterInspection raster) { }
+
+    private boolean sameGrid(Member first, Member next, Envelope groupBounds) {
+        var a = first.raster();
+        var b = next.raster();
+        if (!a.northUp() || !b.northUp() || first.source().nativeZoom() != next.source().nativeZoom()
+                || !CRS.equalsIgnoreMetadata(a.sourceCrs(), b.sourceCrs())) return false;
+        var origin = a.sourceBounds();
+        var bounds = b.sourceBounds();
+        double dx = origin.getWidth() / a.width();
+        double dy = origin.getHeight() / a.height();
+        double x = (bounds.getMinX() - origin.getMinX()) / dx;
+        double y = (origin.getMaxY() - bounds.getMaxY()) / dy;
+        // 同时核验两端，避免图幅内的微小分辨率差累积成一个像元。
+        return groupBounds.getWidth() / dx < Integer.MAX_VALUE - 4L
+                && groupBounds.getHeight() / dy < Integer.MAX_VALUE - 4L
+                && Math.abs(x - Math.rint(x)) < 1e-6 && Math.abs(y - Math.rint(y)) < 1e-6
+                && Math.abs(bounds.getWidth() / dx - b.width()) < 1e-6
+                && Math.abs(bounds.getHeight() / dy - b.height()) < 1e-6;
+    }
+
+    private PreparedRaster prepareGroup(List<Member> members, ImageryTileOptions options,
+            Consumer<ProgressStage> progressListener) throws Exception {
+        long startedAt = System.nanoTime();
+        // 网格已验证相同，按输入序号合成，避免坐标相减的浮点尾差颠倒同分辨率来源。
+        members = members.stream().sorted(Comparator.comparingInt(member -> member.source().sequence())).toList();
+        var first = members.getFirst();
+        var grid = first.raster();
+        int zoom = first.source().nativeZoom();
+        var sourceBounds = new ReferencedEnvelope(grid.sourceBounds());
+        var targetBounds = new ReferencedEnvelope(grid.targetBounds());
+        var keys = new StringBuilder();
+        for (var member : members) {
+            sourceBounds.expandToInclude(member.raster().sourceBounds());
+            targetBounds.expandToInclude(member.raster().targetBounds());
+            keys.append(cacheKey(member.source().path(), member.raster(), zoom, options));
+        }
+        String key = keys.toString();
+        if (members.size() > 1) {
+            key = HexFormat.of().formatHex(sha256()
+                    .digest(("mosaic-v1:" + keys).getBytes(StandardCharsets.UTF_8)));
+            int width = Math.toIntExact(Math.round(sourceBounds.getWidth()
+                    / (grid.sourceBounds().getWidth() / grid.width())));
+            int height = Math.toIntExact(Math.round(sourceBounds.getHeight()
+                    / (grid.sourceBounds().getHeight() / grid.height())));
+            var geometry = new GridGeometry2D(new GridEnvelope2D(0, 0, width, height), sourceBounds);
+            grid = new RasterInspection(width, height, grid.sourceCrs(), grid.targetCrs(),
+                    sourceBounds, targetBounds, geometry, true,
+                    TIFF_TILE_SIZE, TIFF_TILE_SIZE, null, null);
+        }
+        ReentrantLock lock = JVM_CACHE_LOCKS.computeIfAbsent(key, ignored -> new ReentrantLock());
+        lock.lock();
+        try {
+            return prepareLocked(members, grid, zoom, options, progressListener, key, startedAt);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private PreparedRaster prepareLocked(List<Member> members, RasterInspection inspection, int nativeZoom,
+            ImageryTileOptions options, Consumer<ProgressStage> progressListener, String key,
             long startedAt) throws Exception {
         Path cacheDirectory = cacheRoot.resolve(key);
         Files.createDirectories(cacheDirectory);
@@ -145,8 +213,8 @@ public class GeoTiffPreprocessor {
                 FileLock ignored = lockChannel.lock()) {
             PreparedRaster cached = loadValidCache(cacheDirectory, inspection);
             if (cached != null) {
-                progressListener.accept(ProgressStage.indeterminate(
-                        "preparing", "已复用影像分块优化缓存"));
+                progressListener.accept(ProgressStage.determinate(
+                        "preparing", "已复用影像分块优化缓存", cached.parts().size(), cached.parts().size(), ProgressUnit.BLOCK));
                 log.info("[Imagery][Preprocess] 命中分块缓存，分块数: {}，耗时: {} ms",
                         cached.parts().size(), elapsedMillis(startedAt));
                 return cached;
@@ -157,7 +225,8 @@ public class GeoTiffPreprocessor {
             generationDirectory = cacheDirectory.resolve(generationName);
             Files.createDirectories(generationDirectory);
 
-            ReadPlan plan = createReadPlan(inspection, nativeZoom, options);
+            ReadPlan plan = members.size() == 1 ? createReadPlan(inspection, nativeZoom, options)
+                    : mosaicReadPlan(members, inspection, nativeZoom, options);
             progressListener.accept(ProgressStage.determinate(
                     "preparing",
                     "影像预处理工作量已确定，共" + plan.windows().size() + "个分块",
@@ -170,23 +239,13 @@ public class GeoTiffPreprocessor {
                     plan.globalTargetGrid().getGridRange2D().width,
                     plan.globalTargetGrid().getGridRange2D().height);
 
-            List<PreparedPart> parts = new ArrayList<>(plan.windows().size());
-            try (DirectWindowReader windowReader = new DirectWindowReader(source, inspection)) {
-                for (ReadWindow window : plan.windows()) {
-                    PreparedPart part = preparePart(windowReader, inspection, options,
-                            generationDirectory, window);
-                    parts.add(part);
-                    progressListener.accept(ProgressStage.determinate(
-                            "preparing",
-                            "正在标准化影像分块：" + (window.sequence() + 1)
-                                    + "/" + plan.windows().size(),
-                            window.sequence() + 1L,
-                            plan.windows().size(),
-                            ProgressUnit.BLOCK));
-                }
-            }
+            List<PreparedPart> parts = prepareParts(members, inspection, options, generationDirectory,
+                    plan.windows(), progressListener);
 
-            Files.writeString(cacheDirectory.resolve(COMPLETE_MARKER), generationName,
+            for (var member : members) {
+                member.source().validateUnchanged();
+            }
+            Files.writeString(cacheDirectory.resolve(COMPLETE_MARKER), generationName + "\n" + parts.size(),
                     StandardCharsets.UTF_8, StandardOpenOption.CREATE,
                     StandardOpenOption.TRUNCATE_EXISTING);
             cleanupStaleGenerations(cacheDirectory, generationName);
@@ -209,7 +268,67 @@ public class GeoTiffPreprocessor {
         }
     }
 
-    private PreparedPart preparePart(DirectWindowReader windowReader,
+    private List<PreparedPart> prepareParts(List<Member> members, RasterInspection inspection,
+            ImageryTileOptions options, Path directory, List<ReadWindow> windows,
+            Consumer<ProgressStage> progress) throws Exception {
+        int processors = Runtime.getRuntime().availableProcessors();
+        long heap = Runtime.getRuntime().maxMemory();
+        long largestWindow = 1;
+        for (ReadWindow window : windows) {
+            var source = window.sourceRead();
+            var target = window.targetGrid().getGridRange2D();
+            largestWindow = Math.max(largestWindow,
+                    Math.max((long) source.width * source.height, (long) target.width * target.height));
+        }
+        // 每个窗口同时持有源、重采样输出及概览，按像元数限制并行窗口。
+        int workers = (int) Math.max(1, Math.min(8, Math.min(processors / 3, heap / 64 / largestWindow)));
+        workers = Math.max(1, Math.min(workers, windows.size()));
+        var next = new AtomicInteger();
+        var parts = new PreparedPart[windows.size()];
+        try (var executor = Executors.newFixedThreadPool(workers)) {
+            var completed = new ExecutorCompletionService<Void>(executor);
+            var count = new AtomicInteger();
+            try {
+                for (int worker = 0; worker < workers; worker++) {
+                    completed.submit(() -> {
+                        try (var reader = new MosaicWindows(members, inspection)) {
+                            int index;
+                            while ((index = next.getAndIncrement()) < windows.size()) {
+                                if (Thread.currentThread().isInterrupted())
+                                    throw new InterruptedException("影像预处理已中断");
+                                parts[index] = preparePart(reader, inspection, options, directory, windows.get(index));
+                                count.incrementAndGet();
+                            }
+                        }
+                        return null;
+                    });
+                }
+                int reported = 0;
+                while (workers > 0) {
+                    var finished = completed.poll(2, TimeUnit.SECONDS);
+                    if (finished != null) {
+                        finished.get();
+                        workers--;
+                    }
+                    int done = count.get();
+                    if (done != reported) {
+                        progress.accept(ProgressStage.determinate("preparing",
+                                "正在标准化影像分块：" + done + "/" + windows.size(),
+                                done, windows.size(), ProgressUnit.BLOCK));
+                        reported = done;
+                    }
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw ex;
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+        return List.of(parts);
+    }
+
+    private PreparedPart preparePart(MosaicWindows windowReader,
             RasterInspection inspection, ImageryTileOptions options,
             Path partsDirectory, ReadWindow window) throws Exception {
         long startedAt = System.nanoTime();
@@ -222,8 +341,7 @@ public class GeoTiffPreprocessor {
                     boundedSource, inspection.targetCrs(), window.targetGrid(),
                     interpolation(options.resampling()),
                     new double[]{0, 0, 0, 0});
-            writeCoverage(projected, partPath);
-            int overviews = overviewBuilder.build(partPath, overviewMinimumSize, ignored -> { });
+            int overviews = writeCoverage(projected, partPath, options.resampling());
             overviewBuilder.validate(partPath, overviewMinimumSize);
             log.info("[Imagery][Preprocess][{}/{}] 分块完成，源核心: {}，源读取: {}，"
                             + "目标尺寸: {}x{}，概览层数: {}，耗时: {} ms",
@@ -244,7 +362,7 @@ public class GeoTiffPreprocessor {
         }
     }
 
-    private GridCoverage2D readWindow(DirectWindowReader windowReader,
+    private GridCoverage2D readWindow(MosaicWindows windowReader,
             RasterInspection inspection, GridEnvelope2D region) throws Exception {
         ReferencedEnvelope envelope = gridEnvelope(inspection.sourceGrid(), region,
                 inspection.sourceCrs());
@@ -260,7 +378,7 @@ public class GeoTiffPreprocessor {
         return new GridCoverageFactory().create("source-window", image, envelope);
     }
 
-    private void writeCoverage(GridCoverage2D coverage, Path output) throws IOException {
+    private int writeCoverage(GridCoverage2D coverage, Path output, ImageryTileOptions.Resampling resampling) throws IOException {
         Path temporary = output.resolveSibling(output.getFileName() + ".tmp");
         Files.deleteIfExists(temporary);
         GridCoverage2D materialized = materializeCoverage(coverage);
@@ -283,13 +401,14 @@ public class GeoTiffPreprocessor {
             writer = new GeoTiffWriter(temporary.toFile());
             writer.write(materialized,
                     parameters.values().toArray(new GeneralParameterValue[0]));
+            writer.dispose();
+            writer = null;
+            moveAtomically(temporary, output);
+            return overviewBuilder.build(output, materialized.getRenderedImage(), overviewMinimumSize, resampling);
         } finally {
-            if (writer != null) {
-                writer.dispose();
-            }
+            if (writer != null) writer.dispose();
             materialized.dispose(true);
         }
-        moveAtomically(temporary, output);
     }
 
     private GridCoverage2D materializeCoverage(GridCoverage2D coverage) throws IOException {
@@ -331,6 +450,77 @@ public class GeoTiffPreprocessor {
     private String gridRange(GridEnvelope2D range) {
         return "[x=" + range.x + ".." + (range.x + range.width)
                 + ", y=" + range.y + ".." + (range.y + range.height) + ")";
+    }
+
+    /** 在瓦片矩阵上分配不重叠的目标窗口，仅枚举有来源覆盖的块。 */
+    private ReadPlan mosaicReadPlan(List<Member> members, RasterInspection grid, int nativeZoom,
+            ImageryTileOptions options) throws Exception {
+        int zoom = options.maxZoom() == null ? nativeZoom : Math.min(nativeZoom, options.maxZoom());
+        double step = worldHeight(options.targetCrs()) / (TIFF_TILE_SIZE * (1L << zoom));
+        int side = Math.max(1, Math.min(2048, Integer.highestOneBit((int) Math.sqrt(maxWindowPixels))));
+        side = Math.min(side, TIFF_TILE_SIZE << zoom);
+        double west = worldMinX(options.targetCrs());
+        double north = worldMaxY(options.targetCrs());
+        var blocks = new LinkedHashSet<Long>();
+        var footprints = new STRtree();
+        for (var member : members) {
+            var bounds = member.raster().targetBounds();
+            footprints.insert(bounds, bounds);
+            int x0 = (int) Math.floor(snapPixelCoordinate((bounds.getMinX() - west) / step) / side);
+            int y0 = (int) Math.floor(snapPixelCoordinate((north - bounds.getMaxY()) / step) / side);
+            int x1 = (int) Math.ceil(snapPixelCoordinate((bounds.getMaxX() - west) / step) / side);
+            int y1 = (int) Math.ceil(snapPixelCoordinate((north - bounds.getMinY()) / step) / side);
+            for (int y = y0; y < y1; y++) {
+                for (int x = x0; x < x1; x++) blocks.add(((long) x << 32) | (y & 0xffffffffL));
+            }
+        }
+        var windows = new ArrayList<ReadWindowSeed>();
+        footprints.build();
+        for (long block : blocks) {
+            int x = (int) (block >>> 32) * side;
+            int y = (int) block * side;
+            planMosaicWindow(grid, footprints, west, north, step, x, y, side, windows);
+        }
+        return numberedWindows(targetGrid(grid, nativeZoom, options), windows);
+    }
+
+    private void planMosaicWindow(RasterInspection grid, STRtree footprints, double west, double north, double step,
+            int x, int y, int size, List<ReadWindowSeed> windows) throws Exception {
+        var bounds = new ReferencedEnvelope(west + x * step, west + ((long) x + size) * step,
+                north - ((long) y + size) * step, north - y * step, grid.targetCrs());
+        var covered = new ReferencedEnvelope(grid.targetCrs());
+        for (Object item : footprints.query(bounds)) {
+            var overlap = bounds.intersection((ReferencedEnvelope) item);
+            if (overlap.getWidth() > 0 && overlap.getHeight() > 0) covered.expandToInclude(overlap);
+        }
+        if (covered.isEmpty()) return;
+        var sourceBounds = covered.transform(grid.sourceCrs(), true);
+        var core = intersection(grid.sourceGrid().worldToGrid(sourceBounds),
+                new GridEnvelope2D(0, 0, grid.width(), grid.height()));
+        if (core.isEmpty()) return;
+        var read = expand(core, 2, grid.width(), grid.height());
+        boolean sparse = size > TIFF_TILE_SIZE && covered.getArea() < bounds.getArea() / 4;
+        if (size > 1 && (sparse || (long) read.width * read.height > maxWindowPixels)) {
+            int half = size / 2;
+            for (int row = 0; row < 2; row++) {
+                for (int col = 0; col < 2; col++) {
+                    planMosaicWindow(grid, footprints, west, north, step, x + col * half, y + row * half, half, windows);
+                }
+            }
+            return;
+        }
+        if (size == 1 && (long) read.width * read.height > maxWindowPixels) {
+            // 单个目标像素只需中心附近的插值样本，跨度再大也不读取整幅源图。
+            var centre = new ReferencedEnvelope(bounds.centre().x, bounds.centre().x,
+                    bounds.centre().y, bounds.centre().y, grid.targetCrs()).transform(grid.sourceCrs(), true);
+            var src = grid.sourceBounds();
+            int col = (int) Math.floor((centre.getMinX() - src.getMinX()) / src.getWidth() * grid.width());
+            int row = (int) Math.floor((src.getMaxY() - centre.getMaxY()) / src.getHeight() * grid.height());
+            if (col < 0 || row < 0 || col >= grid.width() || row >= grid.height()) return;
+            read = expand(new GridEnvelope2D(col, row, 1, 1), 2, grid.width(), grid.height());
+        }
+        var partGrid = new GridGeometry2D(new GridEnvelope2D(0, 0, size, size), bounds);
+        windows.add(new ReadWindowSeed(core, read, partGrid, bounds));
     }
 
     private ReadPlan createReadPlan(RasterInspection inspection, int nativeZoom,
@@ -400,6 +590,10 @@ public class GeoTiffPreprocessor {
                         new ReferencedEnvelope(partGrid.getEnvelope2D())));
             }
         }
+        return numberedWindows(globalTargetGrid, seeds);
+    }
+
+    private ReadPlan numberedWindows(GridGeometry2D globalTargetGrid, List<ReadWindowSeed> seeds) {
         List<ReadWindow> windows = new ArrayList<>(seeds.size());
         for (int index = 0; index < seeds.size(); index++) {
             ReadWindowSeed seed = seeds.get(index);
@@ -459,10 +653,13 @@ public class GeoTiffPreprocessor {
             return null;
         }
         String generationName;
+        int partCount;
         try {
-            generationName = Files.readString(cacheDirectory.resolve(COMPLETE_MARKER),
-                    StandardCharsets.UTF_8).trim();
-        } catch (IOException ex) {
+            var marker = Files.readAllLines(cacheDirectory.resolve(COMPLETE_MARKER), StandardCharsets.UTF_8);
+            if (marker.size() != 2) return null;
+            generationName = marker.getFirst();
+            partCount = Integer.parseInt(marker.getLast());
+        } catch (IOException | NumberFormatException ex) {
             return null;
         }
         if (!generationName.startsWith("parts-") || generationName.contains("..")
@@ -474,7 +671,7 @@ public class GeoTiffPreprocessor {
             List<Path> partPaths = paths
                     .filter(path -> path.getFileName().toString().endsWith(".tif"))
                     .sorted().toList();
-            if (partPaths.isEmpty()) {
+            if (partPaths.isEmpty() || partPaths.size() != partCount) {
                 return null;
             }
             List<PreparedPart> parts = new ArrayList<>(partPaths.size());
@@ -499,7 +696,7 @@ public class GeoTiffPreprocessor {
         }
     }
 
-    private RasterInspection inspect(Path source, GeoTiffReader reader,
+    private RasterInspection inspect(GeoTiffReader reader,
             ImageryTileOptions options) throws Exception {
         GridEnvelope range = reader.getOriginalGridRange();
         int width = range.getSpan(0);
@@ -513,19 +710,19 @@ public class GeoTiffPreprocessor {
                 ? layout.getTileHeight(null) : height;
         blockWidth = clamp(blockWidth, 1, width);
         blockHeight = clamp(blockHeight, 1, height);
-        double[][] resolutions = reader.getResolutionLevels();
-        boolean hasOverviews = resolutions != null && resolutions.length > 1;
-        int bands = layout.getSampleModel(null) == null
-                ? 4 : layout.getSampleModel(null).getNumBands();
+        var transform = reader.getOriginalGridToWorld(org.geotools.api.referencing.datum.PixelInCell.CELL_CORNER);
+        boolean northUp = transform instanceof java.awt.geom.AffineTransform affine
+                && affine.getScaleX() > 0 && affine.getScaleY() < 0
+                && affine.getShearX() == 0 && affine.getShearY() == 0;
         ReferencedEnvelope sourceBounds = new ReferencedEnvelope(reader.getOriginalEnvelope())
                 .transform(sourceCrs, true);
         ReferencedEnvelope targetBounds = clampTarget(
                 validSourceBounds(sourceBounds, sourceCrs, targetCrs)
                         .transform(targetCrs, true), options.targetCrs());
-        return new RasterInspection(Files.size(source), width, height, bands,
+        return new RasterInspection(width, height,
                 sourceCrs, targetCrs, sourceBounds, targetBounds,
                 new GridGeometry2D(reader.getOriginalGridRange(), reader.getOriginalEnvelope()),
-                hasOverviews, !CRS.equalsIgnoreMetadata(sourceCrs, targetCrs),
+                northUp,
                 blockWidth, blockHeight,
                 reader.getMetadata().hasNoData() ? reader.getMetadata().getNoData() : null,
                 reader.getMaskOverviewProvider().hasExternalMasks()
@@ -660,17 +857,28 @@ public class GeoTiffPreprocessor {
      */
     private String cacheKey(Path source, RasterInspection inspection, int nativeZoom,
             ImageryTileOptions options) throws IOException {
-        String value = CACHE_VERSION + '|' + source + '|' + inspection.fileSize() + '|'
-                + Files.getLastModifiedTime(source).toMillis() + '|' + options.targetCrs().code()
-                + '|' + nativeZoom + '|' + options.resampling() + '|' + options.maxZoom() + '|' + maxWindowPixels
-                + '|' + overviewMinimumSize;
-        if (inspection.maskPath() != null) {
-            value += '|' + inspection.maskPath().toString() + '|' + Files.size(inspection.maskPath())
-                    + '|' + Files.getLastModifiedTime(inspection.maskPath()).toMillis();
+        boolean temporary = source.startsWith(normalizedRoot);
+        String identity = fileIdentity(source, temporary);
+        int preparationZoom = options.maxZoom() == null ? nativeZoom : Math.min(nativeZoom, options.maxZoom());
+        String value = CACHE_VERSION + '|' + identity + '|' + options.targetCrs().code() + '|'
+                + preparationZoom + '|' + options.resampling() + '|' + maxWindowPixels + '|' + overviewMinimumSize;
+        if (inspection.maskPath() != null) value += "|mask:" + fileIdentity(inspection.maskPath(), temporary);
+        return HexFormat.of().formatHex(sha256().digest(value.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private String fileIdentity(Path path, boolean temporary) throws IOException {
+        if (!temporary) return path + "|" + Files.size(path) + "|" + Files.getLastModifiedTime(path);
+        // 原生工作进程每次使用不同目录，标准化 TIFF 的内容包含实际波段、显示范围及定位。
+        var digest = sha256();
+        try (var input = new java.security.DigestInputStream(Files.newInputStream(path), digest)) {
+            input.transferTo(java.io.OutputStream.nullOutputStream());
         }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private MessageDigest sha256() {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("当前 JVM 不支持 SHA-256", ex);
         }
@@ -755,6 +963,81 @@ public class GeoTiffPreprocessor {
         return (System.nanoTime() - startedAt) / 1_000_000L;
     }
 
+    /** 读取逻辑栅格的一个窗口。所有来源先合成到同一个源像素坐标系，再交给重采样器。 */
+    private static final class MosaicWindows implements AutoCloseable {
+        private record Placed(Member member, Rectangle extent, int order) { }
+
+        private final STRtree index = new STRtree();
+        private final LinkedHashMap<Path, DirectWindowReader> readers = new LinkedHashMap<>(8, 0.75f, true);
+        private final Member single;
+
+        MosaicWindows(List<Member> members, RasterInspection grid) {
+            single = members.size() == 1 ? members.getFirst() : null;
+            double dx = grid.sourceBounds().getWidth() / grid.width();
+            double dy = grid.sourceBounds().getHeight() / grid.height();
+            for (int i = 0; i < members.size(); i++) {
+                var member = members.get(i);
+                var raster = member.raster();
+                int x = (int) Math.round((raster.sourceBounds().getMinX() - grid.sourceBounds().getMinX()) / dx);
+                int y = (int) Math.round((grid.sourceBounds().getMaxY() - raster.sourceBounds().getMaxY()) / dy);
+                var extent = new Rectangle(x, y, raster.width(), raster.height());
+                index.insert(new Envelope(x, extent.getMaxX(), y, extent.getMaxY()), new Placed(member, extent, i));
+            }
+            index.build();
+        }
+
+        private DirectWindowReader reader(Member member) throws IOException {
+            Path path = member.source().path();
+            var existing = readers.get(path);
+            if (existing != null) return existing;
+            if (readers.size() >= 8) readers.pollFirstEntry().getValue().close();
+            var created = new DirectWindowReader(path, member.raster());
+            readers.put(path, created);
+            return created;
+        }
+
+        BufferedImage read(GridEnvelope2D region) throws IOException {
+            if (single != null) return reader(single).read(region, false);
+            var hits = new ArrayList<Placed>();
+            for (Object item : index.query(new Envelope(region.x, region.getMaxX(), region.y, region.getMaxY()))) {
+                hits.add((Placed) item);
+            }
+            hits.sort(Comparator.comparingInt(Placed::order));
+            var image = new BufferedImage(region.width, region.height, BufferedImage.TYPE_4BYTE_ABGR_PRE);
+            var graphics = image.createGraphics();
+            try {
+                for (var hit : hits) {
+                    Rectangle clipped = hit.extent().intersection(region);
+                    if (clipped.isEmpty()) continue;
+                    var local = new GridEnvelope2D(clipped.x - hit.extent().x, clipped.y - hit.extent().y,
+                            clipped.width, clipped.height);
+                    var pixels = reader(hit.member()).read(local, true);
+                    try {
+                        graphics.drawImage(pixels, clipped.x - region.x, clipped.y - region.y, null);
+                    } finally {
+                        pixels.flush();
+                    }
+                }
+                return image;
+            } finally {
+                graphics.dispose();
+            }
+        }
+
+        @Override public void close() throws IOException {
+            IOException failure = null;
+            for (var reader : readers.values()) {
+                try {
+                    reader.close();
+                } catch (IOException ex) {
+                    if (failure == null) failure = ex;
+                    else failure.addSuppressed(ex);
+                }
+            }
+            if (failure != null) throw failure;
+        }
+    }
+
     /** 源区域读取，同时把源 NoData、独立 mask 和 alpha 归一为透明像素。 */
     private static final class DirectWindowReader implements AutoCloseable {
         private final ImageInputStream input;
@@ -806,7 +1089,7 @@ public class GeoTiffPreprocessor {
             }
         }
 
-        private BufferedImage read(GridEnvelope2D region) throws IOException {
+        private BufferedImage read(GridEnvelope2D region, boolean compositing) throws IOException {
             Rectangle rectangle = new Rectangle(region.x, region.y, region.width, region.height);
             ImageReadParam parameters = reader.getDefaultReadParam();
             parameters.setSourceRegion(rectangle);
@@ -814,6 +1097,11 @@ public class GeoTiffPreprocessor {
             if (image == null) {
                 throw new IOException("GeoTIFF ImageReader 返回空窗口: " + region);
             }
+            // 合成画布已有透明通道，可直接绘制无需有效性转换的 RGB 窗口。
+            var color = image.getColorModel();
+            if (compositing && maskReader == null && noData == null && !color.hasAlpha()
+                    && color.getColorSpace().isCS_sRGB()
+                    && image.getRaster().getTransferType() == DataBuffer.TYPE_BYTE) return image;
             BufferedImage mask = null;
             try {
                 if (maskReader != null) {
@@ -933,17 +1221,14 @@ public class GeoTiffPreprocessor {
             int overviewCount) { }
 
     private record RasterInspection(
-            long fileSize,
             int width,
             int height,
-            int bands,
             CoordinateReferenceSystem sourceCrs,
             CoordinateReferenceSystem targetCrs,
             ReferencedEnvelope sourceBounds,
             ReferencedEnvelope targetBounds,
             GridGeometry2D sourceGrid,
-            boolean hasOverviews,
-            boolean reprojectionRequired,
+            boolean northUp,
             int blockWidth,
             int blockHeight,
             Double noData,

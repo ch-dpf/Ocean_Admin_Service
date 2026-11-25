@@ -20,6 +20,7 @@ import org.ocean.admin.gis.dto.TaskStatus;
 import org.ocean.admin.gis.progress.RealtimeProgressService;
 import org.ocean.admin.gis.vo.GisDataSetVO;
 import org.ocean.admin.kernel.common.PageResult;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -60,6 +61,7 @@ public class DataSetService {
     private final FileUploadUtil fileUploadUtil;
     private final ObjectMapper objectMapper;
     private final RealtimeProgressService progress;
+    private final ApplicationEventPublisher events;
 
     /** 按固定分类返回全部未删除数据集数量，空分类补零。 */
     @Transactional(readOnly = true)
@@ -141,7 +143,7 @@ public class DataSetService {
                 .orderByDesc(GisDataSet::getCreateTime)
                 .orderByDesc(GisDataSet::getId);
         List<GisDataSetVO> records = gisDataSetMapper.selectList(queryWrapper).stream().map(this::toVO).toList();
-        populateFileInformation(records, false, 0);
+        populateFileInformation(records, false);
         return records;
     }
 
@@ -264,6 +266,7 @@ public class DataSetService {
         if (gisDataSetMapper.physicallyDeleteById(id) != 1) {
             throw new IllegalStateException("数据集删除失败: " + id);
         }
+        events.publishEvent(new FilePreviewService.CacheInvalidated(id, null, null));
         for (String progressId : uploadProgressIds) progress.assertExecutionLock(progressId);
         // 删除后已无法通过文件 ID 查询接入关联，提交回调必须使用删除前捕获的进度 ID。
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -297,22 +300,15 @@ public class DataSetService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public GisDataSetVO getDatasetDetail(Long id) {
-        return loadDatasetInformation(id, false, 0);
+        return loadDatasetInformation(id, false);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public GisDataSetVO getDatasetFootprints(Long id, double simplifyTolerance) {
-        validateSimplifyTolerance(simplifyTolerance);
-        return loadDatasetInformation(id, true, simplifyTolerance);
+    public GisDataSetVO getDatasetFootprints(Long id) {
+        return loadDatasetInformation(id, true);
     }
 
-    private void validateSimplifyTolerance(double tolerance) {
-        if (!Double.isFinite(tolerance) || tolerance < 0 || tolerance > 1) {
-            throw new IllegalArgumentException("轮廓简化容差必须为0至1之间的有限数值，单位为度");
-        }
-    }
-
-    private GisDataSetVO loadDatasetInformation(Long id, boolean includeFootprints, double tolerance) {
+    private GisDataSetVO loadDatasetInformation(Long id, boolean includeFootprints) {
         if (id == null) {
             throw new IllegalArgumentException("数据集ID不能为空");
         }
@@ -321,7 +317,7 @@ public class DataSetService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "数据集不存在或已删除: " + id);
         }
         GisDataSetVO result = toVO(dataSet);
-        populateFileInformation(List.of(result), includeFootprints, tolerance);
+        populateFileInformation(List.of(result), includeFootprints);
         return result;
     }
 
@@ -329,16 +325,15 @@ public class DataSetService {
      * 填充数据集文件信息
      * @param records   数据集记录
      * @param includeFootprints 是否包含脚印信息
-     * @param tolerance 简化容差
      */
-    private void populateFileInformation(List<GisDataSetVO> records, boolean includeFootprints, double tolerance) {
+    private void populateFileInformation(List<GisDataSetVO> records, boolean includeFootprints) {
         if (records.isEmpty()) return;
         populateFileGroupCounts(records);
         List<Long> ids = records.stream().map(GisDataSetVO::getId).toList();
         Map<Long, GisDataSetVO.FileSummary> summaries = gisFileMetaMapper.selectDataSetFileSummaries(ids).stream()
                 .collect(Collectors.toMap(GisDataSetVO.FileSummary::getDataSetId, item -> item));
         Map<Long, GisDataSetVO.FootprintRow> footprints = includeFootprints
-                ? spatialMetadataMapper.selectDataSetFootprints(ids, tolerance).stream()
+                ? spatialMetadataMapper.selectDataSetFootprints(ids).stream()
                     .collect(Collectors.toMap(GisDataSetVO.FootprintRow::getDataSetId, item -> item))
                 : Map.of();
         for (GisDataSetVO record : records) {
@@ -354,7 +349,7 @@ public class DataSetService {
                         new GisDataSetVO.FootprintFeature("Feature", "dataset-" + record.getId(),
                                 objectMapper.readTree(row.getGeoJson()),
                                 new GisDataSetVO.FootprintProperties(record.getId(), row.getSourceFileCount(),
-                                        row.getSourceLayerCount(), row.getExtentKind(), tolerance > 0, tolerance)));
+                                        row.getSourceLayerCount(), "ENVELOPE_UNION")));
                 record.setFootprints(new GisDataSetVO.FootprintCollection("FeatureCollection", features));
             }
         }

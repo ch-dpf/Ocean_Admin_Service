@@ -39,6 +39,11 @@ public final class TerrainRasterResizer {
         if (isNoData(source, source.getElevation(nearestX, nearestY))) {
             return source.noDataValue();
         }
+        // PNG 高程图的最近邻选择也应用于预处理，避免先经过双线性平滑。
+        if ("HEIGHTMAP_PNG16".equals(context.getRequest().options().outputFormat())
+                && context.getInterpolationType() == com.gaia3d.terrain.types.InterpolationType.NEAREST) {
+            return source.getElevation(nearestX, nearestY);
+        }
 
         int x0 = clamp((int) Math.floor(x), 0, source.width() - 1);
         int y0 = clamp((int) Math.floor(y), 0, source.height() - 1);

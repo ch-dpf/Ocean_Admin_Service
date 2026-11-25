@@ -67,7 +67,7 @@ public class TerrainElevationModeler {
     private int terrainElevationDataQueryMark = 1;
 
     public void generateTerrainQuadTree(int depth) throws FactoryException, TransformException {
-        List<File> standardizedGeoTiffFiles = terrainTilesetGenerator.getStandardizedGeoTiffFiles();
+        List<File> standardizedGeoTiffFiles = context.getStandardizedGeoTiffFiles();
         loadTerrainElevationData(resolveConfiguredElevationFiles(), standardizedGeoTiffFiles);
         rootTerrainElevationDataQuadTree.makeQuadTree(quadtreeMaxDepth);
     }
@@ -336,7 +336,7 @@ public class TerrainElevationModeler {
         CoordinateReferenceSystem crsOutput = context.getOutputCRS();
         MathTransform targetToOutput = null;
 
-        Map<String, String> mapNoUsableGeotiffPaths = this.terrainTilesetGenerator.getMapNoUsableGeotiffPaths();
+        Map<String, String> mapNoUsableGeotiffPaths = context.getMapNoUsableGeotiffPaths();
 
         for (File currentFolderGeoTiffFile : geoTiffFiles) {
             context.checkCancelled();
@@ -473,16 +473,6 @@ public class TerrainElevationModeler {
 
         if (loadedCount > 0) {
             log.debug("[Raster][Preload] Preloaded {} rasters (~{} MB) for current tile range.", loadedCount, loadedBytes / (1024 * 1024));
-        }
-    }
-
-    public void releaseTerrainElevationRasters(List<TerrainElevationData> terrainElevDataArray) {
-        if (terrainElevDataArray == null || terrainElevDataArray.isEmpty()) {
-            return;
-        }
-
-        for (TerrainElevationData terrainElevationData : terrainElevDataArray) {
-            terrainElevationData.deleteCoverage();
         }
     }
 

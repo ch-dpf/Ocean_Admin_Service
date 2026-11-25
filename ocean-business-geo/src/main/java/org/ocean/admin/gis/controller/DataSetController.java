@@ -1,7 +1,6 @@
 package org.ocean.admin.gis.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import jakarta.validation.Valid;
@@ -102,12 +101,9 @@ public class DataSetController {
     }
 
     @GetMapping("/{id}/footprints")
-    @Operation(summary = "获取数据集详情（合并覆盖范围）", description = "返回数据集级范围并集；矢量为包围范围，栅格为有效像元范围。预览精度以下的细缝、孔洞或分块可能消失")
-    public ResponseResult<GisDataSetVO> getDatasetFootprints(
-            @PathVariable Long id,
-            @Parameter(description = "预览简化容差及精度对齐网格，单位为度，范围0至1；默认0.001。0执行完整精度合并，复杂轮廓可能耗时较长")
-            @RequestParam(defaultValue = "0.001") double simplifyTolerance) {
-        return ResponseResult.success(dataSetService.getDatasetFootprints(id, simplifyTolerance));
+    @Operation(summary = "获取数据集详情（概略范围）", description = "返回所有可用图层经纬度外接矩形的并集，保留分离区域和矩形间的空白。")
+    public ResponseResult<GisDataSetVO> getDatasetFootprints(@PathVariable Long id) {
+        return ResponseResult.success(dataSetService.getDatasetFootprints(id));
     }
 
 

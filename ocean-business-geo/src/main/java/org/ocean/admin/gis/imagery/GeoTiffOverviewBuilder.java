@@ -1,15 +1,6 @@
 package org.ocean.admin.gis.imagery;
 
-import org.geotools.api.parameter.GeneralParameterValue;
-import org.geotools.api.parameter.ParameterValue;
-import org.geotools.coverage.grid.GridCoverage2D;
-import org.geotools.coverage.grid.GridEnvelope2D;
-import org.geotools.coverage.grid.GridGeometry2D;
-import org.geotools.coverage.grid.io.AbstractGridFormat;
-import org.geotools.coverage.grid.io.OverviewPolicy;
 import org.geotools.gce.geotiff.GeoTiffReader;
-import org.ocean.admin.gis.progress.ProgressUnit;
-import org.ocean.admin.gis.progress.ProgressStage;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
@@ -17,11 +8,9 @@ import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
 import javax.imageio.stream.ImageOutputStream;
 import java.awt.image.RenderedImage;
-import java.awt.image.SampleModel;
-import java.awt.image.DataBuffer;
+import java.awt.RenderingHints;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
-import java.awt.image.ColorModel;
-import java.awt.image.WritableRaster;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -32,7 +21,6 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Consumer;
 
 /** 使用标准 ImageIO 接口生成 GeoTools 可识别的外部多页 TIFF overview。 */
 public class GeoTiffOverviewBuilder {
@@ -41,20 +29,16 @@ public class GeoTiffOverviewBuilder {
     private static final int TIFF_TILE_SIZE = 256;
     private static final long BIG_TIFF_THRESHOLD = 3_500_000_000L;
 
-    public int build(Path baseTiff, int minimumSize,
-            Consumer<ProgressStage> progressListener) throws IOException {
+    public int build(Path baseTiff, RenderedImage base, int minimumSize,
+            ImageryTileOptions.Resampling resampling) throws IOException {
         Path source = baseTiff.toAbsolutePath().normalize();
         Path overview = overviewPath(source);
         Path temporary = overview.resolveSibling(overview.getFileName() + ".tmp");
         Files.deleteIfExists(temporary);
 
-        GeoTiffReader reader = null;
         ImageWriter writer = null;
         try {
-            reader = new GeoTiffReader(source.toFile());
-            int width = reader.getOriginalGridRange().getSpan(0);
-            int height = reader.getOriginalGridRange().getSpan(1);
-            List<OverviewSize> levels = overviewSizes(width, height, minimumSize);
+            List<OverviewSize> levels = overviewSizes(base.getWidth(), base.getHeight(), minimumSize);
             if (levels.isEmpty()) {
                 Files.deleteIfExists(overview);
                 return 0;
@@ -67,30 +51,27 @@ public class GeoTiffOverviewBuilder {
                 }
                 writer.setOutput(output);
                 writer.prepareWriteSequence(null);
-                boolean forceBigTiff = estimatedUncompressedSize(reader, levels)
+                boolean forceBigTiff = levels.stream().mapToLong(size -> 4L * size.width() * size.height()).sum()
                         >= BIG_TIFF_THRESHOLD;
-                for (int index = 0; index < levels.size(); index++) {
-                    OverviewSize size = levels.get(index);
-                    GridCoverage2D coverage = null;
+                RenderedImage previous = base;
+                Object interpolation = resampling == ImageryTileOptions.Resampling.NEAREST
+                        ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
+                        : RenderingHints.VALUE_INTERPOLATION_BILINEAR;
+                // 从内存中的上一级逐级缩小，预乘透明度使无效像素不向邻域渗色。
+                for (var size : levels) {
+                    var image = new BufferedImage(size.width(), size.height(), BufferedImage.TYPE_4BYTE_ABGR_PRE);
+                    var graphics = image.createGraphics();
                     try {
-                        coverage = reader.read(readParameters(reader, size));
-                        if (coverage == null) {
-                            throw new IOException("GeoTIFF overview 读取结果为空: " + size);
-                        }
-                        BufferedImage image = materialize(coverage.getRenderedImage());
-                        writer.writeToSequence(new IIOImage(image, null, null),
-                                writeParameters(writer, image, forceBigTiff));
+                        graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, interpolation);
+                        var transform = AffineTransform.getScaleInstance((double) size.width() / previous.getWidth(),
+                                (double) size.height() / previous.getHeight());
+                        transform.translate(-previous.getMinX(), -previous.getMinY());
+                        graphics.drawRenderedImage(previous, transform);
                     } finally {
-                        if (coverage != null) {
-                            coverage.dispose(true);
-                        }
+                        graphics.dispose();
                     }
-                    progressListener.accept(ProgressStage.determinate(
-                            "building-overviews",
-                            "正在构建影像概览图：" + (index + 1) + "/" + levels.size(),
-                            index + 1L,
-                            levels.size(),
-                            ProgressUnit.OVERVIEW_LEVEL));
+                    writer.writeToSequence(new IIOImage(image, null, null), writeParameters(writer, image, forceBigTiff));
+                    previous = image;
                 }
                 writer.endWriteSequence();
                 output.flush();
@@ -106,9 +87,6 @@ public class GeoTiffOverviewBuilder {
         } finally {
             if (writer != null) {
                 writer.dispose();
-            }
-            if (reader != null) {
-                reader.dispose();
             }
         }
     }
@@ -135,18 +113,6 @@ public class GeoTiffOverviewBuilder {
 
     public Path overviewPath(Path baseTiff) {
         return baseTiff.resolveSibling(baseTiff.getFileName() + ".ovr");
-    }
-
-    private GeneralParameterValue[] readParameters(GeoTiffReader reader, OverviewSize size) {
-        ParameterValue<GridGeometry2D> geometry = AbstractGridFormat.READ_GRIDGEOMETRY2D.createValue();
-        geometry.setValue(new GridGeometry2D(
-                new GridEnvelope2D(0, 0, size.width(), size.height()),
-                reader.getOriginalEnvelope()));
-        ParameterValue<OverviewPolicy> overview = AbstractGridFormat.OVERVIEW_POLICY.createValue();
-        overview.setValue(OverviewPolicy.IGNORE);
-        ParameterValue<Boolean> useImageN = AbstractGridFormat.USE_IMAGEN_IMAGEREAD.createValue();
-        useImageN.setValue(Boolean.TRUE);
-        return new GeneralParameterValue[]{geometry, overview, useImageN};
     }
 
     private List<OverviewSize> overviewSizes(int width, int height, int minimumSize) {
@@ -208,37 +174,6 @@ public class GeoTiffOverviewBuilder {
             enableBigTiff(parameters);
         }
         return parameters;
-    }
-
-    private BufferedImage materialize(RenderedImage source) throws IOException {
-        ColorModel colorModel = source.getColorModel();
-        if (colorModel == null) {
-            throw new IOException("GeoTIFF overview 缺少颜色模型");
-        }
-        WritableRaster raster = colorModel.createCompatibleWritableRaster(
-                source.getWidth(), source.getHeight());
-        source.copyData(raster);
-        return new BufferedImage(colorModel, raster,
-                colorModel.isAlphaPremultiplied(), null);
-    }
-
-    private long estimatedUncompressedSize(GeoTiffReader reader, List<OverviewSize> levels)
-            throws IOException {
-        SampleModel sampleModel = reader.getImageLayout().getSampleModel(null);
-        int bands = sampleModel == null ? 4 : sampleModel.getNumBands();
-        int dataType = sampleModel == null ? DataBuffer.TYPE_BYTE : sampleModel.getDataType();
-        long bytesPerPixel = Math.max(1L,
-                ((long) bands * DataBuffer.getDataTypeSize(dataType) + 7L) / 8L);
-        long total = 0L;
-        try {
-            for (OverviewSize level : levels) {
-                long pixels = Math.multiplyExact((long) level.width(), level.height());
-                total = Math.addExact(total, Math.multiplyExact(pixels, bytesPerPixel));
-            }
-            return total;
-        } catch (ArithmeticException ignored) {
-            return Long.MAX_VALUE;
-        }
     }
 
     private String preferredCompression(String[] compressionTypes) {

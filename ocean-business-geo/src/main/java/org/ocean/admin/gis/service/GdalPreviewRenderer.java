@@ -1,6 +1,7 @@
 package org.ocean.admin.gis.service;
 
 import org.gdal.gdal.*;
+import org.gdal.gdal.ProgressCallback;
 import org.gdal.gdalconst.gdalconstConstants;
 import org.gdal.ogr.*;
 import org.gdal.osr.CoordinateTransformation;
@@ -12,6 +13,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,11 +22,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.Vector;
+import java.util.concurrent.TimeUnit;
 
 import javax.imageio.ImageIO;
 
 /** 仅在隔离工作进程运行，按有限输出尺寸读取原始数据，不修改源文件。 */
 public final class GdalPreviewRenderer {
+    static final int OVERVIEW_BUILD_SECONDS = 20;
+    private static final long LARGE_OVERVIEW_PIXELS = 4_000_000_000L;
+
     private GdalPreviewRenderer() {}
 
     public static ObjectNode execute(JsonNode request, Path directory, ObjectMapper json)
@@ -87,6 +93,11 @@ public final class GdalPreviewRenderer {
                         if (source != container && source != null) source.delete();
                     }
                 }
+                if (format == GisFileFormat.GEOTIFF && keys.size() == 1 && keys.getFirst().equals("default")
+                        && layers.get(0).path("mapAvailable").asBoolean()
+                        && !prepareOverviews(container, root, input, parameters.path("overviewBudget").asLong(0))) {
+                    result.put("overviewRetryAfter", System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(1));
+                }
                 return result;
             }
             String key = parameters.path("layerKey").asText("default");
@@ -117,6 +128,114 @@ public final class GdalPreviewRenderer {
             return json.readTree(gdal.GDALInfo(source, options));
         } finally {
             options.delete();
+        }
+    }
+
+    /** 为大幅普通 RGB 影像准备外部概览，返回是否可以缓存本次准备结果。 */
+    private static boolean prepareOverviews(Dataset source, JsonNode metadata, Path input, long budget) {
+        int width = source.GetRasterXSize(), height = source.GetRasterYSize();
+        int bands = source.GetRasterCount();
+        Path overview = input.resolveSibling(input.getFileName() + ".ovr");
+        if (budget < (4L << 20) || (long) width * height <= 8192L * 8192
+                || (bands != 3 && bands != 4) || Files.exists(overview)) return true;
+        List<String> colors = List.of("Red", "Green", "Blue", "Alpha");
+        for (int i = 0; i < bands; i++) {
+            JsonNode band = metadata.path("bands").path(i);
+            if (!"Byte".equals(band.path("type").asText()) || !colors.get(i).equals(band.path("colorInterpretation").asText())
+                    || !band.path("overviews").isEmpty() || band.has("noDataValue")) return true;
+            JsonNode flags = band.path("mask").path("flags");
+            if (!flags.isEmpty()) {
+                boolean valid = false;
+                for (JsonNode flag : flags) {
+                    if ("ALL_VALID".equals(flag.asText()) || (bands == 4 && i < 3 && "ALPHA".equals(flag.asText()))) valid = true;
+                }
+                if (!valid) return true;
+            }
+        }
+        // 留出更低层级、分块填充及编码开销的空间。
+        int factor = 2;
+        while ((long) Math.ceilDiv(width, factor) * Math.ceilDiv(height, factor) > budget / (2 * bands)) factor *= 2;
+        List<Integer> levels = new ArrayList<>();
+        levels.add(factor);
+        while (Math.ceilDiv(Math.max(width, height), factor) > 256) {
+            factor *= 2;
+            levels.add(factor);
+        }
+        boolean sparseRead = (long) width * height >= LARGE_OVERVIEW_PIXELS
+                && "NONE".equalsIgnoreCase(metadata.path("metadata").path("IMAGE_STRUCTURE").path("COMPRESSION").asText("NONE"));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(OVERVIEW_BUILD_SECONDS);
+        ProgressCallback progress = new ProgressCallback() {
+            @Override public int run(double complete, String message) {
+                return System.nanoTime() < deadline ? 1 : 0;
+            }
+        };
+        String previousBlockSize = gdal.GetThreadLocalConfigOption("GDAL_TIFF_OVR_BLOCKSIZE", null);
+        boolean ready = false;
+        try {
+            // 只读句柄使 GTiff 将概览写入暂存成员旁的 .ovr，不能更新硬链接指向的原始 TIFF。
+            // 较小的概览块使一次聚合所需的源块适配预览进程的 64 MiB 缓存。
+            gdal.SetThreadLocalConfigOption("GDAL_TIFF_OVR_BLOCKSIZE", "64");
+            if (sparseRead) {
+                // 在稀疏采样生成的小图上补建后续层级，避免反复读取原始分辨率数据块。
+                buildReducedOverviews(input, overview, width, height, levels, progress);
+            } else {
+                Dataset raster = gdal.OpenEx(input.toString(), gdalconstConstants.OF_RASTER | gdalconstConstants.OF_READONLY,
+                        new Vector<>(List.of("GTiff")), new Vector<>());
+                if (raster == null) return false;
+                try {
+                    check(raster.BuildOverviews("NEAREST", levels.stream().mapToInt(Integer::intValue).toArray(),
+                            progress, new Vector<>(List.of("COMPRESS=LZW"))));
+                    check(raster.Close());
+                } finally {
+                    raster.delete();
+                }
+            }
+            ready = Files.isRegularFile(overview) && Files.size(overview) <= budget;
+        } catch (IOException | RuntimeException ex) {
+            // 磁盘空间、时间预算或驱动限制只影响加速，继续使用原始影像预览。
+            gdal.ErrorReset();
+        } finally {
+            gdal.SetThreadLocalConfigOption("GDAL_TIFF_OVR_BLOCKSIZE", previousBlockSize);
+            progress.delete();
+            if (!ready) {
+                try { Files.deleteIfExists(overview); }
+                catch (IOException ex) { throw new IllegalStateException("无法移除未完成的预览概览", ex); }
+            }
+        }
+        return ready;
+    }
+
+    private static void buildReducedOverviews(Path input, Path overview, int width, int height,
+                                              List<Integer> levels, ProgressCallback progress) throws IOException {
+        Path temporary = overview.resolveSibling(overview.getFileName() + ".tmp");
+        int factor = levels.getFirst();
+        String previous = gdal.GetThreadLocalConfigOption("GTIFF_DIRECT_IO", null);
+        TranslateOptions options = new TranslateOptions(new Vector<>(List.of("-of", "GTiff", "-r", "nearest",
+                "-outsize", Integer.toString(Math.ceilDiv(width, factor)), Integer.toString(Math.ceilDiv(height, factor)),
+                "-co", "TILED=YES", "-co", "BLOCKXSIZE=64", "-co", "BLOCKYSIZE=64", "-co", "COMPRESS=LZW")));
+        try {
+            gdal.SetThreadLocalConfigOption("GTIFF_DIRECT_IO", "YES");
+            Dataset original = gdal.OpenEx(input.toString(), gdalconstConstants.OF_RASTER | gdalconstConstants.OF_READONLY,
+                    new Vector<>(List.of("GTiff")), new Vector<>());
+            if (original == null) throw new IOException("无法打开概览来源");
+            try {
+                Dataset reduced = gdal.Translate(temporary.toString(), original, options, progress);
+                if (reduced == null) throw new IOException("无法生成预览概览");
+                try {
+                    int[] smaller = levels.stream().skip(1).mapToInt(level -> level / factor).toArray();
+                    if (smaller.length > 0) check(reduced.BuildOverviews("NEAREST", smaller, progress));
+                    check(reduced.Close());
+                } finally {
+                    reduced.delete();
+                }
+            } finally {
+                original.delete();
+            }
+            Files.move(temporary, overview);
+        } finally {
+            gdal.SetThreadLocalConfigOption("GTIFF_DIRECT_IO", previous);
+            options.delete();
+            Files.deleteIfExists(temporary);
         }
     }
 
