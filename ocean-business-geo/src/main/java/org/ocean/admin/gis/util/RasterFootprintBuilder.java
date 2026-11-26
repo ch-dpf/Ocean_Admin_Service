@@ -3,10 +3,15 @@ package org.ocean.admin.gis.util;
 import org.geotools.api.referencing.operation.MathTransform;
 import org.locationtech.jts.geom.*;
 import org.locationtech.jts.geom.util.AffineTransformation;
+import org.locationtech.jts.operation.overlayng.OverlayNG;
+import org.locationtech.jts.operation.overlayng.OverlayNGRobust;
 import org.locationtech.jts.operation.polygonize.Polygonizer;
+import org.locationtech.jts.operation.union.CascadedPolygonUnion;
+import org.locationtech.jts.operation.union.UnionStrategy;
 import org.ocean.admin.gis.progress.ProgressStage;
 import org.ocean.admin.gis.progress.ProgressUnit;
 
+import java.io.IOException;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
@@ -69,7 +74,8 @@ public final class RasterFootprintBuilder {
         Polygonizer polygonizer = new Polygonizer(true);
         polygonizer.add(segments);
         Geometry geometry = polygonizer.getGeometry();
-        if (!geometry.isValid() || !polygonizer.getDangles().isEmpty()
+        // 只提取有效面的模式已检查像元环；保留线网错误检查，投影后再校验最终多面。
+        if (geometry.isEmpty() || !polygonizer.getDangles().isEmpty()
                 || !polygonizer.getCutEdges().isEmpty() || !polygonizer.getInvalidRingLines().isEmpty()) {
             throw failure("INVALID_EXTENT", "有效像元边界无法构成有效轮廓");
         }
@@ -83,6 +89,120 @@ public final class RasterFootprintBuilder {
         segments.add(PIXELS.createLineString(new Coordinate[]{new Coordinate(x1, y1), new Coordinate(x2, y2)}));
     }
 
+    /** 从四条图边沿四邻域探查背景；遇到数据即停止，封闭区域自然归入覆盖面。 */
+    public static final class Coverage {
+        private static final int MAX_GRID_SIDE = 1024;
+        private final int width, height, maximumSegments;
+        private long step = 1;
+        private int columns, rows;
+        private BitSet solid;
+        private boolean allValid;
+        private Coordinate validPixel;
+        private double nearestDistance = Double.POSITIVE_INFINITY;
+
+        public Coverage(int width, int height, int maximumSegments) {
+            this.width = width;
+            this.height = height;
+            this.maximumSegments = maximumSegments;
+            while (Math.ceilDiv(Math.max(width, height), step) > MAX_GRID_SIDE) step *= 2;
+            columns = (int) Math.ceilDiv(width, step);
+            rows = (int) Math.ceilDiv(height, step);
+        }
+
+        public void markAllValid() { allValid = true; }
+        public long step() { return allValid ? 1 : step; }
+        public Coordinate validPixel() { return validPixel; }
+
+        public void traceExterior(CellProbe probe, Runnable heartbeat) throws IOException {
+            solid = fillEnclosed(columns, rows, (x, y) -> {
+                int left = (int) (x * step), top = (int) (y * step);
+                Coordinate point = probe.findValidPixel(left, top,
+                        (int) Math.min(step, width - left), (int) Math.min(step, height - top));
+                if (point == null) return false;
+                double distance = Math.hypot(point.x - width * 0.5, point.y - height * 0.5);
+                if (distance < nearestDistance) {
+                    nearestDistance = distance;
+                    validPixel = point;
+                }
+                return true;
+            }, heartbeat);
+        }
+
+        @FunctionalInterface
+        public interface CellProbe {
+            Coordinate findValidPixel(int left, int top, int width, int height) throws IOException;
+        }
+
+        @FunctionalInterface
+        private interface Occupancy {
+            boolean hasData(int x, int y) throws IOException;
+        }
+
+        private static BitSet fillEnclosed(int columns, int rows, Occupancy occupancy, Runnable heartbeat)
+                throws IOException {
+            // 补一圈背景，让四条图边和分离地块之间的空白从同一个起点可达。
+            int stride = columns + 2, size = stride * (rows + 2);
+            BitSet visited = new BitSet(size);
+            BitSet filled = new BitSet(columns * rows);
+            filled.set(0, columns * rows);
+            int[] pending = new int[size];
+            int count = 1, processed = 0;
+            visited.set(0);
+            int[] offsets = {-stride, stride, -1, 1};
+            while (count > 0) {
+                if ((processed++ & 4095) == 0) heartbeat.run();
+                int cell = pending[--count];
+                int x = cell % stride - 1, y = cell / stride - 1;
+                if (x >= 0 && x < columns && y >= 0 && y < rows) {
+                    if (occupancy.hasData(x, y)) continue;
+                    filled.clear(y * columns + x);
+                }
+                for (int offset : offsets) {
+                    if ((offset == -1 && x == -1) || (offset == 1 && x == columns)) continue;
+                    int next = cell + offset;
+                    if (next >= 0 && next < size && !visited.get(next)) {
+                        visited.set(next);
+                        pending[count++] = next;
+                    }
+                }
+            }
+            return filled;
+        }
+
+        public boolean coarsenAfterLimit(FootprintException ex, Runnable heartbeat) throws IOException {
+            if (!"FOOTPRINT_TOO_COMPLEX".equals(ex.code()) || allValid || step >= Math.max(width, height)) return false;
+            int previousColumns = columns;
+            BitSet previous = solid;
+            columns = Math.ceilDiv(columns, 2);
+            rows = Math.ceilDiv(rows, 2);
+            step *= 2;
+            BitSet merged = new BitSet(columns * rows);
+            for (int i = previous.nextSetBit(0); i >= 0; i = previous.nextSetBit(i + 1)) {
+                merged.set((i / previousColumns / 2) * columns + i % previousColumns / 2);
+            }
+            // 合并网格可能封住原本连通的窄口，再从外围判定一次。
+            solid = fillEnclosed(columns, rows, (x, y) -> merged.get(y * columns + x), heartbeat);
+            return true;
+        }
+
+        public Geometry buildGeometry(Runnable heartbeat) {
+            if (allValid) return PIXELS.toGeometry(new Envelope(0, width, 0, height));
+            if (solid.isEmpty()) return PIXELS.createMultiPolygon();
+            RasterFootprintBuilder builder = new RasterFootprintBuilder(columns, maximumSegments);
+            for (int y = 0; y < rows; y++) {
+                if ((y & 255) == 0) heartbeat.run();
+                builder.acceptRow(solid.get(y * columns, (y + 1) * columns));
+            }
+            Geometry geometry = builder.buildGeometry();
+            geometry.apply((CoordinateFilter) point -> {
+                point.x = Math.min(point.x * step, width);
+                point.y = Math.min(point.y * step, height);
+            });
+            geometry.geometryChanged();
+            return geometry;
+        }
+    }
+
     /** 加密在像元空间完成，保留全球覆盖的方向及投影转换后弯曲的边界。 */
     public static Geometry toGeographic(Geometry pixels, MathTransform gridToSource,
             MathTransform toGeographic, double left, double top, int width, int height,
@@ -92,7 +212,6 @@ public final class RasterFootprintBuilder {
         for (int i = 0; i < pixels.getNumGeometries(); i++) {
             Polygon polygon = (Polygon) pixels.getGeometryN(i);
             totalSegments += polygon.getExteriorRing().getNumPoints() - 1;
-            for (int h = 0; h < polygon.getNumInteriorRing(); h++) totalSegments += polygon.getInteriorRingN(h).getNumPoints() - 1;
         }
         long total = totalSegments;
         long[] transformed = {0};
@@ -104,34 +223,80 @@ public final class RasterFootprintBuilder {
         for (int i = 0; i < pixels.getNumGeometries(); i++) {
             Polygon pixelPolygon = (Polygon) pixels.getGeometryN(i);
             LinearRing shell = transformRing(pixelPolygon.getExteriorRing(), gridToSource, toGeographic,
-                    left, top, maximumStep, null, budget, segmentDone);
-            LinearRing[] holes = new LinearRing[pixelPolygon.getNumInteriorRing()];
-            for (int h = 0; h < holes.length; h++) {
-                holes[h] = transformRing(pixelPolygon.getInteriorRingN(h), gridToSource, toGeographic,
-                        left, top, maximumStep, shell.getEnvelopeInternal().centre().x, budget, segmentDone);
-            }
-            Polygon unwrapped = GEOGRAPHIC.createPolygon(shell, holes);
-            if (!unwrapped.isValid()) throw failure("INVALID_EXTENT", "坐标转换后的轮廓无效");
+                    left, top, maximumStep, budget, segmentDone);
+            Polygon unwrapped = GEOGRAPHIC.createPolygon(shell);
             Envelope bounds = unwrapped.getEnvelopeInternal();
             if (bounds.getWidth() > 360 + GEOGRAPHIC_BOUNDARY_TOLERANCE) {
                 throw failure("INVALID_EXTENT", "栅格经度跨度超过360度");
             }
             int first = (int) Math.floor((bounds.getMinX() + 180) / 360);
             int last = (int) Math.floor((bounds.getMaxX() + 180) / 360);
+            if (first != last && !unwrapped.isValid()) throw failure("INVALID_EXTENT", "坐标转换后的轮廓无效");
             for (int offset = first; offset <= last; offset++) {
                 heartbeat.run();
-                Geometry clipped = unwrapped.intersection(GEOGRAPHIC.toGeometry(
-                        new Envelope(-180 + offset * 360d, 180 + offset * 360d, -90, 90)));
-                Geometry shifted = AffineTransformation.translationInstance(-offset * 360d, 0).transform(clipped);
-                collectPolygons(shifted, polygons);
+                Envelope zone = new Envelope(-180 + offset * 360d, 180 + offset * 360d, -90, 90);
+                if (bounds.getMinX() >= zone.getMaxX() || bounds.getMaxX() <= zone.getMinX()) continue;
+                Geometry part = unwrapped;
+                if (!zone.contains(bounds)) {
+                    part = OverlayNGRobust.overlay(unwrapped, GEOGRAPHIC.toGeometry(zone), OverlayNG.INTERSECTION);
+                }
+                if (offset != 0) part = AffineTransformation.translationInstance(-offset * 360d, 0).transform(part);
+                collectPolygons(part, polygons);
             }
         }
-        // 全球栅格经度归一化后的分片可能共边，合并实际覆盖区以消除内部接缝，保留孔洞。
-        Geometry result = GEOGRAPHIC.createMultiPolygon(polygons.toArray(Polygon[]::new)).union();
-        if (result instanceof Polygon polygon) result = GEOGRAPHIC.createMultiPolygon(new Polygon[]{polygon});
-        if (result.isEmpty() || !result.isValid()) throw failure("INVALID_EXTENT", "归一化后的栅格轮廓无效");
+        heartbeat.run();
+        progress.accept(ProgressStage.determinate("FOOTPRINT_VALIDATING", "校验地理轮廓", 0, 1, ProgressUnit.OPERATION));
+        Geometry result = GEOGRAPHIC.createMultiPolygon(polygons.toArray(Polygon[]::new));
+        if (result.isEmpty()) throw failure("INVALID_EXTENT", "归一化后的栅格轮廓为空");
+        // 合法的多面已表示完整覆盖区。仅在归一化产生共边或重叠时才执行拓扑合并。
+        if (!result.isValid()) {
+            if (polygons.size() < 2) throw failure("INVALID_EXTENT", "归一化后的栅格轮廓无效");
+            // 仅允许修复有效分片之间的共边与重叠，单个分片自身的投影错误仍需报错。
+            for (Polygon part : polygons) {
+                heartbeat.run();
+                if (!part.isValid()) throw failure("INVALID_EXTENT", "坐标转换后的轮廓无效");
+            }
+            result = mergeParts(polygons, heartbeat, progress);
+            // 全球栅格的首尾列可能在经度归一化后接合，把原来的边缘缺口围成内环。
+            // 填平新内环后，归并原来位于孔中的独立地块，保持多面有效。
+            List<Polygon> shells = new ArrayList<>();
+            boolean hasHoles = false;
+            for (int i = 0; i < result.getNumGeometries(); i++) {
+                Polygon polygon = (Polygon) result.getGeometryN(i);
+                hasHoles |= polygon.getNumInteriorRing() > 0;
+                shells.add(GEOGRAPHIC.createPolygon(polygon.getExteriorRing()));
+            }
+            if (hasHoles) result = shells.size() == 1 ? shells.getFirst() : mergeParts(shells, heartbeat, progress);
+            if (result instanceof Polygon polygon) result = GEOGRAPHIC.createMultiPolygon(new Polygon[]{polygon});
+            heartbeat.run();
+            progress.accept(ProgressStage.determinate("FOOTPRINT_VALIDATING", "校验合并后的地理轮廓", 0, 1, ProgressUnit.OPERATION));
+            if (result.isEmpty() || !result.isValid()) throw failure("INVALID_EXTENT", "归一化后的栅格轮廓无效");
+        }
         if (result.getNumPoints() > maximumCoordinates) throw failure("FOOTPRINT_TOO_COMPLEX", "地理轮廓超出坐标限额");
+        heartbeat.run();
+        progress.accept(ProgressStage.determinate("FOOTPRINT_VALIDATING", "地理轮廓校验完成", 1, 1, ProgressUnit.OPERATION));
         return result;
+    }
+
+    /** 复用空间索引安排合并顺序，每完成一次两两合并就上报进度并检查租约。 */
+    private static Geometry mergeParts(List<Polygon> polygons, Runnable heartbeat, Consumer<ProgressStage> progress) {
+        int total = polygons.size() - 1;
+        LongConsumer report = count -> progress.accept(ProgressStage.determinate(
+                "FOOTPRINT_MERGING", "合并地理轮廓分片", count, total, ProgressUnit.OPERATION));
+        heartbeat.run();
+        report.accept(0);
+        return CascadedPolygonUnion.union(polygons, new UnionStrategy() {
+            private int completed;
+
+            @Override public Geometry union(Geometry first, Geometry second) {
+                Geometry merged = OverlayNGRobust.overlay(first, second, OverlayNG.UNION);
+                heartbeat.run();
+                report.accept(++completed);
+                return merged;
+            }
+
+            @Override public boolean isFloatingPrecision() { return true; }
+        });
     }
 
     private static void collectPolygons(Geometry geometry, List<Polygon> polygons) {
@@ -144,7 +309,7 @@ public final class RasterFootprintBuilder {
 
     private static LinearRing transformRing(LineString ring, MathTransform gridToSource,
             MathTransform toGeographic, double left, double top, double maximumStep,
-            Double anchor, CoordinateBudget budget, LongConsumer segmentDone) throws Exception {
+            CoordinateBudget budget, LongConsumer segmentDone) throws Exception {
         List<Coordinate> coordinates = new ArrayList<>();
         Coordinate[] original = ring.getCoordinates();
         Coordinate first = transform(original[0], gridToSource, toGeographic, left, top);
@@ -163,12 +328,7 @@ public final class RasterFootprintBuilder {
             throw failure("UNSUPPORTED_POLAR_FOOTPRINT", "轮廓环绕极点，无法构成普通经纬度多边形");
         }
         coordinates.set(coordinates.size() - 1, new Coordinate(coordinates.getFirst()));
-        LinearRing result = GEOGRAPHIC.createLinearRing(coordinates.toArray(Coordinate[]::new));
-        if (anchor != null) {
-            double offset = Math.rint((anchor - result.getEnvelopeInternal().centre().x) / 360) * 360;
-            result = (LinearRing) AffineTransformation.translationInstance(offset, 0).transform(result);
-        }
-        return result;
+        return GEOGRAPHIC.createLinearRing(coordinates.toArray(Coordinate[]::new));
     }
 
     private static void densify(Coordinate startPixel, Coordinate endPixel, Coordinate start, Coordinate end,

@@ -3,6 +3,7 @@ package org.ocean.admin.gis.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.ocean.admin.gis.entity.GisFileFormat;
 import org.ocean.admin.gis.entity.GisFileGroup;
 import org.ocean.admin.gis.entity.GisFileMeta;
@@ -10,7 +11,11 @@ import org.ocean.admin.gis.mapper.GisDataSetMapper;
 import org.ocean.admin.gis.mapper.GisFileGroupMapper;
 import org.ocean.admin.gis.mapper.GisFileMetaMapper;
 import org.ocean.admin.gis.processing.input.ControlledWorkspaceResolver;
-import org.ocean.admin.gis.util.FileUploadUtil;
+import org.ocean.admin.gis.progress.ProgressSnapshot;
+import org.ocean.admin.gis.progress.ProgressStage;
+import org.ocean.admin.gis.progress.ProgressUnit;
+import org.ocean.admin.gis.progress.ProgressUpdate;
+import org.ocean.admin.gis.progress.RealtimeProgressService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -32,10 +37,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 
 /** 接入批次的来源核验、文件组装与内容去重；完成后交给文件组生命周期管理。 */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class FileGroupAssemblyService {
     private final FileGroupService fileGroups;
     private final FileFormatService formats;
@@ -44,14 +53,29 @@ public class FileGroupAssemblyService {
     private final GisFileMetaMapper files;
     private final GisDataSetMapper dataSets;
     private final ControlledWorkspaceResolver sources;
-    private final FileUploadUtil uploads;
+    private final RealtimeProgressService progress;
     private final TransactionTemplate transactions;
 
     /** 传输收口后才组装；数据集锁将不同实例的识别和指纹占用串行化。 */
     public List<Long> assembleIngestion(String progressId) {
         if (progressId == null || progressId.isBlank()) throw new IllegalArgumentException("接入进度不能为空");
         List<GisFileMeta> incoming = groups.ingestionFiles(progressId);
-        Map<Long, SourceSnapshot> snapshots = prepareSources(incoming);
+        ProgressSnapshot.Handle handle = progress.handle(progressId);
+        Consumer<ProgressStage> report = ProgressStage.throttled(stage -> {
+            try {
+                progress.update(handle, ProgressUpdate.stageChanged(stage));
+            } catch (RuntimeException ex) {
+                // 单次通知失败不能把正在读取的源文件标记为不可用。
+                log.warn("接入校验进度通知失败: progressId={}", progressId, ex);
+            }
+        });
+        Map<Long, SourceSnapshot> snapshots = prepareSources(incoming, report);
+        ProgressStage extracting = incoming.isEmpty()
+                ? ProgressStage.indeterminate("EXTRACTING_METADATA", "汇总接入结果")
+                : ProgressStage.determinate("EXTRACTING_METADATA", "正在识别文件组，准备空间解析",
+                        0, incoming.size(), ProgressUnit.FILE);
+        progress.update(handle, ProgressUpdate.stageChanged(extracting),
+                ProgressUpdate.overallProgressChanged(null), ProgressUpdate.activeFilesChanged(List.of()));
         List<Long> ready = new ArrayList<>();
         for (Long dataSetId : incoming.stream().map(GisFileMeta::getDataSetId).distinct().sorted().toList()) {
             List<Long> entries = transactions.execute(status -> assembleDataSet(dataSetId, progressId, snapshots));
@@ -310,7 +334,7 @@ public class FileGroupAssemblyService {
     }
 
     /** 摘要和格式头读取全部在领取数据集行锁前完成，单个源失败不阻断其他输入。 */
-    private Map<Long, SourceSnapshot> prepareSources(List<GisFileMeta> incoming) {
+    private Map<Long, SourceSnapshot> prepareSources(List<GisFileMeta> incoming, Consumer<ProgressStage> report) {
         Map<Long, GisFileMeta> candidates = new LinkedHashMap<>();
         for (GisFileMeta file : incoming) if ("READY".equals(file.getFileStatus())) candidates.put(file.getId(), file);
         if (candidates.isEmpty()) return Map.of();
@@ -329,23 +353,45 @@ public class FileGroupAssemblyService {
             }
         }
         Map<Long, SourceSnapshot> snapshots = new LinkedHashMap<>();
-        for (GisFileMeta file : candidates.values()) snapshots.put(file.getId(), prepareSource(file));
+        long totalBytes = candidates.values().stream().filter(FileGroupAssemblyService::needsDigest)
+                .mapToLong(GisFileMeta::getSizeBytes).sum();
+        AtomicLong readBytes = new AtomicLong();
+        for (GisFileMeta file : candidates.values()) {
+            String message = "正在校验：" + file.getOriginalName();
+            LongConsumer onRead = count -> {
+                if (totalBytes > 0) report.accept(ProgressStage.determinate("VERIFYING_SOURCES", message,
+                        readBytes.addAndGet(count), totalBytes, ProgressUnit.BYTE));
+            };
+            snapshots.put(file.getId(), prepareSource(file, onRead));
+        }
         return Map.copyOf(snapshots);
     }
 
-    private SourceSnapshot prepareSource(GisFileMeta file) {
+    private static boolean needsDigest(GisFileMeta file) {
+        return file.getSha256() == null || !file.getSha256().matches("[a-fA-F0-9]{64}");
+    }
+
+    private SourceSnapshot prepareSource(GisFileMeta file, LongConsumer onRead) {
         String identity = sourceIdentity(file);
         try {
             // 缓存摘要也必须先验证当前登记快照，不能跳过源文件存在性和属性校验。
             Path path = sources.resolveFile(file).toAbsolutePath().normalize();
             BasicFileAttributes before = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             String sha256 = file.getSha256();
-            if (sha256 == null || !sha256.matches("[a-fA-F0-9]{64}")) {
+            if (needsDigest(file)) {
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                onRead.accept(0);
                 try (InputStream input = Files.newInputStream(path)) {
                     byte[] buffer = new byte[128 * 1024];
+                    long remaining = file.getSizeBytes();
                     int length;
-                    while ((length = input.read(buffer)) != -1) digest.update(buffer, 0, length);
+                    while ((length = input.read(buffer)) != -1) {
+                        digest.update(buffer, 0, length);
+                        // 源文件在读取中增长时，仍以登记大小为上限；稍后重验文件属性。
+                        long counted = Math.min(remaining, length);
+                        remaining -= counted;
+                        onRead.accept(counted);
+                    }
                 }
                 sha256 = HexFormat.of().formatHex(digest.digest());
             }

@@ -158,8 +158,9 @@ public class WorkspaceImportService {
                     run.registrationFailed++;
                 }
                 reportWorkspaceProgress(run, true);
-                releaseWorkspaceMetadata(run);
+                run.releasing = true;
             }
+            releaseWorkspaceMetadata(run);
         }
     }
 
@@ -192,15 +193,21 @@ public class WorkspaceImportService {
     }
 
     private void releaseWorkspaceMetadata(WorkspaceRun run) {
-        if (run.metadataReleased) return;
         try {
-            spatialMetadataService.releaseIngestion(run.id);
+            if (!run.metadataReleased) {
+                spatialMetadataService.releaseIngestion(run.id);
+                run.metadataReleased = true;
+            }
             progressService.refreshIngestion(run.id);
-            run.metadataReleased = true;
-            finishWorkspaceImport(run);
+            synchronized (run) {
+                finishWorkspaceImport(run);
+            }
         } catch (RuntimeException ex) {
-            run.lastError = "解析放行暂未完成";
             log.warn("工作区解析放行失败: progressId={}", run.id, ex);
+        } finally {
+            synchronized (run) {
+                run.releasing = false;
+            }
         }
     }
 
@@ -226,8 +233,7 @@ public class WorkspaceImportService {
             var stage = !run.scanComplete
                     ? ProgressStage.counting("SCANNING", message, run.scanned,
                             ProgressUnit.ENTRY)
-                    : run.registered == 0 ? ProgressStage.indeterminate("EXTRACTING_METADATA", message)
-                    : ProgressStage.determinate("EXTRACTING_METADATA", message, 0, run.registered, ProgressUnit.FILE);
+                    : ProgressStage.indeterminate("VERIFYING_SOURCES", "扫描登记结束，正在核对输入文件");
             List<ProgressUpdate> updates = new ArrayList<>();
             updates.add(ProgressUpdate.summaryChanged(new org.ocean.admin.gis.progress.ProgressSummary(
                     run.registered + run.registrationFailed + run.duplicates + run.unsupported,
@@ -265,10 +271,15 @@ public class WorkspaceImportService {
                 if (now - run.waitRenewedAt >= TimeUnit.SECONDS.toNanos(30)) {
                     run.waitRenewedAt = now;
                     try {
-                        if (!run.scanComplete) spatialMetadataService.renewIngestionWaiting(run.id);
-                        else if (!run.metadataReleased) releaseWorkspaceMetadata(run);
+                        // 大文件校验可能持续超过等待租约；续租不能等待校验线程释放锁。
+                        if (!run.scanComplete || (run.releasing && !run.metadataReleased))
+                            spatialMetadataService.renewIngestionWaiting(run.id);
+                        if (run.scanComplete && !run.releasing) {
+                            workspaceExecutor.execute(() -> releaseWorkspaceMetadata(run));
+                            run.releasing = true;
+                        }
                     } catch (RuntimeException ex) {
-                        log.warn("工作区扫描等待续租失败: progressId={}", run.id, ex);
+                        log.warn("工作区接入续租或放行重试失败: progressId={}", run.id, ex);
                     }
                 }
                 if (run.progressDirty) reportWorkspaceProgress(run, false);
@@ -285,7 +296,8 @@ public class WorkspaceImportService {
         final Long operatorId;
         long scanned, registered, duplicates, unsupported, registrationFailed, lastPush;
         boolean scanComplete;
-        boolean metadataReleased;
+        boolean releasing;
+        volatile boolean metadataReleased;
         long waitRenewedAt = System.nanoTime();
         volatile boolean progressDirty;
         String currentPath, lastError, error;

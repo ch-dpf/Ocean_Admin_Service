@@ -27,6 +27,7 @@ import org.ocean.admin.gis.progress.ProgressStage;
 import org.ocean.admin.gis.progress.ProgressUnit;
 import org.springframework.stereotype.Service;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
@@ -35,6 +36,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.concurrent.TimeUnit;
 import java.util.*;
@@ -66,6 +69,7 @@ public class FileSpatialMetadataService {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactions;
     private final ApplicationEventPublisher events;
+    private final TaskScheduler scheduler;
 
     /** null表示领取或心跳，true/false表示已提交的解析或删除结果。事件不创建业务任务。 */
     public record MetadataProgress(List<Long> fileIds, Boolean succeeded) {
@@ -146,7 +150,13 @@ public class FileSpatialMetadataService {
             for (var source : context.rasters()) {
                 heartbeat.run();
                 GisFileSpatialMetadata item = newMetadata(claim, source.key(), source.name());
-                rasterExtractor.extract(source.footprintPath(), item, Long.valueOf(1).equals(dataSet.getCategoryId()), heartbeat, progress);
+                // 单次拓扑运算可能长时间没有回调；在栅格提取期间独立续租，避免同一文件被重复领取。
+                var renewal = scheduler.scheduleWithFixedDelay(heartbeat, Instant.now().plusSeconds(30), Duration.ofSeconds(30));
+                try {
+                    rasterExtractor.extract(source.footprintPath(), item, Long.valueOf(1).equals(dataSet.getCategoryId()), heartbeat, progress);
+                } finally {
+                    renewal.cancel(false);
+                }
                 item.setBandCount(source.metadata().path("sourceDataset").path("bands").size());
                 preserveSource(item, source.sourceCrs(), source.sourceExtent(), source.metadata(), group.getFormat());
                 metadata.add(item);
@@ -334,15 +344,18 @@ public class FileSpatialMetadataService {
     }
 
     private Runnable leaseHeartbeat(GisFileMeta claim) {
-        long[] renewedAt = {System.nanoTime()};
-        return () -> {
-            long now = System.nanoTime();
-            if (now - renewedAt[0] < TimeUnit.SECONDS.toNanos(30)) return;
-            if (spatialMapper.renewLease(claim.getId(), claim.getMetadataVersion(), LocalDateTime.now().plusMinutes(15)) != 1) {
-                throw new MetadataException("LEASE_LOST", "解析任务租约已失效");
+        return new Runnable() {
+            private long renewedAt = System.nanoTime();
+
+            @Override public synchronized void run() {
+                long now = System.nanoTime();
+                if (now - renewedAt < TimeUnit.SECONDS.toNanos(30)) return;
+                if (spatialMapper.renewLease(claim.getId(), claim.getMetadataVersion(), LocalDateTime.now().plusMinutes(15)) != 1) {
+                    throw new MetadataException("LEASE_LOST", "解析任务租约已失效");
+                }
+                renewedAt = now;
+                events.publishEvent(new MetadataProgress(List.of(claim.getId()), null));
             }
-            renewedAt[0] = now;
-            events.publishEvent(new MetadataProgress(List.of(claim.getId()), null));
         };
     }
 

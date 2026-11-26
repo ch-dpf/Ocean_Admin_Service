@@ -31,7 +31,7 @@ public class GisProcessingProperties {
     private int dataSetMaxInputGroups = 10000;
     @Positive
     private int imageryOverviewMinSize = 512;
-    // 超出轮廓限额时明确失败，不以矩形或简化几何替代实际覆盖区。
+    // 有效像元边界超过预算时自动聚合像元，生成轮廓时仍遵守同一预算。
     @Min(4)
     private int metadataMaxBoundarySegments = 1_000_000;
     @Min(8)

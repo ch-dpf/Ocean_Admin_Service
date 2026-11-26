@@ -198,7 +198,9 @@ GET /api/gis/filemeta/page?west=110&north=30&east=115&south=25&spatialRelation=C
 
 分页和详情返回提取状态、错误码及 `spatialReferences`。列表默认省略完整范围几何，`includeGeometry=true` 可返回 EPSG:4326 WKT；详情默认返回完整范围。栅格范围依据有效像元、NoData 与掩膜生成，并转换和切分跨经线几何；GeoJSON 使用坐标包围范围，不保证框内存在实际要素。空集合、纯属性集合和全 NoData 栅格可完成登记，其 `geographicExtent` 为 null，不参与空间框选；无空间参考的属性集合 `sourceCrsWkt` 为 null。
 
-栅格展示范围与米制分辨率共用坐标转换：优先采用已有基准转换；缺少基准参数时，按源投影还原经纬度、统一轴序和角度单位并修正本初子午线，使用地理坐标展示近似，不额外执行椭球形状转换。原始 CRS 保留，`extraMetadata.coordinateTransform` 记录 `purpose=DISPLAY`、`datumShiftOmitted`、操作名称和精度状态；近似转换标记 `accuracy=UNKNOWN` 并保存提示，不能作为精确定位依据。地理栅格允许极点格点的半像元外沿越界，并将实际覆盖裁到 ±90°；超出半像元的非法纬度仍失败。跨日期线分片合并共边、保留 NoData 孔洞。以上按 CRS 和网格语义处理，不依赖文件名、球体半径或输入格式。
+栅格空间信息展示覆盖区的外轮廓，空间框选也使用这一范围。解析器从图边向内探查与外界连通的背景，遇到有效数据即停止，封闭的 NoData、透明区或掩膜空白都包含在轮廓内。大图按最长边最多 1024 个网格生成概略边界，每格含一个有效像元即可计入；超过线段或坐标预算时再合并相邻网格。窄于网格的凹口或地块间隙可能合并。代表点取自真实有效像元，WMS 按原始栅格渲染。仅在整图有效或全图为空时记录确切的 `validPixelCount`。
+
+栅格展示范围与米制分辨率共用坐标转换：优先采用已有基准转换；缺少基准参数时，按源投影还原经纬度、统一轴序和角度单位并修正本初子午线，使用地理坐标展示近似，不额外执行椭球形状转换。原始 CRS 保留，`extraMetadata.coordinateTransform` 记录 `purpose=DISPLAY`、`datumShiftOmitted`、操作名称和精度状态；近似转换标记 `accuracy=UNKNOWN` 并保存提示，不能作为精确定位依据。地理栅格允许极点格点的半像元外沿越界，并将实际覆盖裁到 ±90°；超出半像元的非法纬度仍失败。跨日期线分片在归一化后合并共边。以上按 CRS 和网格语义处理，不依赖文件名、球体半径或输入格式。
 
 GDAL 标准化前逐波段校验尺寸并触发解码，发现原生驱动报告的网格冲突时返回 `INCONSISTENT_RASTER_GRID`，防止将定位错误或读取不完整的多网格容器登记为统一栅格；其他原生警告保存在 `extraMetadata.sourceMetadata.nativeWarnings`。2026-11-13 使用测试 GRIB2 数据集的 7 个原文件验证：6 个完成标准化及空间提取，混合 GRIB1/2 网格文件在第 7 波段明确拒绝；另有 16 项内存回归通过，覆盖普通/球体 GeoTIFF、已知基准转换、非 Greenwich 子午线、角度单位、极点、旋转网格、跨线孔洞、空 NoData、非法纬度与缺失 CRS。模块链 `mvn -pl ocean-business-geo -am test` 通过；验证未新增测试源文件，未重启现有服务或修改库内解析状态，加载新代码后须显式重新解析失败组。
 

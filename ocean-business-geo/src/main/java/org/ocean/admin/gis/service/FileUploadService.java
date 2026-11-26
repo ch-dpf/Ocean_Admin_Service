@@ -191,9 +191,6 @@ public class FileUploadService {
         }
         long count = files.selectCount(new LambdaQueryWrapper<GisFileMeta>().eq(GisFileMeta::getIngestProgressId, id));
         if (count != command.fileCount()) throw new IllegalStateException("整批文件尚未登记完成");
-        progress.update(current.handle(), ProgressUpdate.stageChanged(ProgressStage.determinate("EXTRACTING_METADATA",
-                "整批传输结束，提取空间元数据", 0, command.fileCount(), ProgressUnit.FILE)),
-                ProgressUpdate.overallProgressChanged(0), ProgressUpdate.activeFilesChanged(List.of()));
         metadata.releaseIngestion(id);
         storage.deleteEmptyBatchDirectory(id);
         progress.refreshIngestion(id);

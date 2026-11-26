@@ -38,6 +38,8 @@ import javax.imageio.stream.FileImageInputStream;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBuffer;
+import java.awt.image.Raster;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Consumer;
@@ -48,8 +50,7 @@ import java.util.function.Consumer;
 public class RasterSpatialMetadataExtractor {
     private static final double MAX_MERCATOR_LATITUDE = 85.0511287798066;
     private static final double WORLD_METERS = ImageryTileOptions.WEB_MERCATOR_WORLD_SPAN;
-    private static final long MAX_STRIPE_MASK_BYTES = 16 * 1024 * 1024;
-    private static final long MAX_DECODED_WINDOW_BYTES = 64 * 1024 * 1024;
+    private static final long WINDOW_CACHE_BYTES = 64 * 1024 * 1024;
     private static final GeometryFactory GEOMETRIES = new GeometryFactory(new PrecisionModel(), 4326);
     private final ObjectMapper objectMapper;
     private final GisProcessingProperties properties;
@@ -103,10 +104,22 @@ public class RasterSpatialMetadataExtractor {
             Double noData = reader.getMetadata().hasNoData() ? reader.getMetadata().getNoData() : null;
             if (noData != null) extra.put("noData", Double.isFinite(noData) ? noData : noData.toString());
             progress.accept(ProgressStage.determinate("METADATA_READING", "空间参考信息读取完成", 1, 1, ProgressUnit.OPERATION));
-            Geometry pixels = readFootprint(path, reader, width, height, noData, heartbeat, extra, progress);
-            pixels = clipGeographicPixelEdges(pixels, source, gridToSource, left, top, extra);
-            Geometry footprint = pixels.isEmpty() ? pixels : RasterFootprintBuilder.toGeographic(pixels, gridToSource, toGeographic,
-                    left, top, width, height, properties.getMetadataMaxCoordinates(), heartbeat, progress);
+            var coverage = readFootprint(path, reader, width, height, noData, heartbeat, extra, progress);
+            Geometry footprint;
+            while (true) {
+                heartbeat.run();
+                progress.accept(ProgressStage.determinate("FOOTPRINT_BUILDING", "构建栅格外轮廓", 0, 1, ProgressUnit.OPERATION));
+                try {
+                    Geometry pixels = coverage.buildGeometry(heartbeat);
+                    pixels = clipGeographicPixelEdges(pixels, source, gridToSource, left, top, extra);
+                    progress.accept(ProgressStage.determinate("FOOTPRINT_BUILDING", "栅格外轮廓已构建", 1, 1, ProgressUnit.OPERATION));
+                    footprint = pixels.isEmpty() ? pixels : RasterFootprintBuilder.toGeographic(pixels, gridToSource, toGeographic,
+                            left, top, width, height, properties.getMetadataMaxCoordinates(), heartbeat, progress);
+                    break;
+                } catch (RasterFootprintBuilder.FootprintException ex) {
+                    if (!coverage.coarsenAfterLimit(ex, heartbeat)) throw ex;
+                }
+            }
             progress.accept(ProgressStage.determinate("SPATIAL_CALCULATING", "计算分辨率与推荐层级", 0, 1, ProgressUnit.OPERATION));
             metadata.setDataKind("RASTER");
             metadata.setExtentKind("RASTER_FOOTPRINT");
@@ -141,9 +154,17 @@ public class RasterSpatialMetadataExtractor {
             if (metadata.getResolutionX() == null || metadata.getResolutionY() == null) {
                 extra.put("resolutionUnavailableReason", "OUTSIDE_WEB_MERCATOR_OR_INVALID_RESOLUTION");
             }
-            extra.put("footprintMethod", "VALID_PIXEL_BOUNDARY");
+            boolean sampled = coverage.step() > 1;
+            extra.put("footprintMethod", sampled ? "OUTER_BLOCK_BOUNDARY" : "OUTER_PIXEL_BOUNDARY");
             extra.put("footprintCoordinates", footprint.getNumPoints());
-            extra.put("geometrySimplified", false);
+            extra.put("geometrySimplified", sampled);
+            if (sampled) extra.put("footprintSampleStep", coverage.step());
+            if (coverage.validPixel() != null) {
+                Coordinate pixel = coverage.validPixel();
+                double[] point = transform(toGeographic, transform(gridToSource, new double[]{left + pixel.x, top + pixel.y}));
+                double longitude = point[0] - 360 * Math.floor((point[0] + 180) / 360);
+                extra.put("validPixelPoint", new double[]{longitude, Math.clamp(point[1], -90, 90)});
+            }
             if (terrain) calculateTerrainZoom(metadata, reader, source, width);
             else calculateImageryZoom(metadata, resolution, nominal);
             metadata.setExtraMetadata(objectMapper.writeValueAsString(extra));
@@ -205,7 +226,7 @@ public class RasterSpatialMetadataExtractor {
         return AffineTransformation.translationInstance(-left, -top).transform(gridPixels);
     }
 
-    private Geometry readFootprint(Path path, GeoTiffReader geoReader, int width, int height,
+    private RasterFootprintBuilder.Coverage readFootprint(Path path, GeoTiffReader geoReader, int width, int height,
             Double noData, Runnable heartbeat, Map<String, Object> extra,
             Consumer<ProgressStage> progress) throws Exception {
         try (var input = new FileImageInputStream(path.toFile())) {
@@ -227,53 +248,17 @@ public class RasterSpatialMetadataExtractor {
                 extra.put("alphaMask", alpha);
                 extra.put("separateMask", mask != null);
                 extra.put("validityRule", "MASK_AND_ALPHA_AND_ANY_VALID_DATA_BAND");
+                var coverage = new RasterFootprintBuilder.Coverage(width, height, properties.getMetadataMaxBoundarySegments());
                 if (!alpha && mask == null && !testSamples) {
                     extra.put("validPixelCount", (long) width * height);
-                    Geometry footprint = new GeometryFactory().toGeometry(new Envelope(0, width, 0, height));
-                    progress.accept(ProgressStage.determinate("FOOTPRINT_BUILDING", "全部像素有效，直接构建矩形轮廓", 1, 1, ProgressUnit.OPERATION));
-                    return footprint;
+                    coverage.markAllValid();
+                    return coverage;
                 }
-                long bytesPerPixel = Arrays.stream(type.getSampleModel().getSampleSize()).mapToLong(bits -> (bits + 7L) / 8).sum();
-                long tileWidth = reader.getTileWidth(0), tileHeight = reader.getTileHeight(0);
-                // 大块源文件由准备阶段重新分块；此处仅约束扫描窗口，不按源块大小拒绝文件。
-                long maximumDecodedPixels = MAX_DECODED_WINDOW_BYTES / Math.max(1, bytesPerPixel);
-                long rowBytes = (width + 7L) / 8;
-                if (rowBytes > MAX_STRIPE_MASK_BYTES) throw failure("RASTER_TOO_WIDE", "栅格宽度超出轮廓扫描缓冲区限制");
-                long maximumPixels = Math.min(properties.getMetadataMaxWindowPixels(), maximumDecodedPixels);
-                int stripeHeight = (int) Math.max(1, Math.min(Math.min(tileHeight, 256),
-                        Math.min(MAX_STRIPE_MASK_BYTES / rowBytes, maximumPixels / Math.min(width, tileWidth))));
-                int windowWidth = (int) Math.min(width, maximumPixels / stripeHeight);
-                if (windowWidth >= tileWidth) windowWidth = (int) (windowWidth / tileWidth * tileWidth);
-                RasterFootprintBuilder builder = new RasterFootprintBuilder(width, properties.getMetadataMaxBoundarySegments());
-                long validPixels = 0;
-                long scannedPixels = 0;
-                long totalPixels = (long) width * height;
-                progress.accept(ProgressStage.determinate("RASTER_SCANNING", "扫描有效像素", 0, totalPixels, ProgressUnit.PIXEL));
-                for (int y = 0; y < height; y += stripeHeight) {
-                    heartbeat.run();
-                    int rows = Math.min(stripeHeight, height - y);
-                    BitSet[] stripe = new BitSet[rows];
-                    for (int row = 0; row < rows; row++) stripe[row] = new BitSet(width);
-                    for (int x = 0; x < width; x += windowWidth) {
-                        heartbeat.run();
-                        Rectangle region = new Rectangle(x, y, Math.min(windowWidth, width - x), rows);
-                        ImageReadParam parameter = reader.getDefaultReadParam();
-                        parameter.setSourceRegion(region);
-                        BufferedImage image = reader.read(0, parameter);
-                        BufferedImage maskImage = mask == null ? null : mask.read(region);
-                        validPixels += collectValidPixels(image, maskImage, noData, testSamples, stripe, x);
-                        scannedPixels += (long) region.width * region.height;
-                        progress.accept(ProgressStage.determinate("RASTER_SCANNING", "扫描有效像素",
-                                scannedPixels, totalPixels, ProgressUnit.PIXEL));
-                    }
-                    for (BitSet row : stripe) builder.acceptRow(row);
-                }
-                extra.put("validPixelCount", validPixels);
-                heartbeat.run();
-                progress.accept(ProgressStage.determinate("FOOTPRINT_BUILDING", "构建并校验有效像素轮廓", 0, 1, ProgressUnit.OPERATION));
-                Geometry footprint = validPixels == 0 ? GEOMETRIES.createMultiPolygon() : builder.buildGeometry();
-                progress.accept(ProgressStage.determinate("FOOTPRINT_BUILDING", "有效像素轮廓构建完成", 1, 1, ProgressUnit.OPERATION));
-                return footprint;
+                var probe = new RasterProbe(reader, mask, width, height, noData, testSamples,
+                        properties.getMetadataMaxWindowPixels(), heartbeat, progress);
+                coverage.traceExterior(probe::findValidPixel, heartbeat);
+                if (coverage.validPixel() == null) extra.put("validPixelCount", 0L);
+                return coverage;
             } finally {
                 if (mask != null) mask.close();
                 reader.dispose();
@@ -281,32 +266,92 @@ public class RasterSpatialMetadataExtractor {
         }
     }
 
-    private long collectValidPixels(BufferedImage image, BufferedImage mask, Double noData,
-            boolean testSamples, BitSet[] stripe, int offset) {
-        var raster = image.getRaster();
-        var alpha = image.getAlphaRaster();
-        var maskRaster = mask == null ? null : mask.getRaster();
-        int width = image.getWidth(), bands = raster.getNumBands() - (alpha == null ? 0 : 1);
-        double[] alphaValues = alpha == null ? null : new double[width];
-        double[] maskValues = mask == null ? null : new double[width];
-        double[][] samples = testSamples ? new double[bands][width] : null;
-        long count = 0;
-        for (int y = 0; y < image.getHeight(); y++) {
-            if (alpha != null) alpha.getSamples(0, y, width, 1, 0, alphaValues);
-            if (maskRaster != null) maskRaster.getSamples(0, y, width, 1, 0, maskValues);
-            if (testSamples) for (int band = 0; band < bands; band++) raster.getSamples(0, y, width, 1, band, samples[band]);
-            for (int x = 0; x < width; x++) {
-                if ((alphaValues != null && (!Double.isFinite(alphaValues[x]) || alphaValues[x] <= 0))
-                        || (maskValues != null && (!Double.isFinite(maskValues[x]) || maskValues[x] <= 0))) continue;
-                boolean valid = !testSamples;
-                if (testSamples) for (int band = 0; band < bands; band++) {
-                    double value = samples[band][x];
-                    if (Double.isFinite(value) && (noData == null || Double.isNaN(noData) || value != noData)) { valid = true; break; }
-                }
-                if (valid) { stripe[y].set(offset + x); count++; }
-            }
+    /** 在外围探查触及的窗口按需解码，网格中找到首个有效像元即可停止读取。 */
+    private static final class RasterProbe {
+        private final ImageReader reader;
+        private final MaskReader mask;
+        private final int width, height, windowWidth, windowHeight, cacheLimit;
+        private final Double noData;
+        private final boolean testSamples;
+        private final Runnable heartbeat;
+        private final Consumer<ProgressStage> progress;
+        private final LinkedHashMap<Long, Window> cache = new LinkedHashMap<>(16, 0.75f, true);
+        private long reads;
+
+        RasterProbe(ImageReader reader, MaskReader mask, int width, int height, Double noData, boolean testSamples,
+                int maximumPixels, Runnable heartbeat, Consumer<ProgressStage> progress) throws IOException {
+            this.reader = reader;
+            this.mask = mask;
+            this.width = width;
+            this.height = height;
+            this.noData = noData;
+            this.testSamples = testSamples;
+            this.heartbeat = heartbeat;
+            this.progress = progress;
+            long bytesPerPixel = Arrays.stream(reader.getRawImageType(0).getSampleModel().getSampleSize())
+                    .mapToLong(bits -> (bits + 7L) / 8).sum() + (mask == null ? 0 : 8);
+            long pixelLimit = Math.min(maximumPixels, WINDOW_CACHE_BYTES / bytesPerPixel);
+            windowWidth = (int) Math.min(pixelLimit, Math.min(reader.getTileWidth(0), 256));
+            windowHeight = (int) Math.min(pixelLimit / windowWidth, Math.min(reader.getTileHeight(0), 256));
+            cacheLimit = (int) Math.clamp(WINDOW_CACHE_BYTES / (bytesPerPixel * windowWidth * windowHeight), 1, 256);
         }
-        return count;
+
+        Coordinate findValidPixel(int left, int top, int cellWidth, int cellHeight) throws IOException {
+            int right = left + cellWidth, bottom = top + cellHeight;
+            for (int y = top; y < bottom;) {
+                int y0 = y - y % windowHeight;
+                int y1 = (int) Math.min(bottom, (long) y0 + windowHeight);
+                for (int x = left; x < right;) {
+                    int x0 = x - x % windowWidth;
+                    int x1 = (int) Math.min(right, (long) x0 + windowWidth);
+                    Window window = windowAt(x0, y0);
+                    for (int py = y; py < y1; py++) {
+                        for (int px = x; px < x1; px++) {
+                            if (window.valid(px - x0, py - y0, noData, testSamples)) {
+                                return new Coordinate(px + 0.5, py + 0.5);
+                            }
+                        }
+                    }
+                    x = x1;
+                }
+                y = y1;
+            }
+            return null;
+        }
+
+        private Window windowAt(int x, int y) throws IOException {
+            long key = (long) y * width + x;
+            Window window = cache.get(key);
+            if (window != null) return window;
+            heartbeat.run();
+            Rectangle region = new Rectangle(x, y, Math.min(windowWidth, width - x), Math.min(windowHeight, height - y));
+            ImageReadParam parameter = reader.getDefaultReadParam();
+            parameter.setSourceRegion(region);
+            if (cache.size() == cacheLimit) cache.pollFirstEntry();
+            BufferedImage image = reader.read(0, parameter);
+            window = new Window(image.getRaster(), image.getAlphaRaster(), mask == null ? null : mask.read(region).getRaster());
+            cache.put(key, window);
+            progress.accept(ProgressStage.counting("RASTER_SCANNING", "探查栅格外边界", ++reads, ProgressUnit.BLOCK));
+            return window;
+        }
+    }
+
+    private record Window(Raster data, Raster alpha, Raster mask) {
+        boolean valid(int x, int y, Double noData, boolean testSamples) {
+            if (alpha != null && !positive(alpha.getSampleDouble(x, y, 0))) return false;
+            if (mask != null && !positive(mask.getSampleDouble(x, y, 0))) return false;
+            if (!testSamples) return true;
+            int bands = data.getNumBands() - (alpha == null ? 0 : 1);
+            for (int band = 0; band < bands; band++) {
+                double value = data.getSampleDouble(x, y, band);
+                if (Double.isFinite(value) && (noData == null || value != noData)) return true;
+            }
+            return false;
+        }
+
+        private static boolean positive(double value) {
+            return Double.isFinite(value) && value > 0;
+        }
     }
 
     private MaskReader openMask(Path path, int index, int width, int height) throws Exception {
@@ -515,7 +560,7 @@ public class RasterSpatialMetadataExtractor {
             reader = new TIFFImageReaderSpi().createReaderInstance();
             reader.setInput(input, false, false);
         }
-        private BufferedImage read(Rectangle region) throws Exception {
+        private BufferedImage read(Rectangle region) throws IOException {
             ImageReadParam parameter = reader.getDefaultReadParam();
             parameter.setSourceRegion(region);
             return reader.read(index, parameter);

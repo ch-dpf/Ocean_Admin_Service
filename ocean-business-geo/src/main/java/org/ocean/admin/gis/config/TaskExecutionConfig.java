@@ -34,8 +34,8 @@ public class TaskExecutionConfig {
         long maxHeap = Runtime.getRuntime().maxMemory();
         this.sizing = calculateSizing(processors, totalMemory, maxHeap);
 
-        log.info("GEO 信息线程池自动配置：可用处理器数={}，环境总内存/GB={}，"
-                        + "JVM最大堆内存/GB={}，元数据线程数={}，通用任务线程数={}，归档线程数={}",
+        log.info("GEO 信息线程池自动配置：可用处理器数={}，环境总内存={} GB，"
+                        + "JVM最大堆内存={} GB，元数据线程数={}，通用任务线程数={}，归档线程数={}",
                 processors, formatGigabytes(totalMemory), formatGigabytes(maxHeap), sizing.metadataThreads(),
                 sizing.taskThreads(), sizing.archiveThreads());
         if (totalMemory <= 0) {

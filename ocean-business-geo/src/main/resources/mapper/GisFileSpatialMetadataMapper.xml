@@ -3,12 +3,12 @@
 <mapper namespace="org.ocean.admin.gis.mapper.GisFileSpatialMetadataMapper">
     <!-- 先选最高维度，再按实际面积/长度选主要分块；相同值按图层键和分块序号固定选择。 -->
     <select id="selectRepresentativePoint" resultType="org.ocean.admin.gis.entity.GisFileMeta">
-        SELECT ST_X(chosen.point) AS representative_longitude,
-               ST_Y(chosen.point) AS representative_latitude,
+        SELECT COALESCE((chosen.valid_pixel->>0)::double precision, ST_X(chosen.point)) AS representative_longitude,
+               COALESCE((chosen.valid_pixel->>1)::double precision, ST_Y(chosen.point)) AS representative_latitude,
                chosen.layer_key AS representative_layer_key,
                chosen.extent_kind AS representative_extent_kind
         FROM (
-            SELECT sm.layer_key, sm.extent_kind,
+            SELECT sm.layer_key, sm.extent_kind, sm.extra_metadata->'validPixelPoint' AS valid_pixel,
                    CASE WHEN ST_Dimension(part.geom) = 1
                         THEN ST_LineInterpolatePoint(part.geom, 0.5)
                         ELSE ST_PointOnSurface(part.geom)
