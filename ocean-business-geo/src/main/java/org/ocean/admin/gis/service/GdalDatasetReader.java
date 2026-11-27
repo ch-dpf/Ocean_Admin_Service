@@ -517,11 +517,21 @@ public class GdalDatasetReader {
         } catch (IOException ex) { throw failure("PACKAGE_IO", "矢量包操作失败: " + ex.getMessage()); }
     }
 
-    /** 裁剪输入与 Worker 共用暂存目录，成功后移出 TIF，再由上下文释放暂存文件。 */
-    JsonNode executeClipExport(Path workDirectory, Path output, ObjectNode request, Runnable heartbeat,
-                               Consumer<ProgressStage> progress) throws IOException {
+    /** 在同一个隔离工作进程批量匹配已暂存的来源，预览无需生成裁剪成果。 */
+    JsonNode executeClipPreview(Path workDirectory, ObjectNode request, long copiedBytes, Runnable heartbeat) throws IOException {
         try (var context = new ReadContext(heartbeat)) {
             context.directory = workDirectory;
+            context.clipCopiedBytes = copiedBytes;
+            return executePackage(context, request, stage -> { });
+        }
+    }
+
+    /** 裁剪输入与 Worker 共用暂存目录，成功后移出 TIF，再由上下文释放暂存文件。 */
+    JsonNode executeClipExport(Path workDirectory, Path output, ObjectNode request, long copiedBytes,
+                               Runnable heartbeat, Consumer<ProgressStage> progress) throws IOException {
+        try (var context = new ReadContext(heartbeat)) {
+            context.directory = workDirectory;
+            context.clipCopiedBytes = copiedBytes;
             Path stagedOutput = workDirectory.resolve(output.getFileName());
             request.put("output", stagedOutput.toString());
             JsonNode result = executePackage(context, request, progress);
@@ -854,6 +864,7 @@ public class GdalDatasetReader {
         private JsonNode packageResult;
         private Duration timeout;
         private Path packageOutput;
+        private Long clipCopiedBytes;
         private ObjectNode previewRequest;
         private boolean previewRead;
         private Path previewCache;
@@ -925,8 +936,15 @@ public class GdalDatasetReader {
 
         private long outputBytes() throws IOException {
             if (directory == null) return 0;
-            long[] total = {0};
+            long[] total = {clipCopiedBytes == null ? 0 : clipCopiedBytes};
             Files.walkFileTree(directory, new java.nio.file.SimpleFileVisitor<>() {
+                @Override public java.nio.file.FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attributes) {
+                    // 裁剪输入中的硬链接不占额外空间，复制的成员已在暂存时计量。
+                    if (clipCopiedBytes != null && path.equals(directory.resolve("source")))
+                        return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+
                 @Override public java.nio.file.FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
                     long size = attributes.size();
                     total[0] = Long.MAX_VALUE - total[0] < size ? Long.MAX_VALUE : total[0] + size;
@@ -1154,15 +1172,13 @@ public class GdalDatasetReader {
                     return;
                 }
                 if (request.has("packageOperation")) {
-                    if ("CLIP_EXPORT".equals(request.path("packageOperation").asText())) {
-                        worker.writeResult(GdalClipExporter.execute(request, directory, mapper, worker.progress));
-                        return;
+                    switch (request.path("packageOperation").asText()) {
+                        case "CLIP_PREVIEW" -> worker.writeResult(GdalClipExporter.preview(request, directory, mapper));
+                        case "CLIP_EXPORT" -> worker.writeResult(GdalClipExporter.execute(request, directory, mapper, worker.progress));
+                        case "VECTOR_CLIP_PREVIEW", "VECTOR_CLIP_EXPORT" ->
+                                worker.writeResult(GdalVectorClipExporter.execute(request, directory, mapper, worker.progress));
+                        default -> worker.writeResult(GeoPackageStore.executeNative(request, directory, mapper));
                     }
-                    if ("VECTOR_CLIP_EXPORT".equals(request.path("packageOperation").asText())) {
-                        worker.writeResult(GdalVectorClipExporter.execute(request, directory, mapper, worker.progress));
-                        return;
-                    }
-                    worker.writeResult(GeoPackageStore.executeNative(request, directory, mapper));
                     return;
                 }
                 if ("PREVIEW".equals(request.path("operation").asText())) {

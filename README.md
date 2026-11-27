@@ -163,11 +163,13 @@ JAVA_TOOL_OPTIONS=-Dapp.redis.progress-timeout=2s -Docean.gis.realtime.sse.max-c
 
 ## GIS 空间元数据与范围查询
 
-`GET /api/gis/dataSet/page` 仅接受 `current`、`size`、`categoryId`、`dataSetName`，返回数据集基本信息及文件数、文件组数、总大小，不查询或返回 `filePoints`，也不加载文件解析状态汇总。卡片按分类显示 `GET /api/gis/dataSet/thumbnails/{imagery|terrain|vector}.png` 提供的类型示意图，原图位于 GIS 模块的 `src/main/resources/static/dataset-thumbnails/`，浏览器缓存一天，示意图用于区分数据集分类。数据集详情显示基本信息。`GET /api/gis/dataSet/{id}/footprints` 可查询已登记轮廓的合并范围，`POST /api/gis/dataSet/{id}/clip-export` 可按框选范围或上传边界裁剪导出数据集。
+`GET /api/gis/dataSet/page` 仅接受 `current`、`size`、`categoryId`、`dataSetName`，返回数据集基本信息及文件数、文件组数、总大小，不查询或返回 `filePoints`，也不加载文件解析状态汇总。卡片按分类显示 `GET /api/gis/dataSet/thumbnails/{imagery|terrain|vector}.png` 提供的类型示意图，原图位于 GIS 模块的 `src/main/resources/static/dataset-thumbnails/`，浏览器缓存一天，示意图用于区分数据集分类。数据集详情显示基本信息及文件解析状态摘要。
 
-数据集详情返回基本信息和文件解析状态摘要。地图框选与裁剪导出使用文件级空间元数据筛选命中文件。
+地图框选、使用当前视野和导入边界后，`POST /api/gis/dataSet/{id}/clip-preview` 接收四个经纬度参数 `west/south/east/north` 或 WGS84 GeoJSON `clipFile`，返回整个数据集的命中文件、文件数、总大小和无法读取的来源。影像使用 GeoTIFF 图幅与边界的面积重叠判断，保留上传多边形的孔洞。矢量读取原始 GPKG 快照，沿用导出的要素裁剪规则。无需保存数据库轮廓，手输坐标通过「查询」提交，结果在前端分页。跨 180° 经线的矩形可以预览，导出时须分别框选经线两侧。
 
-范围接口按当前可用图层（文件未删除、源状态 READY、元数据 COMPLETED 且具有经纬度范围）取 EPSG:4326 外接矩形，并返回这些矩形的几何并集。相交部分融合，分离区域和框间孔洞保留。局部跨日期线的已切分范围按两侧取框；单点和零宽、零高的范围可返回点或线。
+预览和导出接口均需登录。`POST /api/gis/dataSet/{id}/clip-export` 使用命中预览返回的 `previewToken` 及栅格的 `targetCrs`。预览令牌保存在服务进程内，最长有效期为 10 分钟，绑定当前操作者、数据集和命中的源版本。多实例部署时预览、导出与下载请求须路由到同一实例。源版本变化或令牌失效时需重新查询。栅格导出继续按有效像元生成成果，通过返回的一次性下载令牌下载。
+
+`GET /api/gis/dataSet/{id}/footprints` 按当前可用图层（文件未删除、源状态 READY、元数据 COMPLETED 且具有经纬度范围）取 EPSG:4326 外接矩形，并返回这些矩形的几何并集。相交部分融合，分离区域和框间孔洞保留。局部跨日期线的已切分范围按两侧取框；单点和零宽、零高的范围可返回点或线。
 
 为消除栅格瓦片坐标尾差造成的细缝，详情查询在合并前对有行列数的栅格面框做边界对齐。对齐步长最多为 2⁻¹⁷ 度，且不超过按框宽高估算的较小像元边长的 1/32。矢量范围沿用原始坐标。
 
@@ -200,7 +202,7 @@ GET /api/gis/filemeta/page?west=110&north=30&east=115&south=25&spatialRelation=C
 
 四个框选坐标必须同时提供；`west > east` 表示跨日期变更线。`INTERSECTS` 包含部分相交及边界接触，`COVERED_BY` 表示文件范围完全位于框内（含边界）。查询按文件去重，空间与层级条件必须由同一图层满足。
 
-分页和详情返回提取状态、错误码及 `spatialReferences`。空间信息保留源坐标系、栅格尺寸和波段等描述。文件详情省略 WKT 和经纬度四至；分页显式传入 `includeGeometry=true` 可获取已存轮廓。上传、工作区接入和文件组重新解析均省去文件轮廓提取。地图范围筛选仅匹配已有轮廓的文件。
+分页和详情返回提取状态、错误码及 `spatialReferences`。空间信息保留源坐标系、栅格尺寸和波段等描述。文件详情省略 WKT 和经纬度四至。`filemeta/page` 的经纬度参数和 `includeGeometry=true` 读取已存轮廓。上传、工作区接入和文件组重新解析均省去轮廓提取，裁剪弹窗通过独立预览接口读取登记的源文件。
 
 GDAL 标准化前逐波段校验尺寸并触发解码，发现原生驱动报告的网格冲突时返回 `INCONSISTENT_RASTER_GRID`，防止将定位错误或读取不完整的多网格容器登记为统一栅格；其他原生警告保存在 `extraMetadata.sourceMetadata.nativeWarnings`。2026-11-13 使用测试 GRIB2 数据集的 7 个原文件验证：6 个完成标准化及空间提取，混合 GRIB1/2 网格文件在第 7 波段明确拒绝；另有 16 项内存回归通过，覆盖普通/球体 GeoTIFF、已知基准转换、非 Greenwich 子午线、角度单位、极点、旋转网格、跨线孔洞、空 NoData、非法纬度与缺失 CRS。模块链 `mvn -pl ocean-business-geo -am test` 通过；验证未新增测试源文件，未重启现有服务或修改库内解析状态，加载新代码后须显式重新解析失败组。
 

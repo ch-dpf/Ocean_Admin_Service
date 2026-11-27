@@ -10,14 +10,17 @@ import org.ocean.admin.gis.service.GisClipExportService;
 import org.ocean.admin.gis.service.ProcessingService;
 import org.ocean.admin.gis.util.FileDownloadUtil;
 import org.ocean.admin.gis.vo.GisBatchProcessingTaskVO;
+import org.ocean.admin.kernel.audit.CurrentOperator;
 import org.ocean.admin.kernel.audit.OperationLog;
 import org.ocean.admin.kernel.audit.OperationType;
 import org.ocean.admin.kernel.common.PageResult;
 import org.ocean.admin.kernel.common.ResponseResult;
 import org.ocean.admin.gis.service.DataSetService;
 import org.ocean.admin.gis.vo.GisDataSetVO;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -115,25 +118,39 @@ public class DataSetController {
         return ResponseResult.success(dataSetService.getDatasetFootprints(id));
     }
 
+    @PostMapping("/{id}/clip-preview")
+    @Operation(summary = "预览裁剪边界命中的源文件")
+    public ResponseResult<?> clipPreview(
+            @PathVariable Long id,
+            @RequestPart(value = "clipFile", required = false) MultipartFile clipFile,
+            @RequestParam(required = false) Double west,
+            @RequestParam(required = false) Double south,
+            @RequestParam(required = false) Double east,
+            @RequestParam(required = false) Double north,
+            HttpServletRequest request) throws Exception {
+        return ResponseResult.success(clipExports.preview(id, operatorId(request), clipFile, west, south, east, north));
+    }
+
     @PostMapping("/{id}/clip-export")
-    @Operation(summary = "按范围裁剪导出数据集",
-            description = "提交框选矩形或上传 GeoJSON 边界。栅格按所选 EPSG 裁剪，多组 GeoTIFF 打包为 ZIP。"
+    @Operation(summary = "按预览结果裁剪导出数据集",
+            description = "提交命中文件预览令牌。栅格按所选 EPSG 裁剪，多组 GeoTIFF 打包为 ZIP。"
                     + "矢量上传线提取重合线段，上传面裁剪相交面，结果汇总为单个 WGS84 GeoJSON。"
                     + "返回一次性下载令牌。")
     @OperationLog(module = "GIS_DATA_SET", type = OperationType.EXPORT, description = "数据集按范围裁剪导出")
     public ResponseResult<?> clipExport(
-            @Parameter(description = "数据集ID", required = true)
             @PathVariable Long id,
-            @Parameter(description = "裁剪边界 GeoJSON 文件；与框选范围二选一")
-            @RequestPart(value = "clipFile", required = false) MultipartFile clipFile,
+            @RequestParam String previewToken,
             @Parameter(description = "栅格输出 EPSG 编码，矢量使用 WGS84，无需传入")
-            @RequestParam(value = "targetCrs", required = false) String targetCrs,
-            @RequestParam(value = "west", required = false) Double west,
-            @RequestParam(value = "south", required = false) Double south,
-            @RequestParam(value = "east", required = false) Double east,
-            @RequestParam(value = "north", required = false) Double north) throws Exception {
+            @RequestParam(required = false) String targetCrs,
+            HttpServletRequest request) throws Exception {
         return ResponseResult.success("裁剪导出完成",
-                clipExports.clipExport(id, clipFile, targetCrs, west, south, east, north, () -> { }));
+                clipExports.clipExport(id, operatorId(request), previewToken, targetCrs));
+    }
+
+    private static Long operatorId(HttpServletRequest request) {
+        if (request.getAttribute(CurrentOperator.REQUEST_ATTRIBUTE) instanceof CurrentOperator operator)
+            return operator.userId();
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
     }
 
     /** 裁剪导出下载直链：令牌一次性使用，文件在响应写出后立即删除。 */

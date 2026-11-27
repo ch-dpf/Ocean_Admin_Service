@@ -14,14 +14,19 @@ import org.gdal.osr.CoordinateTransformation;
 import org.gdal.osr.SpatialReference;
 import org.gdal.osr.osrConstants;
 import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.Envelope;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.Polygon;
+import org.locationtech.jts.geom.prep.PreparedGeometry;
+import org.locationtech.jts.geom.prep.PreparedGeometryFactory;
 import org.locationtech.jts.geom.util.AffineTransformation;
+import org.locationtech.jts.geom.util.GeometryFixer;
 import org.locationtech.jts.io.ParseException;
 import org.locationtech.jts.io.WKBReader;
 import org.locationtech.jts.io.WKBWriter;
 import org.locationtech.jts.operation.linemerge.LineMerger;
+import org.locationtech.jts.operation.overlayng.OverlayNGRobust;
 import org.locationtech.jts.operation.polygonize.Polygonizer;
 import org.ocean.admin.gis.progress.ProgressStage;
 import org.ocean.admin.gis.progress.ProgressUnit;
@@ -54,6 +59,125 @@ public final class GdalClipExporter {
 
     private GdalClipExporter() { }
 
+    /** 只读定位和波段描述，按图幅与实际裁剪几何的重叠面积判断命中。 */
+    static ObjectNode preview(JsonNode request, Path directory, ObjectMapper json) throws IOException {
+        ObjectNode result = json.createObjectNode();
+        ArrayNode matched = result.putArray("matched");
+        ArrayNode skipped = result.putArray("skipped");
+        SpatialReference geographic = new SpatialReference();
+        Geometry cutline = null;
+        try {
+            check(geographic.ImportFromEPSG(4326), "无法解析裁剪边界坐标系");
+            geographic.SetAxisMappingStrategy(osrConstants.OAMS_TRADITIONAL_GIS_ORDER);
+            cutline = buildCutline(request.path("cutline"), directory, json);
+            PreparedGeometry boundary = PreparedGeometryFactory.prepare(new WKBReader().read(cutline.ExportToWkb()));
+            for (JsonNode input : request.path("inputs")) {
+                String id = input.path("fileId").asText();
+                try (Source source = openSource(input, directory, json)) {
+                    if (overlaps(boundary, footprint(source, geographic))) matched.add(id);
+                } catch (RuntimeException ex) {
+                    String reason = ex instanceof IllegalArgumentException ? ex.getMessage() : "无法读取或转换 GeoTIFF 图幅范围";
+                    skipped.addObject().put("id", id).put("reason", reason);
+                } finally {
+                    gdal.ErrorReset();
+                }
+            }
+            return result;
+        } catch (ParseException ex) {
+            throw new IllegalArgumentException("无法读取裁剪边界", ex);
+        } finally {
+            if (cutline != null) cutline.delete();
+            geographic.delete();
+        }
+    }
+
+    /** 沿四条像元边界采样，保留旋转图幅及投影变换后的弯曲边线。 */
+    private static org.locationtech.jts.geom.Geometry footprint(Source source, SpatialReference geographic) {
+        double[] grid = source.grid();
+        int width = source.raster().GetRasterXSize(), height = source.raster().GetRasterYSize();
+        boolean sameCrs = source.crs().IsSame(geographic) != 0;
+        int samples = sameCrs ? 1 : 128;
+        double[][] pixels = {{0, 0}, {width, 0}, {width, height}, {0, height}, {0, 0}};
+        double[][] points = new double[samples * 4 + 1][3];
+        for (int edge = 0; edge < 4; edge++) {
+            for (int sample = 0; sample < samples; sample++) {
+                double fraction = (double) sample / samples;
+                double column = pixels[edge][0] + fraction * (pixels[edge + 1][0] - pixels[edge][0]);
+                double row = pixels[edge][1] + fraction * (pixels[edge + 1][1] - pixels[edge][1]);
+                double[] point = points[edge * samples + sample];
+                point[0] = grid[0] + grid[1] * column + grid[2] * row;
+                point[1] = grid[3] + grid[4] * column + grid[5] * row;
+            }
+        }
+        points[points.length - 1] = points[0].clone();
+        CoordinateTransformation conversion = sameCrs ? null : new CoordinateTransformation(source.crs(), geographic);
+        try {
+            if (conversion != null) {
+                for (int error : conversion.TransformPointsWithErrorCodes(points)) {
+                    if (error != 0) throw new IllegalArgumentException("源栅格图幅边线无法转换到经纬度");
+                }
+            }
+            double longitudeOffset = 360 * Math.floor((points[0][0] + 180) / 360);
+            List<Coordinate> ring = new ArrayList<>(points.length + 3);
+            for (double[] point : points) {
+                double longitude = point[0] - longitudeOffset;
+                if (!sameCrs && !ring.isEmpty()) {
+                    // 逐点展开经度，跨线图幅可在两个标准经度区间内分别匹配。
+                    longitude += 360 * Math.rint((ring.getLast().x - longitude) / 360);
+                }
+                if (!Double.isFinite(longitude) || !Double.isFinite(point[1]) || Math.abs(longitude) > 1080)
+                    throw new IllegalArgumentException("源栅格图幅的经纬度无效");
+                ring.add(new Coordinate(longitude, point[1]));
+            }
+            Coordinate first = ring.getFirst(), last = ring.getLast();
+            if (Math.abs(last.x - first.x) > 180) {
+                double pole = enclosingPole(source, conversion, width, height);
+                ring.add(new Coordinate(last.x, pole));
+                ring.add(new Coordinate(first.x, pole));
+                ring.add(first.copy());
+            } else {
+                ring.set(ring.size() - 1, first.copy());
+            }
+            var polygon = GEOMETRY_FACTORY.createPolygon(ring.toArray(Coordinate[]::new));
+            return polygon.isValid() ? polygon : GeometryFixer.fix(polygon);
+        } finally {
+            if (conversion != null) conversion.delete();
+        }
+    }
+
+    /** 经度环绕一圈时，用逆变换判定环内的极点。 */
+    private static double enclosingPole(Source source, CoordinateTransformation conversion, int width, int height) {
+        CoordinateTransformation inverse = conversion.GetInverse();
+        if (inverse == null) throw new IllegalArgumentException("无法确定源栅格覆盖的极点");
+        try {
+            double[] grid = source.inverse(), point = new double[4];
+            for (double latitude : new double[]{90, -90}) {
+                if (inverse.TransformPointWithErrorCode(point, 0, latitude, 0, 0) != 0) continue;
+                double column = grid[0] + grid[1] * point[0] + grid[2] * point[1];
+                double row = grid[3] + grid[4] * point[0] + grid[5] * point[1];
+                if (column >= 0 && column <= width && row >= 0 && row <= height) return latitude;
+            }
+        } finally {
+            inverse.delete();
+        }
+        throw new IllegalArgumentException("无法确定源栅格覆盖的极点");
+    }
+
+    private static boolean overlaps(PreparedGeometry boundary, org.locationtech.jts.geom.Geometry footprint) {
+        var bounds = boundary.getGeometry().getEnvelopeInternal();
+        var extent = footprint.getEnvelopeInternal();
+        if (extent.isNull() || extent.getMinY() >= bounds.getMaxY() || extent.getMaxY() <= bounds.getMinY()) return false;
+        int first = (int) Math.ceil((bounds.getMinX() - extent.getMaxX()) / 360);
+        int last = (int) Math.floor((bounds.getMaxX() - extent.getMinX()) / 360);
+        for (int cycle = first; cycle <= last; cycle++) {
+            var shifted = cycle == 0 ? footprint : AffineTransformation.translationInstance(cycle * 360.0, 0).transform(footprint);
+            if (boundary.covers(shifted)) return shifted.getArea() > 0;
+            if (boundary.intersects(shifted) && OverlayNGRobust.overlay(boundary.getGeometry(), shifted,
+                    org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION).getArea() > 0) return true;
+        }
+        return false;
+    }
+
     static ObjectNode execute(JsonNode request, Path directory, ObjectMapper json,
                               Consumer<ProgressStage> progress) throws IOException {
         JsonNode inputs = request.path("inputs");
@@ -77,8 +201,13 @@ public final class GdalClipExporter {
             targetCrs.SetAxisMappingStrategy(osrConstants.OAMS_TRADITIONAL_GIS_ORDER);
             geographic.SetAxisMappingStrategy(osrConstants.OAMS_TRADITIONAL_GIS_ORDER);
             cutline = buildCutline(request.path("cutline"), directory, json);
-            Path cutlineFile = directory.resolve("cutline.geojson");
-            Files.writeString(cutlineFile, cutline.ExportToJson(new Vector<>(List.of("SIGNIFICANT_FIGURES=17"))));
+            Geometry world = ogr.CreateGeometryFromEnvelope(-180, -90, 180, 90, null);
+            boolean wholeWorld;
+            try {
+                wholeWorld = cutline.Contains(world);
+            } finally {
+                world.delete();
+            }
 
             List<List<Source>> groups = new ArrayList<>();
             for (JsonNode input : inputs) {
@@ -113,9 +242,9 @@ public final class GdalClipExporter {
                 Path file = directory.resolve(name);
                 ObjectNode result;
                 if (anchor.crs().IsSame(targetCrs) != 0) {
-                    result = copyNativeGrid(group, cutline, geographic, file, json, progress);
+                    result = copyNativeGrid(group, cutline, wholeWorld, geographic, file, json, progress);
                 } else {
-                    result = warpGroup(group, targetCode, targetCrs, geographic, cutline, cutlineFile, file, json, progress);
+                    result = warpGroup(group, targetCode, targetCrs, geographic, cutline, wholeWorld, file, json, progress);
                 }
                 if (result != null) {
                     files.add(file);
@@ -254,21 +383,21 @@ public final class GdalClipExporter {
     }
 
     /** 原网格路径只转换裁剪边界。数据波段使用相同类型的原生缓冲区逐块复制。 */
-    private static ObjectNode copyNativeGrid(List<Source> group, Geometry cutline, SpatialReference geographic,
-                                             Path output, ObjectMapper json, Consumer<ProgressStage> progress) throws IOException {
+    private static ObjectNode copyNativeGrid(List<Source> group, Geometry cutline, boolean wholeWorld,
+                                             SpatialReference geographic, Path output, ObjectMapper json,
+                                             Consumer<ProgressStage> progress) throws IOException {
         Source anchor = group.getFirst();
-        Geometry projected = cutline.Clone();
+        boolean useSourceEnvelope = wholeWorld && anchor.crs().IsProjected() != 0;
+        Geometry projected;
+        if (useSourceEnvelope) {
+            // 全球选区覆盖所有已命中的图幅，避免把极点和背向区域投影到局部坐标系。
+            Envelope extent = sourceEnvelope(group);
+            projected = ogr.CreateGeometryFromEnvelope(extent.getMinX(), extent.getMinY(),
+                    extent.getMaxX(), extent.getMaxY(), null);
+        } else {
+            projected = projectBoundary(cutline, geographic, anchor.crs());
+        }
         try {
-            if (geographic.IsSame(anchor.crs()) == 0) {
-                // 经纬度直线投影后可能弯曲，加密边界后在原像元中心判定覆盖。
-                projected.Segmentize(0.005);
-                var transform = new CoordinateTransformation(geographic, anchor.crs());
-                try {
-                    check(projected.Transform(transform), "裁剪边界无法转换到源坐标系");
-                } finally {
-                    transform.delete();
-                }
-            }
             if (anchor.crs().IsGeographic() != 0) {
                 Geometry aligned = alignLongitude(projected, group);
                 if (aligned != projected) {
@@ -370,18 +499,46 @@ public final class GdalClipExporter {
         }
     }
 
+    /** 经纬度边界加密后再投影，保留直线变换后的曲率。 */
+    private static Geometry projectBoundary(Geometry boundary, SpatialReference geographic, SpatialReference target) {
+        Geometry projected = boundary.Clone();
+        if (geographic.IsSame(target) != 0) return projected;
+        CoordinateTransformation transform = null;
+        try {
+            projected.Segmentize(0.005);
+            transform = new CoordinateTransformation(geographic, target);
+            check(projected.Transform(transform), "裁剪边界无法转换到目标坐标系");
+            return projected;
+        } catch (RuntimeException ex) {
+            projected.delete();
+            throw ex;
+        } finally {
+            if (transform != null) transform.delete();
+        }
+    }
+
+    /** 计算源坐标系内的图幅包围范围，包含旋转网格的四个角。 */
+    private static Envelope sourceEnvelope(List<Source> group) {
+        Envelope extent = new Envelope();
+        for (Source source : group) {
+            double[] grid = source.grid();
+            int width = source.raster().GetRasterXSize(), height = source.raster().GetRasterYSize();
+            for (int column : new int[]{0, width}) {
+                for (int row : new int[]{0, height}) {
+                    extent.expandToInclude(grid[0] + grid[1] * column + grid[2] * row,
+                            grid[3] + grid[4] * column + grid[5] * row);
+                }
+            }
+        }
+        return extent;
+    }
+
     /** 将选区平移到源图幅的经度域，保持栅格原坐标与像元位置。 */
     private static Geometry alignLongitude(Geometry boundary, List<Source> group) {
         double period = 2 * Math.PI / group.getFirst().crs().GetAngularUnits();
         if (!Double.isFinite(period) || period <= 0) throw new IllegalArgumentException("源坐标系的经度单位无效");
-        double west = Double.POSITIVE_INFINITY, east = Double.NEGATIVE_INFINITY;
-        for (Source source : group) {
-            double[] grid = source.grid();
-            double dx = source.raster().GetRasterXSize() * grid[1];
-            double dy = source.raster().GetRasterYSize() * grid[2];
-            west = Math.min(west, grid[0] + Math.min(0, dx) + Math.min(0, dy));
-            east = Math.max(east, grid[0] + Math.max(0, dx) + Math.max(0, dy));
-        }
+        Envelope source = sourceEnvelope(group);
+        double west = source.getMinX(), east = source.getMaxX();
         double[] extent = new double[4];
         boundary.GetEnvelope(extent);
         double tolerance = period * 1e-12;
@@ -882,26 +1039,20 @@ public final class GdalClipExporter {
 
     /** 每个原网格组由 GDAL 按该组像元尺寸估算目标网格，并用最近邻取样。 */
     private static ObjectNode warpGroup(List<Source> group, String targetCode, SpatialReference targetCrs,
-                                        SpatialReference geographic, Geometry boundary, Path cutline, Path output,
+                                        SpatialReference geographic, Geometry boundary, boolean wholeWorld, Path output,
                                         ObjectMapper json, Consumer<ProgressStage> progress) throws IOException {
-        double[] selected = new double[4];
-        Geometry projected = boundary.Clone();
-        try {
-            if (geographic.IsSame(targetCrs) == 0) {
-                projected.Segmentize(0.005);
-                var transform = new CoordinateTransformation(geographic, targetCrs);
-                try {
-                    check(projected.Transform(transform), "裁剪边界无法转换到输出坐标系");
-                } finally {
-                    transform.delete();
-                }
+        double[] selected = {Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY,
+                Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY};
+        if (!wholeWorld) {
+            Geometry projected = projectBoundary(boundary, geographic, targetCrs);
+            try {
+                projected.GetEnvelope(selected);
+            } finally {
+                projected.delete();
             }
-            projected.GetEnvelope(selected);
-        } finally {
-            projected.delete();
-        }
-        if (!Arrays.stream(selected).allMatch(Double::isFinite)) {
-            throw new IllegalArgumentException("裁剪边界在输出坐标系内没有有效范围");
+            if (!Arrays.stream(selected).allMatch(Double::isFinite)) {
+                throw new IllegalArgumentException("裁剪边界在输出坐标系内没有有效范围");
+            }
         }
         List<Source> contributors = new ArrayList<>();
         double west = Double.POSITIVE_INFINITY, south = Double.POSITIVE_INFINITY;
@@ -930,6 +1081,18 @@ public final class GdalClipExporter {
         }
         if (contributors.isEmpty()) return null;
         group = contributors;
+        Path cutline = output.resolveSibling(output.getFileName() + ".geojson");
+        if (!wholeWorld) {
+            Geometry aligned = boundary;
+            try {
+                // GDAL 会将裁剪边界反算到源网格，先对齐 WGS84 图幅使用的经度域。
+                if (geographic.IsSame(group.getFirst().crs()) != 0) aligned = alignLongitude(boundary, group);
+                if (aligned.IsEmpty() || aligned.GetArea() <= 0) return null;
+                Files.writeString(cutline, aligned.ExportToJson(new Vector<>(List.of("SIGNIFICANT_FIGURES=17"))));
+            } finally {
+                if (aligned != boundary) aligned.delete();
+            }
+        }
         Dataset[] sources = new Dataset[group.size()];
         boolean useAlpha = group.getFirst().alpha() != 0
                 || group.stream().anyMatch(source -> needsUnifiedAlpha(source.raster(), source.alpha()));
@@ -951,7 +1114,8 @@ public final class GdalClipExporter {
             east = originX + Math.ceil((east - originX) / resolutionX) * resolutionX;
             north = originY - Math.floor((originY - north) / resolutionY) * resolutionY;
             south = originY - Math.ceil((originY - south) / resolutionY) * resolutionY;
-            arguments.addAll(List.of("-s_srs", sourceWkt, "-t_srs", targetCode, "-cutline", cutline.toString(), "-r", "near",
+            if (!wholeWorld) arguments.addAll(List.of("-cutline", cutline.toString(), "-cutline_srs", "EPSG:4326"));
+            arguments.addAll(List.of("-s_srs", sourceWkt, "-t_srs", targetCode, "-r", "near",
                     "-te", Double.toString(west), Double.toString(south), Double.toString(east), Double.toString(north),
                     "-tr", Double.toString(resolutionX), Double.toString(resolutionY),
                     "-dstalpha", "-dstnodata", "None", "-wo", "INIT_DEST=0", "-ovr", "NONE", "-novshift", "-et", "0"));

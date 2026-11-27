@@ -43,16 +43,19 @@ public class RolePermissionInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull Object handler) throws Exception {
-        String path = request.getRequestURI();
-        if (path == null || !path.startsWith("/api/")) {
+        String requestUri = request.getRequestURI();
+        String path = requestUri == null ? "" : requestUri.substring(request.getContextPath().length());
+        if (!path.startsWith("/api/")) {
             return true;
         }
         // 依据 MVC 匹配到的路由模板识别任务预览，覆盖清单、样式及每一张瓦片。
         String route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
         boolean privatePreview = path.startsWith("/api/gis/previews/")
                 || route.startsWith("/api/gis/task/{taskId}/preview")
-                || route.startsWith("/api/gis/task/{taskId}/vector/");
-        if (PUBLIC_PATHS.contains(path) || path.startsWith("/api/gis") && !privatePreview) {
+                || route.startsWith("/api/gis/task/{taskId}/vector/")
+                || route.equals("/api/gis/dataSet/{id}/clip-preview");
+        boolean clipExport = route.equals("/api/gis/dataSet/{id}/clip-export");
+        if (PUBLIC_PATHS.contains(path) || path.startsWith("/api/gis") && !privatePreview && !clipExport) {
             return true;
         }
 

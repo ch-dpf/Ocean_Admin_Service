@@ -55,6 +55,17 @@ public class FileGroupService {
 
     public List<GisFileMeta> members(Long groupId) { return groups.members(groupId); }
 
+    /** 查询有主入口的非重复 GeoTIFF 文件组，组装受阻的文件也可向用户说明跳过原因。 */
+    List<GisFileGroup> clipRasterGroups(Long dataSetId) {
+        return groups.selectList(new LambdaQueryWrapper<GisFileGroup>()
+                .eq(GisFileGroup::getDataSetId, dataSetId)
+                .eq(GisFileGroup::getFormat, GisFileFormat.GEOTIFF.name())
+                .in(GisFileGroup::getAssemblyStatus, "COMPLETE", "BLOCKED", "INCOMPLETE")
+                .isNull(GisFileGroup::getDuplicateOfGroupId)
+                .isNotNull(GisFileGroup::getEntryFileId)
+                .orderByDesc(GisFileGroup::getEntryFileId));
+    }
+
     GisFileGroup findPreviewGroup(Long id) { return groups.selectForPreview(id); }
 
     GisFileGroup lockPreviewGroup(Long id) { return groups.lock(id); }

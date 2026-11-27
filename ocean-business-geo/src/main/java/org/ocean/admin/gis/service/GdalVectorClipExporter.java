@@ -1,5 +1,6 @@
 package org.ocean.admin.gis.service;
 
+import org.gdal.gdal.gdal;
 import org.gdal.ogr.Geometry;
 import org.gdal.ogr.GeomTransformer;
 import org.gdal.ogr.Layer;
@@ -45,18 +46,13 @@ final class GdalVectorClipExporter {
 
     static ObjectNode execute(JsonNode request, Path directory, ObjectMapper json,
                               Consumer<ProgressStage> progress) throws IOException {
+        boolean preview = "VECTOR_CLIP_PREVIEW".equals(request.path("packageOperation").asText());
         JsonNode inputs = request.path("inputs");
-        if (!inputs.isArray() || inputs.isEmpty()) throw new IllegalArgumentException("裁剪输入源不能为空");
-        Path output = Path.of(request.path("output").asText()).toAbsolutePath().normalize();
-        if (!directory.equals(output.getParent()) || !"clip-output.geojson".equals(output.getFileName().toString())) {
-            throw new IllegalArgumentException("裁剪输出路径无效");
-        }
+        if (!inputs.isArray()) throw new IllegalArgumentException("裁剪输入源无效");
         progress.accept(ProgressStage.indeterminate("CLIP_CUTLINE", "整理裁剪边界"));
         boolean rectangle = request.path("rectangle").asBoolean();
         List<Boundary> boundaries = new ArrayList<>(2);
         SpatialReference geographic = new SpatialReference();
-        long featureCount = 0;
-        int sourceCount = 0;
         try {
             JsonNode cutline = request.path("cutline");
             if (rectangle) {
@@ -66,14 +62,38 @@ final class GdalVectorClipExporter {
             }
             if (geographic.ImportFromEPSG(4326) != 0) throw new IllegalStateException("无法初始化 WGS84 坐标系");
             geographic.SetAxisMappingStrategy(osrConstants.OAMS_TRADITIONAL_GIS_ORDER);
+            double[] extent = extentOf(boundaries);
+            if (preview) {
+                ObjectNode result = json.createObjectNode();
+                ArrayNode matched = result.putArray("matched");
+                ArrayNode skipped = result.putArray("skipped");
+                for (JsonNode input : inputs) {
+                    String id = input.path("fileId").asText();
+                    try {
+                        if (readSource(input, directory, boundaries, extent, geographic, null, json) > 0) matched.add(id);
+                    } catch (RuntimeException ex) {
+                        String reason = ex instanceof IllegalArgumentException ? ex.getMessage() : "无法读取或转换原始矢量快照";
+                        skipped.addObject().put("id", id).put("reason", reason);
+                    } finally {
+                        gdal.ErrorReset();
+                    }
+                }
+                return result;
+            }
+
+            Path output = Path.of(request.path("output").asText()).toAbsolutePath().normalize();
+            if (!directory.equals(output.getParent()) || !"clip-output.geojson".equals(output.getFileName().toString())) {
+                throw new IllegalArgumentException("裁剪输出路径无效");
+            }
+            long featureCount = 0;
+            int sourceCount = 0;
             try (var stream = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW);
                  JsonGenerator writer = json.createGenerator(stream)) {
                 writer.writeStartObject().writeStringProperty("type", "FeatureCollection");
                 writer.writeName("features").writeStartArray();
                 int processed = 0;
-                double[] extent = extentOf(boundaries);
                 for (JsonNode input : inputs) {
-                    long count = writeSource(input, directory, boundaries, extent, geographic, writer, json);
+                    long count = readSource(input, directory, boundaries, extent, geographic, writer, json);
                     featureCount += count;
                     if (count > 0) sourceCount++;
                     progress.accept(ProgressStage.determinate("VECTOR_CLIP", "裁剪原始矢量要素",
@@ -81,14 +101,14 @@ final class GdalVectorClipExporter {
                 }
                 writer.writeEndArray().writeEndObject();
             }
+            if (featureCount == 0) {
+                throw new IllegalArgumentException(rectangle ? "裁剪范围内没有矢量要素" : "没有与上传边界重合的线段或相交的面");
+            }
+            return json.createObjectNode().put("sourceCount", sourceCount).put("featureCount", featureCount);
         } finally {
             boundaries.forEach(Boundary::close);
             geographic.delete();
         }
-        if (featureCount == 0) {
-            throw new IllegalArgumentException(rectangle ? "裁剪范围内没有矢量要素" : "没有与上传边界重合的线段或相交的面");
-        }
-        return json.createObjectNode().put("sourceCount", sourceCount).put("featureCount", featureCount);
     }
 
     /** 上传边界已由服务端校验为 WGS84，经纬度直接参与求交。 */
@@ -162,8 +182,9 @@ final class GdalVectorClipExporter {
         return extent;
     }
 
-    private static long writeSource(JsonNode input, Path directory, List<Boundary> boundaries, double[] extent,
-                                    SpatialReference geographic, JsonGenerator writer, ObjectMapper json) {
+    /** 有一条要素能被同一套裁剪规则选中，即可确认整个来源命中。 */
+    private static long readSource(JsonNode input, Path directory, List<Boundary> boundaries, double[] extent,
+                                   SpatialReference geographic, JsonGenerator writer, ObjectMapper json) {
         Path path = Path.of(input.path("path").asText()).toAbsolutePath().normalize();
         if (!directory.resolve("source").equals(path.getParent()) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("裁剪快照不在受控目录或不可读取");
@@ -183,8 +204,9 @@ final class GdalVectorClipExporter {
                     ObjectNode provenance = json.createObjectNode().put("fileId", input.path("fileId").asText())
                             .put("format", input.path("format").asText())
                             .put("layer", description.path("name").asText()).put("layerKey", table);
-                    written += writeLayer(layer, description.path("sourceCrs").asText(null), provenance,
+                    written += readLayer(layer, description.path("sourceCrs").asText(null), provenance,
                             boundaries, extent, geographic, writer, json);
+                    if (writer == null && written > 0) return written;
                 } finally {
                     layer.delete();
                 }
@@ -195,8 +217,8 @@ final class GdalVectorClipExporter {
         return written;
     }
 
-    private static long writeLayer(Layer layer, String crs, ObjectNode provenance, List<Boundary> boundaries,
-                                   double[] extent, SpatialReference geographic, JsonGenerator writer, ObjectMapper json) {
+    private static long readLayer(Layer layer, String crs, ObjectNode provenance, List<Boundary> boundaries,
+                                  double[] extent, SpatialReference geographic, JsonGenerator writer, ObjectMapper json) {
         SpatialReference sourceCrs = new SpatialReference();
         CoordinateTransformation transform = null;
         GeomTransformer transformer = null;
@@ -221,6 +243,7 @@ final class GdalVectorClipExporter {
                     if (crs == null) throw new IllegalArgumentException("原始图层缺少坐标系，无法裁剪：" + provenance.path("layer").asText());
                     JsonNode geometry = clip(shape, boundaries, transformer, json);
                     if (geometry == null) continue;
+                    if (writer == null) return 1;
                     JsonNode original = GeoJsonFeatureReader.readImportedJson(json, row.GetFieldAsString("feature_json"));
                     ObjectNode feature = json.createObjectNode().put("type", "Feature");
                     feature.set("geometry", geometry);
