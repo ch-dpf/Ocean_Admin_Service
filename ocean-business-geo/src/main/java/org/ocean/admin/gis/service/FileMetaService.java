@@ -95,7 +95,6 @@ public class FileMetaService {
         if (existing.getFileGroupId() != null) fileGroups.invalidateMember(existing.getFileGroupId(), id);
         dataSetService.updateFileStatistics(existing, null);
         fileUploadUtil.deleteEmptyDataSetDirectory(existing.getDataSetId());
-        events.publishEvent(new FileSpatialMetadataService.MetadataProgress(List.of(id), false));
         log.info("永久删除 GIS 文件成功: id={}, storageKey={}", id, storageKey);
     }
 

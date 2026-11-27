@@ -49,7 +49,7 @@ public class FileUploadController {
 
     @PostMapping(value = "/chunks", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     @Operation(summary = "分块上传GIS文件",
-            description = "同一文件按偏移发送分片，不同文件可并行传输。接收和解析进度通过gis.progress推送。")
+            description = "同一文件按偏移发送分片，不同文件可并行传输。接收进度和登记结果通过gis.progress推送。")
     @OperationLog(module = "GIS_FILE_UPLOAD", type = OperationType.SUBMIT,
             description = "分块流式上传GIS文件", recordResponse = true)
     public ResponseResult<Map<String, Object>> uploadChunk(

@@ -415,13 +415,14 @@ public class FileUploadUtil {
     }
 
     /** 恢复落盘确认后，转正或登记前的中断。 */
-    public GisStoredFile recoverCompletedUpload(Long dataSetId, String id, int fileIndex, String name, long fileSize) {
-        GisStoredFile stored = findCompletedFile(dataSetId, id, fileIndex, name, fileSize, null);
+    public GisStoredFile recoverCompletedUpload(Long dataSetId, String id, int fileIndex, String name, long fileSize,
+                                               Consumer<ProgressStage> progressListener) {
+        GisStoredFile stored = findCompletedFile(dataSetId, id, fileIndex, name, fileSize, progressListener);
         if (stored != null) return stored;
         Path partial = uploadPartialPath(id, fileIndex);
         try {
             if (!Files.isRegularFile(partial) || Files.size(partial) != fileSize) return null;
-            return completeStagedFile(dataSetId, id, fileIndex, name, fileSize, sha256(partial, null), null);
+            return completeStagedFile(dataSetId, id, fileIndex, name, fileSize, sha256(partial, progressListener), progressListener);
         } catch (IOException | NoSuchAlgorithmException ex) {
             throw new IllegalStateException("恢复已完成上传文件失败: " + name, ex);
         }

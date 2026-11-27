@@ -19,6 +19,7 @@ import org.ocean.admin.gis.mapper.GisFileMetaMapper;
 import org.ocean.admin.gis.mapper.GisFileSpatialMetadataMapper;
 import org.ocean.admin.gis.progress.ProgressSnapshot;
 import org.ocean.admin.gis.progress.ProgressStage;
+import org.ocean.admin.gis.progress.ProgressSummary;
 import org.ocean.admin.gis.progress.ProgressUnit;
 import org.ocean.admin.gis.progress.ProgressUpdate;
 import org.ocean.admin.gis.progress.RealtimeProgressService;
@@ -64,7 +65,12 @@ public class FileUploadService {
 
     public record BatchState(BatchRequest manifest, long totalBytes, BatchResult result) { }
 
-    public record BatchResult(long confirmedBytes, long failedBytes, int failedFiles, boolean released) { }
+    public record BatchResult(long confirmedBytes, long failedBytes, int failedFiles, boolean released) {
+        TaskStatus status(int fileCount) {
+            if (failedFiles == 0) return TaskStatus.COMPLETED;
+            return failedFiles == fileCount ? TaskStatus.FAILED : TaskStatus.PARTIAL_FAILED;
+        }
+    }
 
     public Map<String, Object> initialize(BatchRequest request, Long operator) {
         if (request == null || request.dataSetId() == null || request.dataSetId() <= 0
@@ -112,8 +118,9 @@ public class FileUploadService {
         progress.startIngestion(id, TYPE, "客户端接入：" + target.getDataSetName(), target.getId(), planned.size(), totalBytes);
         if (current != null && current.result() != null && current.result().released()) {
             publishSealed(id, current, current.result());
+            return response(id, manifest, current.result().status(planned.size()));
         }
-        return response(id, manifest);
+        return response(id, manifest, TaskStatus.RUNNING);
     }
 
     public Map<String, Object> uploadChunk(GisUploadChunkCommand command, InputStream input, Long operator) {
@@ -143,8 +150,12 @@ public class FileUploadService {
                             throw new ResponseStatusException(HttpStatus.CONFLICT, "该批次的文件接收已结束");
                         }
                         spatial.renewIngestionWaiting(id, LocalDateTime.now().plus(config.getIdleTimeout()));
-                        Consumer<ProgressStage> report = ProgressStage.throttled(stage ->
-                                progress.reportIngestionFile(id, key, command.fileName(), stage));
+                        Consumer<ProgressStage> report = ProgressStage.throttled(stage -> {
+                            progress.reportIngestionFile(id, key, command.fileName(), stage);
+                            if ("VERIFYING".equals(stage.code()) && Long.valueOf(0).equals(stage.completed())) {
+                                publishConfirmed(id, state);
+                            }
+                        });
                         GisStoredFile stored = storage.findCompletedFile(command.dataSetId(), id, command.fileIndex(),
                                 command.fileName(), command.fileSize(), report);
                         if (stored != null) {
@@ -178,7 +189,9 @@ public class FileUploadService {
                 }
             }
         }
-        Map<String, Object> result = response(id, state.manifest());
+        TaskStatus status = state.result() != null && state.result().released()
+                ? state.result().status(state.manifest().files().size()) : TaskStatus.RUNNING;
+        Map<String, Object> result = response(id, state.manifest(), status);
         result.put("fileIndex", command.fileIndex());
         result.put("nextOffset", nextOffset);
         result.put("duplicate", duplicate);
@@ -191,11 +204,13 @@ public class FileUploadService {
         try (UploadLease guard = storage.lockUpload(id)) {
             BatchState state = requireBatch(id);
             BatchResult completed = closeBatch(id, operator, state, guard);
-            Map<String, Object> response = response(id, state.manifest());
-            response.put("currentStage", "INGESTING");
-            response.put("completedCount", state.manifest().files().size() - completed.failedFiles());
+            int fileCount = state.manifest().files().size();
+            TaskStatus status = completed.status(fileCount);
+            Map<String, Object> response = response(id, state.manifest(), status);
+            response.put("currentStage", status.name());
+            response.put("completedCount", fileCount - completed.failedFiles());
             response.put("failedCount", completed.failedFiles());
-            response.put("status", TaskStatus.RUNNING);
+            response.put("status", status);
             return response;
         }
     }
@@ -221,10 +236,10 @@ public class FileUploadService {
             batchLease.assertOwnership();
             result = new BatchResult(result.confirmedBytes(), result.failedBytes(), result.failedFiles(), true);
             writeBatch(id, new BatchState(state.manifest(), state.totalBytes(), result));
+            publishSealed(id, state, result);
             for (BatchFile file : state.manifest().files()) {
                 storage.deleteUploadPartial(id, file.fileIndex());
             }
-            publishSealed(id, state, result);
             return result;
         } finally {
             fileLeases.forEach(UploadLease::close);
@@ -240,19 +255,30 @@ public class FileUploadService {
         long failedBytes = 0;
         int failed = 0;
         long confirmed = 0;
+        Map<String, Long> verified = new LinkedHashMap<>();
         for (BatchFile file : manifest.files()) {
+            String key = fileKey(file.fileIndex());
             if (registered.contains(file.fileIndex())) {
                 confirmed += file.fileSize();
+                verified.put(key, file.fileSize());
                 continue;
             }
             long offset = storage.uploadConfirmedOffset(id, file.fileIndex());
             confirmed += offset;
             if (dataSetAvailable && offset == file.fileSize()) {
                 UploadLease lease = fileLeases.get(file.fileIndex());
-                GisStoredFile stored = storage.recoverCompletedUpload(manifest.dataSetId(), id, file.fileIndex(), file.fileName(),
-                        file.fileSize());
+                Consumer<ProgressStage> report = ProgressStage.throttled(stage ->
+                        progress.reportIngestionFile(id, key, file.fileName(), stage));
+                GisStoredFile stored;
+                try {
+                    stored = storage.recoverCompletedUpload(manifest.dataSetId(), id, file.fileIndex(), file.fileName(),
+                            file.fileSize(), report);
+                } finally {
+                    progress.reportIngestionFile(id, key, file.fileName(), null);
+                }
                 if (stored != null) {
                     register(id, operator, manifest, file, stored, lease);
+                    verified.put(key, file.fileSize());
                     continue;
                 }
             }
@@ -262,6 +288,7 @@ public class FileUploadService {
             failed++;
             failedBytes += file.fileSize();
         }
+        progress.confirmVerifiedUpload(id, verified);
         return new BatchResult(confirmed, failedBytes, failed, false);
     }
 
@@ -348,12 +375,13 @@ public class FileUploadService {
     }
 
     private void publishSealed(String id, BatchState state, BatchResult result) {
-        progress.updateIngestion(id,
+        int fileCount = state.manifest().files().size();
+        progress.sealIngestion(id, null,
+                ProgressUpdate.summaryChanged(new ProgressSummary(fileCount, fileCount - result.failedFiles(),
+                        result.failedFiles(), ProgressUnit.FILE)),
                 ProgressUpdate.metric("CONFIRMED_BYTES", "确认落盘字节", result.confirmedBytes(), state.totalBytes(), ProgressUnit.BYTE),
-                ProgressUpdate.metric("INPUT_FAILED_BYTES", "接收失败文件字节", result.failedBytes(), state.totalBytes(), ProgressUnit.BYTE),
-                ProgressUpdate.metric("INPUT_FAILED_FILES", "接收失败文件", result.failedFiles(),
-                        (long) state.manifest().files().size(), ProgressUnit.FILE));
-        progress.sealIngestion(id, null);
+                ProgressUpdate.metric("INPUT_FAILED_BYTES", "登记失败文件字节", result.failedBytes(), state.totalBytes(), ProgressUnit.BYTE),
+                ProgressUpdate.metric("INPUT_FAILED_FILES", "登记失败文件", result.failedFiles(), (long) fileCount, ProgressUnit.FILE));
     }
 
     public int cleanupExpiredBatches() {
@@ -383,10 +411,10 @@ public class FileUploadService {
         return operator == 0 ? null : operator;
     }
 
-    private Map<String, Object> response(String id, BatchRequest manifest) {
+    private Map<String, Object> response(String id, BatchRequest manifest, TaskStatus status) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("requestId", manifest.requestId());
-        result.put("progress", ProgressSnapshot.reference(id, TYPE, TaskStatus.RUNNING));
+        result.put("progress", ProgressSnapshot.reference(id, TYPE, status));
         result.put("dataSetId", manifest.dataSetId());
         result.put("parallelism", capacity.uploadParallelism());
         result.put("fileCount", manifest.files().size());
