@@ -279,7 +279,7 @@ GDAL 标准化前逐波段校验尺寸并触发解码，发现原生驱动报告
 
 `workspaceCode` 不区分大小写，返回值统一大写；`rootPath` 与接入解析器使用同一份配置，返回规范化后的绝对路径，相对配置按后端进程工作目录解析。该路径是后端进程可见路径，容器部署时为容器内路径。接口不扫描、创建目录或检查目录可用性，因此配置目录尚不存在时也会返回路径；未配置或非法的工作区编码返回HTTP 400。前端可在“服务器相对路径”输入区域显示“工作区根目录：{rootPath}”，用户提交的 `relativePath` 继续填写相对于该根目录的路径。
 
-`POST /api/gis/filemeta/workspace-files?dataSetId={id}` 原位接入服务器文件，必填查询参数 `dataSetId` 指定所属数据集。不转存或移动源文件，也不创建文件传输记录或切片处理任务；格式读取所需临时副本随读取上下文清理。工作区沿用 `gis.storage.workspaces` 配置。接口只校验入口，立即以HTTP 202返回 `dataSetId` 和统一 `progress` 引用（`progressId`、`type=GIS_WORKSPACE_IMPORT`、`status=QUEUED`、`queryUrl`、`eventsUrl`），目录遍历、登记、组装及空间提取进度均在后台推进。
+`POST /api/gis/filemeta/workspace-files?dataSetId={id}` 原位接入服务器文件，必填查询参数 `dataSetId` 指定所属数据集。不转存或移动源文件，也不创建文件传输记录或切片处理任务；格式读取所需临时副本随读取上下文清理。工作区沿用 `gis.storage.workspaces` 配置。接口校验入口后以 HTTP 202 返回 `dataSetId` 和统一 `progress` 引用（`progressId`、`type=GIS_WORKSPACE_IMPORT`、`status=QUEUED`、`queryUrl`、`eventsUrl`）。目录盘点和登记在后台执行，文件组就绪后可领取解析。
 
 ```json
 {"workspaceCode":"DEFAULT","relativePath":"survey/2026","includeSubdirectories":true,"vectorPlacement":"AUTO"}
@@ -289,7 +289,7 @@ GDAL 标准化前逐波段校验尺寸并触发解码，发现原生驱动报告
 
 目录只登记匹配格式的普通文件；`includeSubdirectories` 默认false，仅扫描当前层，true递归扫描所有层级。不支持的文件跳过，同一数据集内已登记的工作区相对路径按重复跳过；无符合条件文件时任务失败。扫描不跟随链接或Windows目录联接，禁止绝对路径、上级目录和盘符路径。`gis.processing.workspace-max-scan-entries` 默认10000，计入目录和文件条目。后台先遍历目录汇总文件大小，再使用同一份清单并行登记。扫描超限时只处理已盘点的候选文件，并报告扫描失败。目录协调和文件检查使用各自的有界执行器，最多保留100个活动接入任务，繁忙时返回503。
 
-前端使用 `progress.progressId` 关联 SSE 快照。上传总大小来自批次清单，工作区总大小来自目录盘点。盘点期间显示已发现条目和字节。总大小确定后，接入完成率等于已有最终结果的文件字节数除以批次总字节数，每个文件计一次。成功、失败和跳过分别汇总。上传、登记、校验与解析的正在进行项通过 `activeFiles` 展示，文件组指标按组去重。
+前端使用 `progress.progressId` 关联 SSE 快照。批次总进度等于接收或登记已处理字节、累计校验实际读取字节及免校验字节之和，除以接收或登记总量与计划校验总量之和。上传清单的文件字节同时计入接收和校验计划。工作区盘点期间显示已扫描条目和已发现字节，盘点完成后为可登记候选文件预留校验字节。同路径跳过的候选计入免校验。校验按同一文件的最大读取偏移累计，`activeFiles` 显示在途文件的步骤。所有计量完成后，消息盒子显示核对状态，收口后显示登记结果。文件组列表更新解析状态和失败原因。
 
 `GET /api/gis/progress/{progressId}` 返回统一完整快照，用于提交竞态、刷新及断线补查。工作区终态保留30分钟，服务重启或过期后返回404（PROGRESS_EXPIRED）。逐文件明细使用文件分页及 `sourceType=UPLOAD/WORKSPACE` 筛选。已入库元数据待办仍按数据库队列恢复；快照恢复不等于恢复目录扫描。
 
@@ -330,12 +330,13 @@ GDAL 标准化前逐波段校验尺寸并触发解码，发现原生驱动报告
     "category": null,
     "title": "GIS文件接入",
     "status": "RUNNING",
-    "overall": {"mode": "INDETERMINATE", "percent": null},
-    "stage": {"code": "UPLOADING", "message": "正在上传", "completed": 1024, "total": 4096, "unit": "BYTE"},
+    "overall": {"mode": "DETERMINATE", "percent": 12},
+    "stage": {"code": "UPLOADING", "message": "正在接收文件", "completed": 1024, "total": 8192, "unit": "BYTE"},
     "metrics": [
-      {"code": "RECEIVED_BYTES", "name": "已接收字节", "value": 1024, "total": 4096, "unit": "BYTE"},
-      {"code": "CONFIRMED_BYTES", "name": "确认落盘字节", "value": 0, "total": 4096, "unit": "BYTE"}
+      {"code": "CONFIRMED_BYTES", "name": "确认落盘字节", "value": 1024, "total": 4096, "unit": "BYTE"},
+      {"code": "VERIFIED_BYTES", "name": "已读取校验字节", "value": 0, "total": 4096, "unit": "BYTE"}
     ],
+    "activeFiles": [],
     "summary": {"total": 2, "succeeded": 0, "failed": 0, "skipped": 0, "unit": "FILE"},
     "resource": {"type": "DATA_SET", "id": "1", "detailUrl": "/api/gis/dataSet/1"},
     "error": null,
@@ -352,13 +353,13 @@ GIS SSE 对同一来源、同一进度编号的待发送中间更新按 revision
 
 前端按 `progressId` 保存最新快照，再按 `(revision.epoch, revision.sequence)` 比较新旧；HTTP补查也走相同合并规则。持久化流程重试或快照重新建立时原子递增业务表的 `progress_epoch`，新代次可以从 sequence=0 开始，旧执行句柄不能覆盖新代次。普通查询命中内存快照时不修改版本。持久化进度缺失时先核对有效的Redis终态缓存；运行态或缓存缺失时从业务表恢复，只返回能够确认的工作量。补查发现数据库已结束而内存仍在运行时，会修复并补发终态。
 
-上传、工作区接入、数据处理、归档的提交响应提供统一 `progress` 引用；分块响应保留 nextOffset 等传输确认字段。上传阶段的字节指标与归档记录的 `packingPercent` 均不等于完整业务流程的整体百分比。组配置及重试结果通过组详情和现有进度事件查看，不建立上传批次历史接口。
+上传、工作区接入、数据处理、归档的提交响应提供统一 `progress` 引用。分块响应通过 `nextOffset` 确认下一分片的偏移。上传与工作区快照的终态表示批次登记结果，组配置及重新解析结果通过文件组列表和详情查看。归档记录的 `packingPercent` 表示打包阶段完成率。
 
-浏览器先调用 `POST /api/gis/uploads/batches` 登记批次清单，再按返回的并发额度上传不同文件。同一文件使用 `nextOffset` 顺序发送分片，全部发送结束后调用 `POST /api/gis/uploads/batches/{requestId}/finish` 收口。落盘确认、接入状态和组结果由上传清单、存储及数据库确定，后台独立生成和推送进度快照。
+浏览器先调用 `POST /api/gis/uploads/batches` 登记批次清单，再按返回的并发额度上传不同文件。同一文件使用 `nextOffset` 顺序发送分片，全部发送结束后调用 `POST /api/gis/uploads/batches/{requestId}/finish` 收口。接口返回登记终态和成功、失败计数，后台独立发布登记终态快照。
 
 归档扫描、打包期间的阶段、文件数和字节数只更新 Redis 快照并通过 SSE 推送，不随进度通知写入数据库；数据库保留任务生命周期状态，并在归档成功时一次性写入最终文件数、源字节数和归档成果信息。归档列表、详情和处理任务的归档百分比从同一代次的实时缓存补充；缓存缺失或不可用时，中间计数和百分比返回 `null`，表示未知，已完成任务仍可从数据库取得最终统计和 100%。失败任务的中间工作量仅在实时缓存保留期间可查。
 
-上传和解析的采集回调按500毫秒节流，步骤边界立即上报；工作区扫描另有定时刷新，补发节流窗口内的最后一次变化。内容未变化的通用更新不增加版本或重复推送，创建和终态立即发布。Redis进度使用 `ocean-admin:gis:progress:` 前缀，终态缓存30分钟，运行态6小时无活动后清理。GIS事件通过Redis广播到各实例连接；工作区扫描执行上下文仍在发起实例内存中。业务状态仍以数据库为准，进度快照不等于后台执行恢复。
+上传和工作区的观察值由后台每 500 毫秒合并发布。工作区另有定时刷新，补发节流窗口内的最后一次变化。内容变化时推进快照版本。Redis 进度使用 `ocean-admin:gis:progress:` 前缀，终态缓存 30 分钟，运行态 6 小时无活动后清理。GIS 事件通过 Redis 广播到各实例，工作区扫描执行上下文保存在发起实例内存中。解析状态由数据库和文件组接口提供。
 
 本轮按需求暂不调整鉴权，事件按主题广播，主题筛选不代表权限校验。原WebSocket端点与依赖已移除。
 

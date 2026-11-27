@@ -45,6 +45,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.ocean.admin.gis.progress.ProgressSnapshot;
 import org.ocean.admin.gis.progress.ProgressStage;
+import org.ocean.admin.gis.progress.ProgressSummary;
 import org.ocean.admin.gis.progress.ProgressUpdate;
 import org.ocean.admin.gis.progress.ProgressUnit;
 import org.ocean.admin.gis.dto.TaskStatus;
@@ -151,7 +152,10 @@ public class WorkspaceImportService {
             }
             synchronized (run) {
                 run.inventoryFinished = true;
-                if (inventory.complete) run.inventoryBytes = run.discoveredBytes;
+                if (inventory.complete) {
+                    run.inventoryBytes = run.discoveredBytes;
+                    run.verificationBytes = run.discoveredBytes - run.skippedBytes;
+                }
                 reportWorkspaceProgress(run, true);
             }
             registerWorkspaceCandidates(run, inventory);
@@ -268,6 +272,7 @@ public class WorkspaceImportService {
             } else if ("DUPLICATE".equals(result.item().status())) {
                 run.duplicates++;
                 run.skippedBytes += result.bytes();
+                run.verificationSkippedBytes += result.bytes();
             } else {
                 run.registered++;
                 run.registeredBytes += result.bytes();
@@ -300,7 +305,7 @@ public class WorkspaceImportService {
 
     private void reportWorkspaceProgress(WorkspaceRun run, boolean force) {
         synchronized (run) {
-            if (run.completed) return;
+            if (run.completed && !force) return;
             run.progressDirty = true;
             long now = System.nanoTime();
             if (!force && now - run.lastPush < WORKSPACE_PUSH_INTERVAL_NANOS) return;
@@ -318,9 +323,9 @@ public class WorkspaceImportService {
             }
             Long totalBytes = run.inventoryBytes;
             List<ProgressUpdate> updates = new ArrayList<>();
-            updates.add(ProgressUpdate.summaryChanged(new org.ocean.admin.gis.progress.ProgressSummary(
+            updates.add(ProgressUpdate.summaryChanged(new ProgressSummary(
                     run.registered + run.registrationFailed + run.duplicates + run.unsupported,
-                    0, run.registrationFailed,
+                    run.registered, run.registrationFailed,
                     run.duplicates + run.unsupported, ProgressUnit.FILE)));
             updates.add(ProgressUpdate.metric("SCANNED_ENTRIES", "已扫描条目", run.scanned, null, ProgressUnit.ENTRY));
             updates.add(ProgressUpdate.metric("REGISTERED_FILES", "已登记文件", run.registered, null, ProgressUnit.FILE));
@@ -331,21 +336,29 @@ public class WorkspaceImportService {
             updates.add(ProgressUpdate.metric("REGISTERED_BYTES", "已登记文件字节", run.registeredBytes, totalBytes, ProgressUnit.BYTE));
             updates.add(ProgressUpdate.metric("SKIPPED_BYTES", "已跳过文件字节", run.skippedBytes, totalBytes, ProgressUnit.BYTE));
             updates.add(ProgressUpdate.metric("INPUT_FAILED_BYTES", "登记失败文件字节", run.failedBytes, totalBytes, ProgressUnit.BYTE));
+            updates.add(ProgressUpdate.metric("VERIFIED_BYTES", "已读取校验字节", 0, run.verificationBytes, ProgressUnit.BYTE));
+            updates.add(ProgressUpdate.metric("VERIFICATION_SKIPPED_BYTES", "免校验文件字节",
+                    run.verificationSkippedBytes, run.verificationBytes, ProgressUnit.BYTE));
             updates.add(ProgressUpdate.stageChanged(stage));
-            observe(run, () -> progressService.updateIngestion(run.id, updates.toArray(ProgressUpdate[]::new)));
+            ProgressUpdate[] snapshot = updates.toArray(ProgressUpdate[]::new);
+            observe(run, () -> {
+                if (run.completed) progressService.sealIngestion(run.id, run.error, snapshot);
+                else progressService.updateIngestion(run.id, snapshot);
+            });
             run.progressDirty = false;
         }
     }
 
-    /** 扫描执行结束即可释放扫描槽；解析结果由统一进度服务跨实例汇总。 */
+    /** 批次登记收口时提交最终字节指标和登记结果。 */
     private void finishWorkspaceImport(WorkspaceRun run, String error) {
         synchronized (run) {
             if (run.completed) return;
+            run.error = error;
             run.completed = true;
+            reportWorkspaceProgress(run, true);
         }
         workspaceRuns.remove(run.id, run);
         workspaceSlots.release();
-        observe(run, () -> progressService.sealIngestion(run.id, error));
     }
 
     private void observe(WorkspaceRun run, Runnable update) {
@@ -398,6 +411,8 @@ public class WorkspaceImportService {
         long scanned, registered, duplicates, unsupported, registrationFailed, lastPush;
         long discoveredBytes, registeredBytes, skippedBytes, failedBytes;
         Long inventoryBytes;
+        Long verificationBytes;
+        long verificationSkippedBytes;
         boolean inventoryFinished;
         boolean registrationComplete;
         boolean releasing;

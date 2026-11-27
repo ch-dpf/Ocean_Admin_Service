@@ -360,6 +360,7 @@ public class FileGroupAssemblyService {
     }
 
     private SourceSnapshot prepareSource(String progressId, GisFileMeta file) {
+        if (!progressId.equals(file.getIngestProgressId())) return prepareSource(file, ignored -> { });
         String fileKey = "verify:" + file.getId();
         long total = file.getSizeBytes();
         long[] read = {0};
