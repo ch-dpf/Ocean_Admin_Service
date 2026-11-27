@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.ocean.admin.gis.service.FileUploadService;
 import org.ocean.admin.gis.service.FileMetaService;
+import org.ocean.admin.gis.service.GisClipExportService;
 import org.ocean.admin.gis.service.VectorResourceService;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ public class UploadCleanupJob {
     private final FileUploadService fileUploadService;
     private final FileMetaService fileMetaService;
     private final VectorResourceService vectorResources;
+    private final GisClipExportService clipExports;
 
     @Scheduled(
             fixedDelayString = "#{@fileUploadConfig.cleanupInterval.toMillis()}",
@@ -28,6 +30,7 @@ public class UploadCleanupJob {
         try {
             fileMetaService.cleanupReleasedRawFiles();
             vectorResources.cleanupRetired();
+            clipExports.cleanupExpired();
             int cleanedCount = fileUploadService.cleanupExpiredBatches();
             if (cleanedCount > 0) {
                 log.info("GIS上传暂存资源定时清理完成: cleanedCount={}", cleanedCount);

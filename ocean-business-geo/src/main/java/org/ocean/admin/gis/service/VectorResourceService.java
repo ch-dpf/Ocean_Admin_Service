@@ -218,6 +218,11 @@ public class VectorResourceService {
         }
     }
 
+    /** 只登记当前数据集的原始快照，工作图层和发布版本不参与裁剪。 */
+    List<GisVectorResource> clipSources(Long dataSetId) {
+        return gisVectorResourceMapper.clipSources(dataSetId);
+    }
+
     public List<GisVectorResource> list(Long dataSetId) {
         styles.require(dataSetId, false);
         return gisVectorResourceMapper.resources(dataSetId);

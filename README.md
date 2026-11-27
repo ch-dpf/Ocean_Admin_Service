@@ -163,7 +163,9 @@ JAVA_TOOL_OPTIONS=-Dapp.redis.progress-timeout=2s -Docean.gis.realtime.sse.max-c
 
 ## GIS 空间元数据与范围查询
 
-`GET /api/gis/dataSet/page` 仅接受 `current`、`size`、`categoryId`、`dataSetName`，返回数据集基本信息及文件数、文件组数、总大小，不查询或返回 `filePoints`，也不加载文件解析状态汇总。卡片按分类显示 `GET /api/gis/dataSet/thumbnails/{imagery|terrain|vector}.png` 提供的类型示意图，原图位于 GIS 模块的 `src/main/resources/static/dataset-thumbnails/`，浏览器缓存一天。数据集详情显示基本信息。`GET /api/gis/dataSet/{id}/footprints` 可查询已登记轮廓的合并范围。
+`GET /api/gis/dataSet/page` 仅接受 `current`、`size`、`categoryId`、`dataSetName`，返回数据集基本信息及文件数、文件组数、总大小，不查询或返回 `filePoints`，也不加载文件解析状态汇总。卡片按分类显示 `GET /api/gis/dataSet/thumbnails/{imagery|terrain|vector}.png` 提供的类型示意图，原图位于 GIS 模块的 `src/main/resources/static/dataset-thumbnails/`，浏览器缓存一天，示意图用于区分数据集分类。数据集详情显示基本信息。`GET /api/gis/dataSet/{id}/footprints` 可查询已登记轮廓的合并范围，`POST /api/gis/dataSet/{id}/clip-export` 可按框选范围或上传边界裁剪导出数据集。
+
+数据集详情返回基本信息和文件解析状态摘要。地图框选与裁剪导出使用文件级空间元数据筛选命中文件。
 
 范围接口按当前可用图层（文件未删除、源状态 READY、元数据 COMPLETED 且具有经纬度范围）取 EPSG:4326 外接矩形，并返回这些矩形的几何并集。相交部分融合，分离区域和框间孔洞保留。局部跨日期线的已切分范围按两侧取框；单点和零宽、零高的范围可返回点或线。
 

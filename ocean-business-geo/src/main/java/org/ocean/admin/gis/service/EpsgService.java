@@ -82,6 +82,18 @@ public class EpsgService {
         resolve(normalizeCode(code));
     }
 
+    /** 栅格输出仅接受二维地理或投影坐标系。 */
+    String rasterOutputCode(String code) {
+        if (code == null || code.isBlank()) throw new IllegalArgumentException("请选择栅格输出坐标系");
+        String normalized = normalizeCode(code);
+        CoordinateReferenceSystem crs = resolve(normalized);
+        if (!(crs instanceof GeographicCRS || crs instanceof ProjectedCRS)
+                || crs.getCoordinateSystem().getDimension() != 2) {
+            throw new IllegalArgumentException("栅格输出需要二维地理或投影坐标系");
+        }
+        return normalized;
+    }
+
     private CoordinateReferenceSystem resolve(String code) {
         try {
             return factory().createCoordinateReferenceSystem(code);

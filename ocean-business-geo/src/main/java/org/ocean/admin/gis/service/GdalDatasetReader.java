@@ -503,6 +503,20 @@ public class GdalDatasetReader {
         } catch (IOException ex) { throw failure("PACKAGE_IO", "矢量包操作失败: " + ex.getMessage()); }
     }
 
+    /** 裁剪输入与 Worker 共用暂存目录，成功后移出 TIF，再由上下文释放暂存文件。 */
+    JsonNode executeClipExport(Path workDirectory, Path output, ObjectNode request, Runnable heartbeat,
+                               Consumer<ProgressStage> progress) throws IOException {
+        try (var context = new ReadContext(heartbeat)) {
+            context.directory = workDirectory;
+            Path stagedOutput = workDirectory.resolve(output.getFileName());
+            request.put("output", stagedOutput.toString());
+            JsonNode result = executePackage(context, request, progress);
+            requireOutput(stagedOutput);
+            Files.move(stagedOutput, output);
+            return result;
+        }
+    }
+
     private JsonNode executePackage(ReadContext context, ObjectNode request, Consumer<ProgressStage> progress) throws IOException {
         try {
             request.put("version", properties.getGdalVersion());
@@ -651,7 +665,7 @@ public class GdalDatasetReader {
         catch (RuntimeException ex) { throw failure("INVALID_READ_OPTIONS", "读取配置不是有效 JSON"); }
     }
 
-    private static String explicitCrs(JsonNode options) {
+    static String explicitCrs(JsonNode options) {
         if (!options.has("sourceCrs")) return null;
         String value = text(options.get("sourceCrs"));
         if (value == null || value.length() > 32768 || value.indexOf('\0') >= 0
@@ -678,7 +692,7 @@ public class GdalDatasetReader {
         if (x.equals(y) || !names.contains(x) || !names.contains(y)) throw failure("INVALID_COORDINATE_FIELDS", "CSV 配置的坐标字段缺失或重复");
     }
 
-    private static Path memberPath(String value) {
+    static Path memberPath(String value) {
         if (value == null || value.isBlank()) throw failure("MISSING_MEMBER_PATH", "文件缺少经确认的组内相对路径");
         String normalized = value.replace('\\', '/');
         if (normalized.startsWith("/") || normalized.contains(":") || normalized.chars().anyMatch(c -> c < 32)) {
@@ -913,7 +927,9 @@ public class GdalDatasetReader {
                     throw error;
                 }
             });
-            if (packageOutput != null && Files.isRegularFile(packageOutput)) {
+            // 工作目录内的产物已计入上面的扫描，只额外统计目录外的产物。
+            if (packageOutput != null && !packageOutput.toAbsolutePath().normalize().startsWith(directory)
+                    && Files.isRegularFile(packageOutput)) {
                 long size = Files.size(packageOutput);
                 total[0] = Long.MAX_VALUE - total[0] < size ? Long.MAX_VALUE : total[0] + size;
             }
@@ -1127,6 +1143,14 @@ public class GdalDatasetReader {
                     return;
                 }
                 if (request.has("packageOperation")) {
+                    if ("CLIP_EXPORT".equals(request.path("packageOperation").asText())) {
+                        worker.writeResult(GdalClipExporter.execute(request, directory, mapper, worker.progress));
+                        return;
+                    }
+                    if ("VECTOR_CLIP_EXPORT".equals(request.path("packageOperation").asText())) {
+                        worker.writeResult(GdalVectorClipExporter.execute(request, directory, mapper, worker.progress));
+                        return;
+                    }
                     worker.writeResult(GeoPackageStore.executeNative(request, directory, mapper));
                     return;
                 }
