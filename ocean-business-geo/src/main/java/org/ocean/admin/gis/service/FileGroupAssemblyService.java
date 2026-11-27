@@ -2,8 +2,10 @@ package org.ocean.admin.gis.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import jakarta.annotation.Resource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.ocean.admin.gis.config.TaskExecutionConfig.IngestionCapacity;
 import org.ocean.admin.gis.entity.GisFileFormat;
 import org.ocean.admin.gis.entity.GisFileGroup;
 import org.ocean.admin.gis.entity.GisFileMeta;
@@ -11,10 +13,8 @@ import org.ocean.admin.gis.mapper.GisDataSetMapper;
 import org.ocean.admin.gis.mapper.GisFileGroupMapper;
 import org.ocean.admin.gis.mapper.GisFileMetaMapper;
 import org.ocean.admin.gis.processing.input.ControlledWorkspaceResolver;
-import org.ocean.admin.gis.progress.ProgressSnapshot;
 import org.ocean.admin.gis.progress.ProgressStage;
 import org.ocean.admin.gis.progress.ProgressUnit;
-import org.ocean.admin.gis.progress.ProgressUpdate;
 import org.ocean.admin.gis.progress.RealtimeProgressService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -37,9 +37,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import java.util.function.Supplier;
 
 /** 接入批次的来源核验、文件组装与内容去重；完成后交给文件组生命周期管理。 */
 @Service
@@ -55,27 +58,24 @@ public class FileGroupAssemblyService {
     private final ControlledWorkspaceResolver sources;
     private final RealtimeProgressService progress;
     private final TransactionTemplate transactions;
+    private final IngestionCapacity capacity;
 
-    /** 传输收口后才组装；数据集锁将不同实例的识别和指纹占用串行化。 */
+    @Resource(name = "workspaceFileExecutor")
+    private Executor inputExecutor;
+
+    /** 数据集锁将同一数据集的组装和规范指纹分配串行化。 */
     public List<Long> assembleIngestion(String progressId) {
+        return assembleIngestion(progressId, null);
+    }
+
+    /** 局部组装的范围必须由调用端确认，文件组的配套范围不再变化。 */
+    public List<Long> assembleIngestion(String progressId, Set<Long> closedFileIds) {
         if (progressId == null || progressId.isBlank()) throw new IllegalArgumentException("接入进度不能为空");
-        List<GisFileMeta> incoming = groups.ingestionFiles(progressId);
-        ProgressSnapshot.Handle handle = progress.handle(progressId);
-        Consumer<ProgressStage> report = ProgressStage.throttled(stage -> {
-            try {
-                progress.update(handle, ProgressUpdate.stageChanged(stage));
-            } catch (RuntimeException ex) {
-                // 单次通知失败不能把正在读取的源文件标记为不可用。
-                log.warn("接入校验进度通知失败: progressId={}", progressId, ex);
-            }
-        });
-        Map<Long, SourceSnapshot> snapshots = prepareSources(incoming, report);
-        ProgressStage extracting = incoming.isEmpty()
-                ? ProgressStage.indeterminate("EXTRACTING_METADATA", "汇总接入结果")
-                : ProgressStage.determinate("EXTRACTING_METADATA", "正在识别文件组，准备空间解析",
-                        0, incoming.size(), ProgressUnit.FILE);
-        progress.update(handle, ProgressUpdate.stageChanged(extracting),
-                ProgressUpdate.overallProgressChanged(null), ProgressUpdate.activeFilesChanged(List.of()));
+        if (closedFileIds != null && closedFileIds.isEmpty()) return List.of();
+        List<GisFileMeta> incoming = files.selectList(waitingFiles(progressId)
+                .in(closedFileIds != null, GisFileMeta::getId, closedFileIds));
+        if (incoming.isEmpty()) return List.of();
+        Map<Long, SourceSnapshot> snapshots = prepareSources(progressId, incoming);
         List<Long> ready = new ArrayList<>();
         for (Long dataSetId : incoming.stream().map(GisFileMeta::getDataSetId).distinct().sorted().toList()) {
             List<Long> entries = transactions.execute(status -> assembleDataSet(dataSetId, progressId, snapshots));
@@ -84,12 +84,21 @@ public class FileGroupAssemblyService {
         return ready;
     }
 
+    private LambdaQueryWrapper<GisFileMeta> waitingFiles(String progressId) {
+        return new LambdaQueryWrapper<GisFileMeta>()
+                .eq(GisFileMeta::getIngestProgressId, progressId)
+                .eq(GisFileMeta::getFileStatus, "READY").eq(GisFileMeta::getMetadataStatus, "WAITING")
+                .isNull(GisFileMeta::getFileGroupId).apply("metadata_lease_expires_at > CURRENT_TIMESTAMP")
+                .orderByAsc(GisFileMeta::getId);
+    }
+
     private List<Long> assembleDataSet(Long dataSetId, String progressId, Map<Long, SourceSnapshot> snapshots) {
         if (dataSets.selectActiveByIdForUpdate(dataSetId) == null) throw new IllegalStateException("数据集已删除");
-        List<GisFileGroup> existing = groups.lockByDataSet(dataSetId);
-        List<GisFileMeta> incoming = groups.ingestionFiles(progressId).stream()
-                .filter(file -> dataSetId.equals(file.getDataSetId()) && "READY".equals(file.getFileStatus())).toList();
-        List<GisFileMeta> unassigned = incoming.stream().filter(file -> file.getFileGroupId() == null).toList();
+        List<GisFileMeta> unassigned = files.selectList(waitingFiles(progressId)
+                .eq(GisFileMeta::getDataSetId, dataSetId).in(GisFileMeta::getId, snapshots.keySet()).last("FOR UPDATE"));
+        List<GisFileGroup> existing = new ArrayList<>();
+        if (unassigned.stream().anyMatch(file -> "WORKSPACE".equals(file.getSourceType())))
+            existing.addAll(groups.lockByDataSet(dataSetId));
         Map<String, List<GisFileMeta>> buckets = new LinkedHashMap<>();
         for (GisFileMeta file : unassigned) {
             try {
@@ -169,13 +178,6 @@ public class FileGroupAssemblyService {
             if (file.getFileGroupId() == null && snapshots.get(file.getId()) != null && snapshots.get(file.getId()).errorCode() == null
                     && buckets.values().stream().anyMatch(bucket -> bucket.contains(file)))
                 groups.park(file.getId(), "GROUP_UNRECOGNIZED", "缺少可唯一识别的入口或配套关系，文件已保留");
-        }
-        // 重入收口不产生新修订，也不重试已经失败或完成的组。
-        for (GisFileMeta file : incoming) {
-            if (file.getFileGroupId() != null && Objects.equals(file.getId(), fileGroups.getRequired(file.getFileGroupId()).getEntryFileId())
-                    && "QUEUED".equals(files.selectById(file.getId()).getMetadataStatus()) && !ready.contains(file.getId())) {
-                ready.add(file.getId());
-            }
         }
         return ready;
     }
@@ -334,37 +336,107 @@ public class FileGroupAssemblyService {
     }
 
     /** 摘要和格式头读取全部在领取数据集行锁前完成，单个源失败不阻断其他输入。 */
-    private Map<Long, SourceSnapshot> prepareSources(List<GisFileMeta> incoming, Consumer<ProgressStage> report) {
+    private Map<Long, SourceSnapshot> prepareSources(String progressId, List<GisFileMeta> incoming) {
         Map<Long, GisFileMeta> candidates = new LinkedHashMap<>();
-        for (GisFileMeta file : incoming) if ("READY".equals(file.getFileStatus())) candidates.put(file.getId(), file);
-        if (candidates.isEmpty()) return Map.of();
+        for (GisFileMeta file : incoming) candidates.put(file.getId(), file);
         Set<String> workspaceBuckets = candidates.values().stream().filter(file -> "WORKSPACE".equals(file.getSourceType()))
                 .map(FileGroupAssemblyService::sourceBucket).collect(java.util.stream.Collectors.toSet());
-        Set<Long> assignedGroups = candidates.values().stream().map(GisFileMeta::getFileGroupId).filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        if (!workspaceBuckets.isEmpty() || !assignedGroups.isEmpty()) {
-            List<GisFileGroup> existing = groups.selectList(new LambdaQueryWrapper<GisFileGroup>()
-                    .in(GisFileGroup::getDataSetId, incoming.stream().map(GisFileMeta::getDataSetId).distinct().toList()));
-            for (GisFileGroup group : existing) {
-                List<GisFileMeta> members = groups.members(group.getId());
-                if (assignedGroups.contains(group.getId()) || members.stream().anyMatch(file -> workspaceBuckets.contains(sourceBucket(file)))) {
-                    for (GisFileMeta file : members) candidates.putIfAbsent(file.getId(), file);
-                }
+        if (!workspaceBuckets.isEmpty()) {
+            var members = files.selectList(new LambdaQueryWrapper<GisFileMeta>()
+                    .in(GisFileMeta::getDataSetId, incoming.stream().map(GisFileMeta::getDataSetId).distinct().toList())
+                    .eq(GisFileMeta::getSourceType, "WORKSPACE").isNotNull(GisFileMeta::getFileGroupId));
+            for (GisFileMeta member : members) {
+                if (workspaceBuckets.contains(sourceBucket(member))) candidates.putIfAbsent(member.getId(), member);
             }
         }
         Map<Long, SourceSnapshot> snapshots = new LinkedHashMap<>();
-        long totalBytes = candidates.values().stream().filter(FileGroupAssemblyService::needsDigest)
-                .mapToLong(GisFileMeta::getSizeBytes).sum();
-        AtomicLong readBytes = new AtomicLong();
-        for (GisFileMeta file : candidates.values()) {
-            String message = "正在校验：" + file.getOriginalName();
-            LongConsumer onRead = count -> {
-                if (totalBytes > 0) report.accept(ProgressStage.determinate("VERIFYING_SOURCES", message,
-                        readBytes.addAndGet(count), totalBytes, ProgressUnit.BYTE));
-            };
-            snapshots.put(file.getId(), prepareSource(file, onRead));
+        try (var work = new InputQueue<Map.Entry<Long, SourceSnapshot>>(inputExecutor, capacity,
+                result -> snapshots.put(result.getKey(), result.getValue()))) {
+            for (GisFileMeta file : candidates.values()) {
+                work.submit(() -> Map.entry(file.getId(), prepareSource(progressId, file)));
+            }
         }
         return Map.copyOf(snapshots);
+    }
+
+    private SourceSnapshot prepareSource(String progressId, GisFileMeta file) {
+        String fileKey = "verify:" + file.getId();
+        long total = file.getSizeBytes();
+        long[] read = {0};
+        Consumer<ProgressStage> report = ProgressStage.throttled(stage -> reportFile(progressId, fileKey, file, stage));
+        try {
+            return prepareSource(file, count -> {
+                read[0] += count;
+                if (total > 0) report.accept(ProgressStage.determinate("VERIFYING_SOURCES", "正在校验",
+                        read[0], total, ProgressUnit.BYTE));
+            });
+        } finally {
+            if (needsDigest(file)) reportFile(progressId, fileKey, file, null);
+        }
+    }
+
+    private void reportFile(String progressId, String fileKey, GisFileMeta file, ProgressStage stage) {
+        try { progress.reportIngestionFile(progressId, fileKey, file.getOriginalName(), stage); }
+        catch (RuntimeException ex) { log.debug("来源校验进度不可用: fileId={}", file.getId(), ex); }
+    }
+
+    /** 输入队列只限制在途工作，生产者在队列满时等待真实任务完成。 */
+    static final class InputQueue<T> implements AutoCloseable {
+        private final Executor executor;
+        private final IngestionCapacity capacity;
+        private final Consumer<T> results;
+        private final List<CompletableFuture<T>> pending = new ArrayList<>();
+
+        InputQueue(Executor executor, IngestionCapacity capacity, Consumer<T> results) {
+            this.executor = executor;
+            this.capacity = capacity;
+            this.results = results;
+        }
+
+        void submit(Supplier<T> task) {
+            // 保留一个待运行输入，让容量控制能观察到持续的积压。
+            while (pending.size() >= capacity.workspaceParallelism() + 1) takeResult();
+            try {
+                pending.add(CompletableFuture.supplyAsync(() -> run(task), executor));
+            } catch (RejectedExecutionException busy) {
+                // 共享队列已满时由生产者等待额度，避免掉任务或无限制排队。
+                results.accept(run(task));
+            }
+        }
+
+        private T run(Supplier<T> task) {
+            try (var permit = capacity.acquireWorkspace()) {
+                return task.get();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("输入准备被中断", interrupted);
+            }
+        }
+
+        private void takeResult() {
+            CompletableFuture.anyOf(pending.toArray(CompletableFuture[]::new)).handle((result, error) -> null).join();
+            for (var iterator = pending.iterator(); iterator.hasNext();) {
+                var completed = iterator.next();
+                if (!completed.isDone()) continue;
+                iterator.remove();
+                results.accept(completed.join());
+                return;
+            }
+        }
+
+        void drain() {
+            RuntimeException failure = null;
+            while (!pending.isEmpty()) {
+                try { takeResult(); }
+                catch (RuntimeException error) {
+                    if (failure == null) failure = error;
+                    else if (failure != error) failure.addSuppressed(error);
+                }
+            }
+            if (failure != null) throw failure;
+        }
+
+        @Override public void close() { drain(); }
     }
 
     private static boolean needsDigest(GisFileMeta file) {
@@ -384,14 +456,22 @@ public class FileGroupAssemblyService {
                 try (InputStream input = Files.newInputStream(path)) {
                     byte[] buffer = new byte[128 * 1024];
                     long remaining = file.getSizeBytes();
-                    int length;
-                    while ((length = input.read(buffer)) != -1) {
+                    long lastSample = 0;
+                    while (remaining > 0) {
+                        long now = System.nanoTime();
+                        int length = input.read(buffer, 0, (int) Math.min(remaining, buffer.length));
+                        if (now - lastSample >= 1_000_000_000L || lastSample == 0) {
+                            capacity.recordStorageLatency(System.nanoTime() - now);
+                            lastSample = now;
+                        }
+                        if (length < 0)
+                            throw new ControlledWorkspaceResolver.SourceException("SOURCE_CHANGED", "文件在摘要读取期间已缩短");
                         digest.update(buffer, 0, length);
-                        // 源文件在读取中增长时，仍以登记大小为上限；稍后重验文件属性。
-                        long counted = Math.min(remaining, length);
-                        remaining -= counted;
-                        onRead.accept(counted);
+                        remaining -= length;
+                        onRead.accept(length);
                     }
+                    if (input.read() != -1)
+                        throw new ControlledWorkspaceResolver.SourceException("SOURCE_CHANGED", "文件在摘要读取期间已增长");
                 }
                 sha256 = HexFormat.of().formatHex(digest.digest());
             }
@@ -520,7 +600,7 @@ public class FileGroupAssemblyService {
 
     private static boolean sameStem(String first, String second) { return stem(first).equals(stem(second)); }
 
-    private static String stem(String name) {
+    static String stem(String name) {
         String value = name.toLowerCase(Locale.ROOT);
         String extension = GisFileFormat.extension(value);
         if (!extension.isEmpty()) value = value.substring(0, value.length() - extension.length() - 1);

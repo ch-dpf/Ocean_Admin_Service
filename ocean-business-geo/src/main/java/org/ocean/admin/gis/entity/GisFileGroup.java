@@ -1,6 +1,7 @@
 package org.ocean.admin.gis.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -15,6 +16,9 @@ public class GisFileGroup {
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private Long dataSetId;
+    /** 预览查询联查的数据集分类。 */
+    @TableField(exist = false)
+    private Long dataSetCategoryId;
     private String name;
     private String format;
     private Long entryFileId;

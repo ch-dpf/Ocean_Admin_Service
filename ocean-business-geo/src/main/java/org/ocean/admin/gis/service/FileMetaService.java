@@ -320,7 +320,7 @@ public class FileMetaService {
     private GisFileMetaVO toVOWithCategory(GisFileMeta meta) {
         GisFileMetaVO result = toVO(meta);
         populateCategoryIds(List.of(result));
-        spatialMetadataService.populate(List.of(result), true);
+        spatialMetadataService.populate(List.of(result), false);
         return result;
     }
 

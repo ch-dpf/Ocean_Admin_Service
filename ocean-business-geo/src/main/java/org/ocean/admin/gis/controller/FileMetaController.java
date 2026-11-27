@@ -5,19 +5,15 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.ocean.admin.gis.service.FileMetaService;
-import org.ocean.admin.gis.service.WorkspaceImportService;
 import org.ocean.admin.gis.util.FileDownloadUtil;
-import org.ocean.admin.kernel.audit.CurrentOperator;
 import org.ocean.admin.gis.dto.GisFileQuery;
 import org.ocean.admin.gis.vo.GisFileMetaVO;
 import org.ocean.admin.kernel.audit.OperationLog;
 import org.ocean.admin.kernel.audit.OperationType;
 import org.ocean.admin.kernel.common.PageResult;
 import org.ocean.admin.kernel.common.ResponseResult;
-import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
@@ -34,7 +30,6 @@ import java.util.List;
 public class FileMetaController {
 
     private final FileMetaService fileMetaService;
-    private final WorkspaceImportService workspaceImportService;
     private final FileDownloadUtil downloads;
 
     @GetMapping("/{id}/source-layers")
@@ -62,29 +57,6 @@ public class FileMetaController {
     public ResponseResult<?> release(@PathVariable Long id) {
         var result = fileMetaService.releaseRawFiles(id);
         return ResponseResult.success(result);
-    }
-
-    @GetMapping("/workspaces/{workspaceCode}")
-    @Operation(summary = "查询服务器工作区根路径", description = "返回配置的绝对根路径，仅查询配置，不扫描目录或校验目录可用性")
-    public ResponseResult<GisFileMetaVO.WorkspaceInfo> workspaceInfo(
-            @Parameter(description = "工作区编码，不区分大小写", example = "DEFAULT", required = true)
-            @PathVariable("workspaceCode") String workspaceCode) {
-        return ResponseResult.success(workspaceImportService.workspaceInfo(workspaceCode));
-    }
-
-    @PostMapping("/workspace-files")
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    @Operation(summary = "服务器工作区接入数据")
-    @OperationLog(module = "GIS_FILE_META", type = OperationType.SUBMIT, description = "添加数据--工作区数据接入")
-    public ResponseResult<GisFileMetaVO.WorkspaceSubmission> addWorkspaceFiles(
-            @Parameter(description = "所属数据集ID", required = true)
-            @RequestParam("dataSetId") Long dataSetId,
-            @Valid @RequestBody GisFileMetaVO.WorkspaceRequest request,
-            HttpServletRequest servletRequest) {
-        Object current = servletRequest.getAttribute(CurrentOperator.REQUEST_ATTRIBUTE);
-        Long operatorId = current instanceof CurrentOperator operator ? operator.userId() : null;
-        return ResponseResult.success("数据添加成功，请查看进度",
-                workspaceImportService.addWorkspaceFiles(dataSetId, request, operatorId));
     }
 
     @GetMapping("/page")

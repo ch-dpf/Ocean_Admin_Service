@@ -20,13 +20,14 @@ public interface GisFileMetaMapper extends BaseMapper<GisFileMeta> {
 
     @org.apache.ibatis.annotations.Select("""
             WITH outcomes AS (
-                SELECT CASE
+                SELECT f.size_bytes, CASE
                     WHEN g.parse_status = 'FAILED' THEN 'FAILED'
                     WHEN g.parse_status IN ('QUEUED','RUNNING') THEN 'PENDING'
                     WHEN g.assembly_status = 'DUPLICATE' OR f.ingest_outcome = 'DUPLICATE' THEN 'DUPLICATE'
                     WHEN g.parse_status = 'COMPLETED' THEN 'COMPLETED'
                     WHEN g.id IS NOT NULL THEN 'PARKED'
                     WHEN f.metadata_status = 'FAILED' THEN 'FAILED'
+                    WHEN f.metadata_status IN ('WAITING','QUEUED','RUNNING') THEN 'PENDING'
                     ELSE 'PARKED' END AS outcome
                 FROM ocean_gis.gis_file_meta f
                 LEFT JOIN ocean_gis.gis_file_group g ON g.id = f.file_group_id AND g.deleted = 0
@@ -37,13 +38,15 @@ public interface GisFileMetaMapper extends BaseMapper<GisFileMeta> {
                    count(*) FILTER (WHERE outcome = 'FAILED') AS failed,
                    count(*) FILTER (WHERE outcome IN ('DUPLICATE','PARKED')) AS skipped,
                    count(*) FILTER (WHERE outcome = 'DUPLICATE') AS duplicate,
-                   count(*) FILTER (WHERE outcome = 'PARKED') AS parked
+                   count(*) FILTER (WHERE outcome = 'PARKED') AS parked,
+                   coalesce(sum(size_bytes) FILTER (WHERE outcome != 'PENDING'), 0)::bigint AS settled_bytes
             FROM outcomes
             """)
     IngestionCounts ingestionCounts(@Param("progressId") String progressId);
 
     /** 真实文件按所属组的解析结果计数，配套文件不独立计为解析成功。 */
-    record IngestionCounts(long total, long succeeded, long failed, long skipped, long duplicate, long parked) { }
+    record IngestionCounts(long total, long succeeded, long failed, long skipped, long duplicate, long parked,
+                           long settledBytes) { }
 
     @org.apache.ibatis.annotations.Select("""
             WITH batch_groups AS (

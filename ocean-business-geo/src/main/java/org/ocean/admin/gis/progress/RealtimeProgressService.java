@@ -1,5 +1,7 @@
 package org.ocean.admin.gis.progress;
 
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.ocean.admin.gis.dto.TaskStatus;
 import org.ocean.admin.gis.entity.GisFileMeta;
@@ -15,15 +17,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.event.TransactionalEventListener;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.function.Supplier;
 import java.util.concurrent.ConcurrentHashMap;
-import org.springframework.scheduling.annotation.Scheduled;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.function.UnaryOperator;
 import static org.ocean.admin.gis.progress.ProgressSnapshot.*;
 
@@ -32,22 +34,17 @@ import static org.ocean.admin.gis.progress.ProgressSnapshot.*;
 @Slf4j
 public class RealtimeProgressService {
     private static final String PROGRESS_PREFIX = "ocean-admin:gis:progress:";
-    private static final String UPLOAD_LOCK_PREFIX = "ocean-admin:gis:upload-lock:";
     private static final Duration RETENTION = Duration.ofMinutes(30);
     private static final Duration ACTIVE_RETENTION = Duration.ofHours(6);
     private static final DefaultRedisScript<Long> CAS = new DefaultRedisScript<>("""
             if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
             redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]); return 1
             """, Long.class);
-    private static final DefaultRedisScript<Long> UNLOCK = new DefaultRedisScript<>("""
-            if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
-            return 0
-            """, Long.class);
-    private static final DefaultRedisScript<Long> RENEW = new DefaultRedisScript<>("""
-            if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
-            return 0
-            """, Long.class);
-    private final Map<String, String> executions = new ConcurrentHashMap<>();
+    private final Map<String, PendingIngestion> pendingIngestion = new ConcurrentHashMap<>();
+    private final Map<Long, FileSpatialMetadataService.MetadataWork> metadataWork = new ConcurrentHashMap<>();
+    private final Set<Long> metadataOutcomes = ConcurrentHashMap.newKeySet();
+    private final ScheduledExecutorService ingestionPublisher = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("geo-ingestion-progress").factory());
     private final ProgressSnapshotProvider provider;
     private final RealtimeEventPublisher publisher;
     private final StringRedisTemplate redis;
@@ -151,70 +148,6 @@ public class RealtimeProgressService {
 
     public Handle handle(String id) { return query(id).handle(); }
 
-    /** 请求与过期清理共享执行锁，分块文件仍以实际落盘偏移为准。 */
-    public <T> T withExecutionLock(String id, Supplier<T> action) {
-        Runnable release = acquireExecutionLock(id);
-        try {
-            return action.get();
-        } finally {
-            release.run();
-        }
-    }
-
-    /** 删除事务提交或回滚后才释放执行权，防止分块请求在提交前重新写入。 */
-    public void lockExecutionUntilTransactionCompletion(String id) {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()
-                || !TransactionSynchronizationManager.isSynchronizationActive()) {
-            throw new IllegalStateException("接入删除锁必须在事务内获取");
-        }
-        Runnable release = acquireExecutionLock(id);
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                try {
-                    release.run();
-                } catch (RuntimeException ex) {
-                    log.warn("接入删除锁释放失败，等待租约到期: {}", id, ex);
-                }
-            }
-        });
-    }
-
-    private Runnable acquireExecutionLock(String id) {
-        String key = UPLOAD_LOCK_PREFIX + id;
-        String token = UUID.randomUUID().toString();
-        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(key, token, Duration.ofSeconds(60)))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "接入正在处理，请稍后重试");
-        }
-        executions.put(id, token);
-        return () -> {
-            executions.remove(id, token);
-            redis.execute(UNLOCK, List.of(key), token);
-        };
-    }
-
-    public void checkExecutionLease(String id) {
-        if (!executions.containsKey(id)) throw new IllegalStateException("接入执行权已失效，请重新录入");
-    }
-
-    public void assertExecutionLock(String id) {
-        String token = executions.get(id);
-        if (token == null || !token.equals(redis.opsForValue().get(UPLOAD_LOCK_PREFIX + id)))
-            throw new IllegalStateException("接入执行权已失效，请重新录入");
-    }
-
-    @Scheduled(fixedDelay = 10000)
-    public void renewExecutions() {
-        executions.forEach((id, token) -> {
-            try {
-                if (!Long.valueOf(1).equals(redis.execute(RENEW, List.of(UPLOAD_LOCK_PREFIX + id), token, "60000")))
-                    executions.remove(id, token);
-            } catch (RuntimeException ex) {
-                executions.remove(id, token);
-                log.warn("接入执行租约续期失败: {}", id, ex);
-            }
-        });
-    }
 
     private ProgressSnapshot change(String id, UnaryOperator<ProgressSnapshot> update) {
         if (System.nanoTime() < redisRetryAfter && durable(id)) return null;
@@ -254,7 +187,6 @@ public class RealtimeProgressService {
             ProgressStage stage = old.stage();
             Integer percent = old.overall().percent();
             ProgressSummary summary = old.summary();
-            List<FileWork> active = old.activeFiles();
             Map<String, Metric> metrics = new LinkedHashMap<>();
             old.metrics().forEach(metric -> metrics.put(metric.code(), metric));
             for (ProgressUpdate update : updates) {
@@ -262,14 +194,13 @@ public class RealtimeProgressService {
                 else if (update instanceof ProgressUpdate.OverallProgressChanged value) percent = value.percent();
                 else if (update instanceof ProgressUpdate.ResultChanged value) summary = summary.withCounts(value.succeeded(), value.failed());
                 else if (update instanceof ProgressUpdate.SummaryChanged value) summary = value.summary();
-                else if (update instanceof ProgressUpdate.ActiveFilesChanged value) active = value.files();
                 else if (update instanceof ProgressUpdate.MetricChanged value) metrics.put(value.metric().code(), value.metric());
             }
             if (old.status() == TaskStatus.RUNNING && stage.equals(old.stage())
                     && Objects.equals(percent, old.overall().percent()) && summary.equals(old.summary())
-                    && active.equals(old.activeFiles()) && List.copyOf(metrics.values()).equals(old.metrics())) return old;
+                    && List.copyOf(metrics.values()).equals(old.metrics())) return old;
             return new ProgressSnapshot(old.progressId(), old.correlationId(), old.type(), old.category(), old.title(),
-                    TaskStatus.RUNNING, Overall.of(percent), stage, List.copyOf(metrics.values()), active, summary,
+                    TaskStatus.RUNNING, Overall.of(percent), stage, List.copyOf(metrics.values()), old.activeFiles(), summary,
                     old.resource(), old.error(), old.startedAt(), null, nextRevision(old));
         });
     }
@@ -294,91 +225,247 @@ public class RealtimeProgressService {
         });
     }
 
-    /** 汇总数据库中的真实文件结果，不在Redis中维护文件历史。 */
-    public void refreshIngestion(String id) {
-        if (id == null) return;
-        ProgressSnapshot result = change(id, old -> {
-            if (old.status().isTerminal() || !"EXTRACTING_METADATA".equals(old.stage().code())) return old;
-            var ingestion = provider.ingestionProgress(id, old);
-            ProgressSummary summary = ingestion.summary();
-            long registrationFailed = old.metrics().stream().filter(metric -> "REGISTRATION_FAILED".equals(metric.code()))
-                    .mapToLong(Metric::value).findFirst().orElse(0);
-            long total = summary.total() - summary.skipped() - registrationFailed;
-            long processed = summary.succeeded() + summary.failed() - registrationFailed;
-            boolean done = summary.processed() == summary.total();
-            TaskStatus status;
-            if (!done) {
-                status = TaskStatus.RUNNING;
-            } else if (summary.failed() == 0) {
-                status = TaskStatus.COMPLETED;
-            } else if (summary.succeeded() == 0) {
-                status = TaskStatus.FAILED;
-            } else {
-                status = TaskStatus.PARTIAL_FAILED;
+    /** 接入线程只投递观察值；读取数据库、更新快照及 SSE 推送由独立调度完成。 */
+    public void startIngestion(String id, String type, String title, Long dataSetId, long fileCount, Long totalBytes) {
+        offerIngestion(id, pending -> {
+            pending.start = new IngestionStart(type, title, dataSetId, fileCount);
+            if (totalBytes != null) {
+                pending.put(ProgressUpdate.metric("CONFIRMED_BYTES", "确认落盘字节", 0, totalBytes, ProgressUnit.BYTE));
+                pending.put(ProgressUpdate.stageChanged(ProgressStage.indeterminate("UPLOADING", "正在接收文件")));
             }
-            String message = (done ? "接入结束" : "空间元数据解析中") + "，空间解析成功" + summary.succeeded()
-                    + "个，受影响失败" + summary.failed() + "个，跳过解析" + summary.skipped() + "个";
-            ProgressStage stage = done ? ProgressStage.indeterminate(status.name(), message)
-                    : total == 0 ? ProgressStage.indeterminate("EXTRACTING_METADATA", message)
-                    : ProgressStage.determinate("EXTRACTING_METADATA", message, processed, total, ProgressUnit.FILE);
-            List<FileWork> active = old.activeFiles().stream().filter(work -> provider.isExtracting(work.fileId())).toList();
-            Integer percent;
-            if (total == 0) {
-                percent = done ? 100 : null;
-            } else {
-                percent = (int) (processed * 100 / total);
-            }
-            return new ProgressSnapshot(old.progressId(), old.correlationId(), old.type(), old.category(), old.title(), status,
-                    Overall.of(percent), stage, ingestion.metrics(),
-                    done ? List.of() : active, summary, old.resource(),
-                    done && summary.failed() > 0 ? new ErrorInfo("INGESTION_FAILED", message) : null,
-                    old.startedAt(), done ? LocalDateTime.now() : null, nextRevision(old));
         });
-        if (result != null && result.status().isTerminal()) provider.detachIngestion(id);
+    }
+
+    public void observeUploadBytes(String id, long totalBytes, LongSupplier confirmedBytes) {
+        offerIngestion(id, pending -> pending.uploadBytes = new UploadBytes(totalBytes, confirmedBytes));
+    }
+
+    public void updateIngestion(String id, ProgressUpdate... updates) {
+        offerIngestion(id, pending -> {
+            for (ProgressUpdate update : updates) pending.put(update);
+        });
+    }
+
+    public void reportIngestionFile(String id, String fileKey, String fileName, ProgressStage stage) {
+        offerIngestion(id, pending -> {
+            if (stage == null) pending.active.put(fileKey, null);
+            else pending.active.put(fileKey, new FileWork(fileKey, fileName, stage, TaskStatus.RUNNING, 0));
+        });
+    }
+
+    public void sealIngestion(String id, String error) {
+        offerIngestion(id, pending -> {
+            pending.sealed = true;
+            pending.error = error;
+            pending.refresh = true;
+        });
+    }
+
+    private void refreshIngestion(String id) {
+        if (id != null) offerIngestion(id, pending -> pending.refresh = true);
+    }
+
+    private void offerIngestion(String id, java.util.function.Consumer<PendingIngestion> observation) {
+        pendingIngestion.compute(id, (key, current) -> {
+            PendingIngestion pending = current == null ? new PendingIngestion() : current;
+            observation.accept(pending);
+            return pending;
+        });
     }
 
     @TransactionalEventListener(fallbackExecution = true)
     public void onMetadataProgress(FileSpatialMetadataService.MetadataProgress event) {
-        for (String id : provider.ingestionIds(event.fileIds())) {
-            boolean interrupted = event.fileIds().stream().map(provider::ingestionFile).filter(Objects::nonNull)
-                    .anyMatch(file -> id.equals(file.getIngestProgressId())
-                            && "INGESTION_INTERRUPTED".equals(file.getMetadataErrorCode()));
-            if (interrupted) {
-                interruptIngestion(id);
-            } else refreshIngestion(id);
-        }
-    }
-
-    public void interruptIngestion(String id) {
-        provider.failWaitingIngestion(id);
-        ProgressSnapshot snapshot = get(id);
-        if (snapshot != null && !snapshot.status().isTerminal()) {
-            ProgressSummary actual = provider.ingestionSummary(id, snapshot);
-            update(snapshot.handle(), ProgressUpdate.summaryChanged(new ProgressSummary(actual.total(), actual.succeeded(),
-                    actual.total() - actual.succeeded() - actual.skipped(), actual.skipped(), ProgressUnit.FILE)));
-            finish(snapshot.handle(), actual.succeeded() == 0 ? TaskStatus.FAILED : TaskStatus.PARTIAL_FAILED,
-                    "接入中断，已登记文件保留，请删除失败记录后重新录入");
-        }
-        provider.detachIngestion(id);
+        metadataOutcomes.addAll(event.fileIds());
     }
 
     @EventListener
     public void onMetadataWork(FileSpatialMetadataService.MetadataWork event) {
-        GisFileMeta file = provider.ingestionFile(event.fileId());
-        if (file == null || file.getIngestProgressId() == null || !"RUNNING".equals(file.getMetadataStatus())
-                || !Objects.equals(event.version(), file.getMetadataVersion()) || !provider.isExtracting(file.getId().toString())) return;
-        change(file.getIngestProgressId(), old -> {
-            if (old.status().isTerminal() || !"EXTRACTING_METADATA".equals(old.stage().code())) return old;
-            List<FileWork> active = new ArrayList<>(old.activeFiles());
-            FileWork previous = active.stream().filter(work -> work.fileId().equals(file.getId().toString())).findFirst().orElse(null);
-            if (previous != null && previous.runVersion() > event.version()) return old;
-            if (previous != null && previous.runVersion() == event.version() && previous.stage().equals(event.stage())) return old;
-            active.removeIf(work -> work.fileId().equals(file.getId().toString()));
-            active.add(new FileWork(file.getId().toString(), file.getOriginalName(), event.stage(), TaskStatus.RUNNING, event.version()));
-            return new ProgressSnapshot(old.progressId(), old.correlationId(), old.type(), old.category(), old.title(), old.status(),
-                    old.overall(), old.stage(), old.metrics(), active, old.summary(), old.resource(), old.error(),
-                    old.startedAt(), old.finishedAt(), nextRevision(old));
+        metadataWork.merge(event.fileId(), event, (old, next) -> old.version() > next.version() ? old : next);
+    }
+
+    @PostConstruct
+    void startIngestionPublisher() {
+        ingestionPublisher.scheduleWithFixedDelay(this::publishIngestionObservations, 0, 500, TimeUnit.MILLISECONDS);
+    }
+
+    @PreDestroy
+    void stopIngestionPublisher() {
+        ingestionPublisher.shutdownNow();
+    }
+
+    private void publishIngestionObservations() {
+        try {
+            collectMetadataObservations();
+        } catch (RuntimeException ex) {
+            log.warn("读取文件组进度失败: {}", ex.getMessage());
+        }
+        for (String id : pendingIngestion.keySet()) {
+            PendingIngestion pending = pendingIngestion.remove(id);
+            if (pending == null) continue;
+            try {
+                if (pending.start != null) {
+                    IngestionStart start = pending.start;
+                    create(id, null, start.title(), start.fileCount(), start.type(), ProgressUnit.FILE,
+                            new Resource("DATA_SET", start.dataSetId().toString(), "/api/gis/dataSet/" + start.dataSetId()));
+                }
+                if (pending.uploadBytes != null && !pending.sealed) {
+                    UploadBytes bytes = pending.uploadBytes;
+                    long confirmed = bytes.confirmed().getAsLong();
+                    pending.put(ProgressUpdate.metric("CONFIRMED_BYTES", "确认落盘字节",
+                            confirmed, bytes.total(), ProgressUnit.BYTE));
+                }
+                if (change(id, old -> projectIngestion(old, pending)) != null) continue;
+            } catch (RuntimeException ex) {
+                log.warn("发布接入进度失败: progressId={}, cause={}", id, ex.getMessage());
+            }
+            // 初始化和文件进度可来自不同实例，允许快照稍后出现。
+            if (System.nanoTime() - pending.createdAt < Duration.ofMinutes(2).toNanos()) {
+                pendingIngestion.merge(id, pending, (newer, retry) -> retry.followedBy(newer));
+            }
+        }
+    }
+
+    private void collectMetadataObservations() {
+        List<Long> outcomes = List.copyOf(metadataOutcomes);
+        if (!outcomes.isEmpty()) {
+            metadataOutcomes.removeAll(outcomes);
+            try {
+                for (String id : provider.ingestionIds(outcomes)) refreshIngestion(id);
+            } catch (RuntimeException ex) {
+                metadataOutcomes.addAll(outcomes);
+                throw ex;
+            }
+        }
+        metadataWork.forEach((fileId, event) -> {
+            if (!metadataWork.remove(fileId, event)) return;
+            GisFileMeta file = provider.ingestionFile(fileId);
+            if (file == null || file.getIngestProgressId() == null || !"RUNNING".equals(file.getMetadataStatus())
+                    || !Objects.equals(event.version(), file.getMetadataVersion())) return;
+            FileWork work = new FileWork(fileId.toString(), file.getOriginalName(), event.stage(), TaskStatus.RUNNING, event.version());
+            offerIngestion(file.getIngestProgressId(), pending -> pending.active.put(work.fileId(), work));
         });
+    }
+
+    private ProgressSnapshot projectIngestion(ProgressSnapshot old, PendingIngestion pending) {
+        if (old.status().isTerminal()) return old;
+        Map<String, Metric> metrics = new LinkedHashMap<>();
+        for (Metric metric : old.metrics()) metrics.put(metric.code(), metric);
+        Map<String, FileWork> active = new LinkedHashMap<>();
+        old.activeFiles().forEach(work -> active.put(work.fileId(), work));
+        ProgressStage stage = old.stage();
+        ProgressSummary summary = old.summary();
+        for (ProgressUpdate update : pending.updates.values()) {
+            if (update instanceof ProgressUpdate.StageChanged value) stage = normalizeStage(value.stage());
+            else if (update instanceof ProgressUpdate.SummaryChanged value)
+                summary = new ProgressSummary(Math.max(summary.total(), value.summary().total()),
+                        summary.succeeded(), summary.failed(), summary.skipped(), summary.unit());
+            else if (update instanceof ProgressUpdate.MetricChanged value)
+                metrics.merge(value.metric().code(), value.metric(), RealtimeProgressService::laterIngestionMetric);
+        }
+        pending.active.forEach((key, work) -> {
+            if (work == null) active.remove(key);
+            else if (!active.containsKey(key) || active.get(key).runVersion() <= work.runVersion()) active.put(key, work);
+        });
+        ErrorInfo error = old.error();
+        if (pending.sealed) {
+            metrics.put("INGESTION_SEALED", new Metric("INGESTION_SEALED", "接入输入已收口", 1, 1L, ProgressUnit.OPERATION));
+            if (pending.error != null) error = new ErrorInfo("INGESTION_FAILED", pending.error);
+        }
+        boolean sealed = metrics.containsKey("INGESTION_SEALED");
+        boolean done = false;
+        if (pending.refresh || pending.sealed) {
+            var observed = provider.ingestionProgress(old.progressId(), summary.total(), metrics);
+            metrics = observed.metrics();
+            summary = observed.summary();
+            active.values().removeIf(work -> work.runVersion() > 0 && !provider.isExtracting(work.fileId()));
+            done = sealed && !observed.pending() && (summary.processed() == summary.total() || error != null);
+        }
+        TaskStatus status = TaskStatus.RUNNING;
+        if (done) {
+            status = summary.failed() == 0 && error == null ? TaskStatus.COMPLETED
+                    : summary.succeeded() == 0 ? TaskStatus.FAILED : TaskStatus.PARTIAL_FAILED;
+            stage = ProgressStage.indeterminate(status.name(), "接入结束");
+            active.clear();
+        } else if (sealed) {
+            stage = ProgressStage.indeterminate("EXTRACTING_METADATA", "接收登记结束，正在解析文件组");
+        }
+        if (done && error == null && summary.failed() > 0)
+            error = new ErrorInfo("INGESTION_FAILED", "部分或全部文件接入失败，请查看文件组结果");
+        Metric resolved = resolvedIngestionBytes(metrics);
+        Integer percent = null;
+        if (resolved != null) {
+            metrics.put(resolved.code(), resolved);
+            percent = (int) (100d * resolved.value() / resolved.total());
+        }
+        List<Metric> currentMetrics = List.copyOf(metrics.values());
+        List<FileWork> currentWork = List.copyOf(active.values());
+        if (status == old.status() && stage.equals(old.stage()) && summary.equals(old.summary())
+                && currentMetrics.equals(old.metrics()) && currentWork.equals(old.activeFiles())
+                && Objects.equals(percent, old.overall().percent()) && Objects.equals(error, old.error())) return old;
+        return new ProgressSnapshot(old.progressId(), old.correlationId(), old.type(), old.category(), old.title(),
+                status, Overall.of(percent), stage, currentMetrics, currentWork, summary, old.resource(), error,
+                old.startedAt(), done ? LocalDateTime.now() : null, nextRevision(old));
+    }
+
+    private static Metric laterIngestionMetric(Metric previous, Metric incoming) {
+        long value = Math.max(previous.value(), incoming.value());
+        Long total = incoming.total() != null ? incoming.total() : previous.total();
+        if (total != null && total < value) total = value;
+        return new Metric(incoming.code(), incoming.name(), value, total, incoming.unit());
+    }
+
+    /** 每个文件只按清单大小计一次，已接入、失败或跳过都表示已有处理结果。 */
+    private static Metric resolvedIngestionBytes(Map<String, Metric> metrics) {
+        Metric received = metrics.get("CONFIRMED_BYTES");
+        Metric discovered = metrics.get("DISCOVERED_BYTES");
+        Long total = received != null ? received.total() : discovered == null ? null : discovered.total();
+        if (total == null || total == 0) return null;
+        long resolved = Math.min(total, metricValue(metrics, "SETTLED_BYTES"));
+        resolved += Math.min(total - resolved, metricValue(metrics, "SKIPPED_BYTES"));
+        resolved += Math.min(total - resolved, metricValue(metrics, "INPUT_FAILED_BYTES"));
+        return new Metric("RESOLVED_BYTES", "已有接入结果的字节", resolved, total, ProgressUnit.BYTE);
+    }
+
+    private static long metricValue(Map<String, Metric> metrics, String code) {
+        Metric metric = metrics.get(code);
+        return metric == null ? 0L : metric.value();
+    }
+
+    private record IngestionStart(String type, String title, Long dataSetId, long fileCount) { }
+
+    private record UploadBytes(long total, LongSupplier confirmed) { }
+
+    private static final class PendingIngestion {
+        final long createdAt = System.nanoTime();
+        final Map<String, ProgressUpdate> updates = new LinkedHashMap<>();
+        final Map<String, FileWork> active = new LinkedHashMap<>();
+        IngestionStart start;
+        UploadBytes uploadBytes;
+        boolean sealed;
+        boolean refresh;
+        String error;
+
+        void put(ProgressUpdate update) {
+            if (update instanceof ProgressUpdate.MetricChanged metric) {
+                updates.merge(metric.metric().code(), metric, (old, next) -> new ProgressUpdate.MetricChanged(
+                        laterIngestionMetric(((ProgressUpdate.MetricChanged) old).metric(), metric.metric())));
+            } else {
+                updates.put(update.getClass().getName(), update);
+            }
+        }
+
+        PendingIngestion followedBy(PendingIngestion newer) {
+            newer.updates.values().forEach(this::put);
+            active.putAll(newer.active);
+            if (newer.start != null) start = newer.start;
+            if (newer.uploadBytes != null) uploadBytes = newer.uploadBytes;
+            if (newer.sealed) {
+                sealed = true;
+                error = newer.error;
+            }
+            refresh |= newer.refresh;
+            return this;
+        }
     }
 
     private ProgressStage normalizeStage(ProgressStage stage) {
@@ -407,7 +494,11 @@ public class RealtimeProgressService {
         redisRetryAfter = now + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
     }
     private void publish(ProgressSnapshot snapshot, String type) {
-        publisher.publish(EventMessage.create(type, "ocean.gis", "progress/" + snapshot.progressId(), snapshot.correlationId(), snapshot));
+        try {
+            publisher.publish(EventMessage.create(type, "ocean.gis", "progress/" + snapshot.progressId(), snapshot.correlationId(), snapshot));
+        } catch (RuntimeException ex) {
+            log.warn("进度事件推送失败: progressId={}, cause={}", snapshot.progressId(), ex.getMessage());
+        }
     }
     private void validateId(String id) {
         if (id == null || !id.matches("[a-z]+_[A-Za-z0-9_-]{8,100}"))

@@ -89,7 +89,7 @@ public class GisFileMetaVO {
     private String metadataErrorMessage;
     @Schema(accessMode = Schema.AccessMode.READ_ONLY)
     private LocalDateTime metadataExtractedAt;
-    @Schema(description = "各图层空间信息；geographicExtent 为 EPSG:4326 WKT", accessMode = Schema.AccessMode.READ_ONLY)
+    @Schema(description = "各图层空间信息；仅分页显式请求几何时可返回已存 EPSG:4326 WKT", accessMode = Schema.AccessMode.READ_ONLY)
     private List<SpatialReference> spatialReferences;
 
     public record SpatialReference(String layerKey, String layerName, String dataKind,

@@ -11,6 +11,7 @@ import java.util.List;
 /** 文件组及其成员的一致性查询和更新。 */
 @Mapper
 public interface GisFileGroupMapper extends BaseMapper<GisFileGroup> {
+    GisFileGroup selectForPreview(@Param("id") Long id);
     GisFileGroup lock(@Param("id") Long id);
     List<GisFileGroup> lockByDataSet(@Param("dataSetId") Long dataSetId);
     List<GisFileMeta> ingestionFiles(@Param("progressId") String progressId);

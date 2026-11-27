@@ -1,5 +1,7 @@
 package org.ocean.admin.gis.dto;
 
+import java.util.List;
+
 /** 一次 GIS 文件分块上传请求的不可变元数据。 */
 public record GisUploadChunkCommand(
         String requestId,
@@ -44,11 +46,7 @@ public record GisUploadChunkCommand(
         }
     }
 
-    public boolean lastChunk() {
-        return offset + chunkSize == fileSize;
-    }
+    public record BatchRequest(String requestId, Long dataSetId, String vectorPlacement, List<BatchFile> files) { }
 
-    public boolean lastFile() {
-        return fileIndex + 1 == fileCount;
-    }
+    public record BatchFile(int fileIndex, String fileName, long fileSize) { }
 }

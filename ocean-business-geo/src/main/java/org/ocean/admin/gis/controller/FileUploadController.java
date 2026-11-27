@@ -11,6 +11,8 @@ import org.ocean.admin.kernel.audit.OperationType;
 import org.ocean.admin.kernel.common.ResponseResult;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,10 +32,24 @@ public class FileUploadController {
 
     private final FileUploadService fileUploadService;
 
+    @PostMapping("/batches")
+    @Operation(summary = "初始化GIS上传文件清单")
+    @OperationLog(module = "GIS_FILE_UPLOAD", type = OperationType.SUBMIT, description = "初始化GIS上传批次")
+    public ResponseResult<Map<String, Object>> initialize(
+            @RequestBody GisUploadChunkCommand.BatchRequest command, HttpServletRequest request) {
+        return ResponseResult.success(fileUploadService.initialize(command, operatorId(request)));
+    }
+
+    @PostMapping("/batches/{requestId}/finish")
+    @Operation(summary = "结束GIS文件接收并放行已登记文件")
+    @OperationLog(module = "GIS_FILE_UPLOAD", type = OperationType.SUBMIT, description = "结束GIS上传批次")
+    public ResponseResult<Map<String, Object>> finish(@PathVariable String requestId, HttpServletRequest request) {
+        return ResponseResult.success(fileUploadService.finish(requestId, operatorId(request)));
+    }
+
     @PostMapping(value = "/chunks", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     @Operation(summary = "分块上传GIS文件",
-            description = "通过gis.progress SSE订阅接收同一批次的上传与空间元数据解析进度；"
-                    + "整批文件传输收口后才进入解析，stage表示当前阶段，activeFiles为正在解析的文件及步骤")
+            description = "同一文件按偏移发送分片，不同文件可并行传输。接收和解析进度通过gis.progress推送。")
     @OperationLog(module = "GIS_FILE_UPLOAD", type = OperationType.SUBMIT,
             description = "分块流式上传GIS文件", recordResponse = true)
     public ResponseResult<Map<String, Object>> uploadChunk(
@@ -65,9 +81,12 @@ public class FileUploadController {
                 offset,
                 chunkSize,
                 vectorPlacement);
-        Object current = request.getAttribute(CurrentOperator.REQUEST_ATTRIBUTE);
-        Long operatorId = current instanceof CurrentOperator operator ? operator.userId() : null;
         return ResponseResult.success(fileUploadService.uploadChunk(
-                command, request.getInputStream(), operatorId));
+                command, request.getInputStream(), operatorId(request)));
+    }
+
+    private Long operatorId(HttpServletRequest request) {
+        Object current = request.getAttribute(CurrentOperator.REQUEST_ATTRIBUTE);
+        return current instanceof CurrentOperator operator ? operator.userId() : null;
     }
 }

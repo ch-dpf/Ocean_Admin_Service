@@ -237,7 +237,7 @@ public class ManagedFileInputResolver implements GisProcessingInputResolver {
             for (var context : contexts) {
                 if (!context.vectors().isEmpty() || context.rasters().isEmpty())
                     throw new IllegalStateException("已管理文件组未产生可处理的标准栅格");
-                paths.addAll(context.rasters().stream().map(GdalDatasetReader.RasterSource::geoTiffPath).toList());
+                paths.addAll(context.rasters().stream().map(GdalDatasetReader.RasterSource::path).toList());
             }
         } catch (RuntimeException ex) {
             try { closeContexts(contexts); } catch (RuntimeException cleanup) { ex.addSuppressed(cleanup); }

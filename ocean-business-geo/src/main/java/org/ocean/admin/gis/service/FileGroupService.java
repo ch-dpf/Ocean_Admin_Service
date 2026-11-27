@@ -55,7 +55,7 @@ public class FileGroupService {
 
     public List<GisFileMeta> members(Long groupId) { return groups.members(groupId); }
 
-    GisFileGroup findPreviewGroup(Long id) { return groups.selectById(id); }
+    GisFileGroup findPreviewGroup(Long id) { return groups.selectForPreview(id); }
 
     GisFileGroup lockPreviewGroup(Long id) { return groups.lock(id); }
 

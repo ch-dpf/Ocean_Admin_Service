@@ -9,8 +9,6 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.geotools.referencing.CRS;
-import org.locationtech.jts.geom.*;
-import org.locationtech.jts.io.WKTWriter;
 import org.ocean.admin.gis.entity.GisFileMeta;
 import org.ocean.admin.gis.entity.GisFileGroup;
 import org.ocean.admin.gis.entity.GisDataSet;
@@ -21,13 +19,11 @@ import org.ocean.admin.gis.mapper.GisDataSetMapper;
 import org.ocean.admin.gis.mapper.GisFileSpatialMetadataMapper;
 import org.ocean.admin.gis.processing.input.ControlledWorkspaceResolver;
 import org.ocean.admin.gis.util.GeoJsonFeatureReader;
-import org.ocean.admin.gis.util.RasterFootprintBuilder;
 import org.ocean.admin.gis.vo.GisFileMetaVO;
 import org.ocean.admin.gis.progress.ProgressStage;
 import org.ocean.admin.gis.progress.ProgressUnit;
 import org.springframework.stereotype.Service;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
@@ -36,8 +32,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
-import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.concurrent.TimeUnit;
 import java.util.*;
@@ -50,7 +44,6 @@ import java.util.function.Consumer;
 @RequiredArgsConstructor
 public class FileSpatialMetadataService {
     private final VectorResourceService vectorResources;
-    private static final GeometryFactory GEOMETRIES = new GeometryFactory(new PrecisionModel(), 4326);
     private final GisFileSpatialMetadataMapper spatialMapper;
     private final RasterSpatialMetadataExtractor rasterExtractor;
     private final FileGroupService fileGroups;
@@ -69,7 +62,6 @@ public class FileSpatialMetadataService {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactions;
     private final ApplicationEventPublisher events;
-    private final TaskScheduler scheduler;
 
     /** null表示领取或心跳，true/false表示已提交的解析或删除结果。事件不创建业务任务。 */
     public record MetadataProgress(List<Long> fileIds, Boolean succeeded) {
@@ -84,9 +76,26 @@ public class FileSpatialMetadataService {
 
     /** 扫描结束后一次放行；过期或已被删除的等待文件不再获得执行资格。 */
     public void releaseIngestion(String progressId) {
-        List<Long> released = groupAssembly.assembleIngestion(progressId);
-        if (!released.isEmpty()) events.publishEvent(new MetadataReady(released));
+        wakeMetadataWorker(groupAssembly.assembleIngestion(progressId));
+    }
 
+    /** 已确认配套范围的成员可以先放行；完整批次仍由来源端收口。 */
+    public void releaseIngestionFiles(String progressId, List<Long> fileIds) {
+        if (!fileIds.isEmpty()) wakeMetadataWorker(groupAssembly.assembleIngestion(progressId, Set.copyOf(fileIds)));
+    }
+
+    private void wakeMetadataWorker(List<Long> released) {
+        if (released.isEmpty()) return;
+        try { events.publishEvent(new MetadataReady(released)); }
+        catch (RuntimeException ex) {
+            // 待办已经提交，通知失败时由数据库轮询重新发现。
+            log.warn("已放行的文件组等待轮询领取: fileCount={}", released.size(), ex);
+        }
+    }
+
+    private void notifyMetadataResult(List<Long> fileIds, Boolean succeeded) {
+        try { events.publishEvent(new MetadataProgress(fileIds, succeeded)); }
+        catch (RuntimeException ex) { log.debug("文件解析结果通知不可用: fileCount={}", fileIds.size(), ex); }
     }
 
     public void renewIngestionWaiting(String progressId) {
@@ -97,7 +106,7 @@ public class FileSpatialMetadataService {
     public void expireIngestionWaiting() {
         transactions.executeWithoutResult(status -> {
             List<Long> expired = spatialMapper.expireIngestionWaiting();
-            if (!expired.isEmpty()) events.publishEvent(new MetadataProgress(expired, false));
+            if (!expired.isEmpty()) notifyMetadataResult(expired, false);
         });
     }
 
@@ -108,7 +117,7 @@ public class FileSpatialMetadataService {
         if (group == null) return;
         List<GisFileMeta> members = fileGroups.members(group.getId());
         List<Long> memberIds = members.stream().map(GisFileMeta::getId).toList();
-        events.publishEvent(new MetadataProgress(memberIds, null));
+        notifyMetadataResult(memberIds, null);
         Consumer<ProgressStage> progress = metadataProgress(claim);
         Runnable heartbeat = leaseHeartbeat(claim);
         Runnable claimGuard = () -> {
@@ -150,14 +159,7 @@ public class FileSpatialMetadataService {
             for (var source : context.rasters()) {
                 heartbeat.run();
                 GisFileSpatialMetadata item = newMetadata(claim, source.key(), source.name());
-                // 单次拓扑运算可能长时间没有回调；在栅格提取期间独立续租，避免同一文件被重复领取。
-                var renewal = scheduler.scheduleWithFixedDelay(heartbeat, Instant.now().plusSeconds(30), Duration.ofSeconds(30));
-                try {
-                    rasterExtractor.extract(source.footprintPath(), item, Long.valueOf(1).equals(dataSet.getCategoryId()), heartbeat, progress);
-                } finally {
-                    renewal.cancel(false);
-                }
-                item.setBandCount(source.metadata().path("sourceDataset").path("bands").size());
+                rasterExtractor.extract(source.metadata(), item, Long.valueOf(1).equals(dataSet.getCategoryId()));
                 preserveSource(item, source.sourceCrs(), source.sourceExtent(), source.metadata(), group.getFormat());
                 metadata.add(item);
             }
@@ -174,8 +176,6 @@ public class FileSpatialMetadataService {
             if ("LEASE_LOST".equals(ex.code)) return;
             errorCode = ex.code; errorMessage = ex.getMessage();
         } catch (RasterSpatialMetadataExtractor.ExtractionException ex) {
-            errorCode = ex.code(); errorMessage = ex.getMessage();
-        } catch (RasterFootprintBuilder.FootprintException ex) {
             errorCode = ex.code(); errorMessage = ex.getMessage();
         } catch (Exception ex) {
             errorCode = "EXTRACTION_FAILED"; errorMessage = ex.getMessage();
@@ -196,9 +196,6 @@ public class FileSpatialMetadataService {
             }
             spatialMapper.deleteByFileId(fileId);
             for (GisFileSpatialMetadata item : extracted) spatialMapper.insert(item);
-            GisFileMeta point = extracted.isEmpty() ? null : spatialMapper.selectRepresentativePoint(fileId);
-            if (extracted.stream().anyMatch(item -> item.getGeographicExtent() != null) && point == null)
-                throw new IllegalStateException("空间元数据缺少代表点: " + fileId);
             if (extractedVector != null) {
                 vectorDataSetStyles.require(claim.getDataSetId(), true);
                 for (Long layerId : extractedVector.layerIds()) {
@@ -216,13 +213,13 @@ public class FileSpatialMetadataService {
                     .set(GisFileMeta::getMetadataErrorCode, code)
                     .set(GisFileMeta::getMetadataErrorMessage, abbreviate(message))
                     .set(GisFileMeta::getMetadataExtractedAt, LocalDateTime.now())
-                    .set(GisFileMeta::getRepresentativeLongitude, point == null ? null : point.getRepresentativeLongitude())
-                    .set(GisFileMeta::getRepresentativeLatitude, point == null ? null : point.getRepresentativeLatitude())
-                    .set(GisFileMeta::getRepresentativeLayerKey, point == null ? null : point.getRepresentativeLayerKey())
-                    .set(GisFileMeta::getRepresentativeExtentKind, point == null ? null : point.getRepresentativeExtentKind())
+                    .set(GisFileMeta::getRepresentativeLongitude, null)
+                    .set(GisFileMeta::getRepresentativeLatitude, null)
+                    .set(GisFileMeta::getRepresentativeLayerKey, null)
+                    .set(GisFileMeta::getRepresentativeExtentKind, null)
                     .set(GisFileMeta::getUpdateTime, LocalDateTime.now()));
             fileGroups.finishExtraction(group, result, code, message);
-            events.publishEvent(new MetadataProgress(memberIds, code == null));
+            notifyMetadataResult(memberIds, code == null);
         });
         progress.accept(code == null ? ProgressStage.determinate("COMMITTING", "文件组导入完成", 1, 1, ProgressUnit.OPERATION)
                 : ProgressStage.indeterminate("FAILED", message));
@@ -302,17 +299,12 @@ public class FileSpatialMetadataService {
                     .set(GisFileMeta::getUpdateTime, LocalDateTime.now()));
             List<Long> affected = group == null ? List.of(fileId)
                     : fileGroups.members(group.getId()).stream().map(GisFileMeta::getId).toList();
-            events.publishEvent(new MetadataProgress(affected, false));
+            notifyMetadataResult(affected, false);
         });
     }
     private Consumer<ProgressStage> metadataProgress(GisFileMeta claim) {
         return ProgressStage.throttled(work -> {
             try {
-                GisFileMeta current = fileMapper.selectById(claim.getId());
-                if (current == null || !Objects.equals(current.getMetadataVersion(), claim.getMetadataVersion())
-                        || !"RUNNING".equals(current.getMetadataStatus())
-                        || current.getMetadataLeaseExpiresAt() == null
-                        || !current.getMetadataLeaseExpiresAt().isAfter(LocalDateTime.now())) return;
                 events.publishEvent(new MetadataWork(claim.getId(), claim.getMetadataVersion(), work));
             } catch (RuntimeException ex) {
                 log.warn("文件解析进度通知失败: fileId={}, reason={}", claim.getId(), ex.getMessage());
@@ -360,15 +352,15 @@ public class FileSpatialMetadataService {
     }
 
     private void vector(Path path, GisFileSpatialMetadata metadata, Runnable heartbeat, Consumer<ProgressStage> progress) throws Exception {
-        VectorBounds bounds = new VectorBounds();
+        VectorDescription description = new VectorDescription();
         long totalBytes = Files.size(path);
-        progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "解析 GeoJSON 空间范围", 0, totalBytes, ProgressUnit.BYTE));
+        progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "检查 GeoJSON 结构和要素", 0, totalBytes, ProgressUnit.BYTE));
         try (JsonParser parser = GeoJsonFeatureReader.openImport(path)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) throw new MetadataException("INVALID_GEOJSON", "GeoJSON 根节点必须为对象");
-            readGeoJsonObject(parser, bounds, () -> {
+            readGeoJsonObject(parser, description, () -> {
                 heartbeat.run();
                 long offset = parser.currentLocation().getByteOffset();
-                if (offset >= 0) progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "解析 GeoJSON 空间范围",
+                if (offset >= 0) progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "检查 GeoJSON 结构和要素",
                         Math.min(offset, totalBytes - 1), totalBytes, ProgressUnit.BYTE));
             }, 0);
             if (parser.nextToken() != null) throw new MetadataException("INVALID_GEOJSON", "GeoJSON 根节点之后存在额外内容");
@@ -379,22 +371,16 @@ public class FileSpatialMetadataService {
         metadata.setSourceCrsWkt(CRS.decode("EPSG:4326", true).toWKT());
         metadata.setSourceUnit("degree");
         metadata.setSourceExtent("null");
-        if (!bounds.extent.isNull()) {
-            metadata.setSourceExtent(objectMapper.writeValueAsString(Map.of(
-                    "lowerCorner", new double[]{bounds.extent.getMinX(), bounds.extent.getMinY()},
-                    "upperCorner", new double[]{bounds.extent.getMaxX(), bounds.extent.getMaxY()})));
-            metadata.setGeographicExtent(new WKTWriter().write(GEOMETRIES.toGeometry(bounds.extent)));
-        }
         Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put("featureCount", bounds.features);
-        extra.put("geometryTypes", bounds.types);
-        if (bounds.declaredCrs != null) extra.put("declaredCrs", bounds.declaredCrs);
+        extra.put("featureCount", description.features);
+        extra.put("geometryTypes", description.types);
+        if (description.declaredCrs != null) extra.put("declaredCrs", description.declaredCrs);
         metadata.setExtraMetadata(objectMapper.writeValueAsString(extra));
-        progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "GeoJSON 空间范围解析完成", totalBytes, totalBytes, ProgressUnit.BYTE));
+        progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "GeoJSON 结构和要素检查完成", totalBytes, totalBytes, ProgressUnit.BYTE));
     }
 
     /** 流式读取几何坐标，跳过属性，不把整个大型 GeoJSON 加载进内存。 */
-    private void readGeoJsonObject(JsonParser parser, VectorBounds bounds, Runnable heartbeat, int depth) throws Exception {
+    private void readGeoJsonObject(JsonParser parser, VectorDescription description, Runnable heartbeat, int depth) throws Exception {
         if (depth > 64) throw new MetadataException("INVALID_GEOJSON", "GeoJSON 嵌套层级过深");
         heartbeat.run();
         String type = null;
@@ -410,8 +396,8 @@ public class FileSpatialMetadataService {
                 }
                 case "crs" -> {
                     try {
-                        if (depth == 0 && bounds.declaredCrs != null) throw new IllegalArgumentException("文件顶层 crs 不能重复");
-                        bounds.declaredCrs = geoJsonReader.readSourceCrs(parser, depth);
+                        if (depth == 0 && description.declaredCrs != null) throw new IllegalArgumentException("文件顶层 crs 不能重复");
+                        description.declaredCrs = geoJsonReader.readSourceCrs(parser, depth);
                     } catch (IllegalArgumentException ex) {
                         throw new MetadataException("UNSUPPORTED_CRS", ex.getMessage());
                     }
@@ -421,18 +407,18 @@ public class FileSpatialMetadataService {
                     if (value != JsonToken.START_ARRAY) throw new MetadataException("INVALID_GEOJSON", name + " 必须为数组");
                     while (parser.nextToken() != JsonToken.END_ARRAY) {
                         if (parser.currentToken() != JsonToken.START_OBJECT) throw new MetadataException("INVALID_GEOJSON", "GeoJSON 数组成员必须为对象");
-                        readGeoJsonObject(parser, bounds, heartbeat, depth + 1);
+                        readGeoJsonObject(parser, description, heartbeat, depth + 1);
                     }
                 }
                 case "geometry" -> {
                     members.add(name);
-                    if (value == JsonToken.START_OBJECT) readGeoJsonObject(parser, bounds, heartbeat, depth + 1);
+                    if (value == JsonToken.START_OBJECT) readGeoJsonObject(parser, description, heartbeat, depth + 1);
                     else if (value != JsonToken.VALUE_NULL) throw new MetadataException("INVALID_GEOJSON", "geometry 必须为对象或 null");
                 }
                 case "coordinates" -> {
                     members.add(name);
                     if (value != JsonToken.START_ARRAY) throw new MetadataException("INVALID_GEOJSON", "coordinates 必须为数组");
-                    readCoordinates(parser, bounds.extent, heartbeat, 0);
+                    validateCoordinates(parser, heartbeat, 0);
                 }
                 default -> parser.skipChildren();
             }
@@ -440,10 +426,10 @@ public class FileSpatialMetadataService {
         if (type == null) throw new MetadataException("INVALID_GEOJSON", "GeoJSON 缺少 type");
         switch (type) {
             case "FeatureCollection" -> requireMember(members, "features");
-            case "Feature" -> { requireMember(members, "geometry"); bounds.features++; }
-            case "GeometryCollection" -> { requireMember(members, "geometries"); bounds.types.add(type); }
+            case "Feature" -> { requireMember(members, "geometry"); description.features++; }
+            case "GeometryCollection" -> { requireMember(members, "geometries"); description.types.add(type); }
             case "Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon" -> {
-                requireMember(members, "coordinates"); bounds.types.add(type);
+                requireMember(members, "coordinates"); description.types.add(type);
             }
             default -> throw new MetadataException("INVALID_GEOJSON", "未知 GeoJSON 类型: " + type);
         }
@@ -453,7 +439,7 @@ public class FileSpatialMetadataService {
         if (members.size() != 1 || !members.contains(member)) throw new MetadataException("INVALID_GEOJSON", "GeoJSON 几何成员与 type 不匹配");
     }
 
-    private void readCoordinates(JsonParser parser, Envelope extent, Runnable heartbeat, int depth) throws Exception {
+    private void validateCoordinates(JsonParser parser, Runnable heartbeat, int depth) throws Exception {
         if (depth > 8) throw new MetadataException("INVALID_GEOJSON", "坐标数组嵌套过深");
         heartbeat.run();
         int count = 0;
@@ -464,7 +450,7 @@ public class FileSpatialMetadataService {
             if (parser.currentToken() == JsonToken.START_ARRAY) {
                 if (count > 0) throw new MetadataException("INVALID_GEOJSON", "坐标数组结构不一致");
                 nested = true;
-                readCoordinates(parser, extent, heartbeat, depth + 1);
+                validateCoordinates(parser, heartbeat, depth + 1);
             } else if (parser.currentToken() != null && parser.currentToken().isNumeric() && !nested) {
                 double coordinate = parser.getDoubleValue();
                 if (!Double.isFinite(coordinate)) throw new MetadataException("INVALID_GEOJSON", "坐标必须为有限数值");
@@ -477,15 +463,13 @@ public class FileSpatialMetadataService {
         if (count < 2 || longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {
             throw new MetadataException("INVALID_GEOJSON", "GeoJSON 坐标必须为合法的经度/纬度");
         }
-        extent.expandToInclude(longitude, latitude);
     }
 
     private String abbreviate(String message) {
         return message == null ? null : message.substring(0, Math.min(message.length(), 1000));
     }
 
-    private static final class VectorBounds {
-        private final Envelope extent = new Envelope();
+    private static final class VectorDescription {
         private final Set<String> types = new TreeSet<>();
         private long features;
         private String declaredCrs;

@@ -31,14 +31,6 @@ public class GisProcessingProperties {
     private int dataSetMaxInputGroups = 10000;
     @Positive
     private int imageryOverviewMinSize = 512;
-    // 有效像元边界超过预算时自动聚合像元，生成轮廓时仍遵守同一预算。
-    @Min(4)
-    private int metadataMaxBoundarySegments = 1_000_000;
-    @Min(8)
-    private int metadataMaxCoordinates = 2_000_000;
-    @Min(1)
-    @Max(16_777_216)
-    private int metadataMaxWindowPixels = 262_144;
     @Min(0)
     @Max(9)
     private int archiveCompressionLevel = 1;

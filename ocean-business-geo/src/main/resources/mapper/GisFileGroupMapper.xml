@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.ocean.admin.gis.mapper.GisFileGroupMapper">
+    <select id="selectForPreview" resultType="org.ocean.admin.gis.entity.GisFileGroup">
+        SELECT g.*, d.category_id AS data_set_category_id
+        FROM ocean_gis.gis_file_group g
+        JOIN ocean_gis.gis_data_set d ON d.id = g.data_set_id AND d.deleted = 0
+        WHERE g.id = #{id} AND g.deleted = 0
+    </select>
     <select id="lock" resultType="org.ocean.admin.gis.entity.GisFileGroup">
         SELECT * FROM ocean_gis.gis_file_group WHERE id=#{id} AND deleted=0 FOR UPDATE
     </select>

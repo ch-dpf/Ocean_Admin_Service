@@ -1,49 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.ocean.admin.gis.mapper.GisFileSpatialMetadataMapper">
-    <!-- 先选最高维度，再按实际面积/长度选主要分块；相同值按图层键和分块序号固定选择。 -->
-    <select id="selectRepresentativePoint" resultType="org.ocean.admin.gis.entity.GisFileMeta">
-        SELECT COALESCE((chosen.valid_pixel->>0)::double precision, ST_X(chosen.point)) AS representative_longitude,
-               COALESCE((chosen.valid_pixel->>1)::double precision, ST_Y(chosen.point)) AS representative_latitude,
-               chosen.layer_key AS representative_layer_key,
-               chosen.extent_kind AS representative_extent_kind
-        FROM (
-            SELECT sm.layer_key, sm.extent_kind, sm.extra_metadata->'validPixelPoint' AS valid_pixel,
-                   CASE WHEN ST_Dimension(part.geom) = 1
-                        THEN ST_LineInterpolatePoint(part.geom, 0.5)
-                        ELSE ST_PointOnSurface(part.geom)
-                   END AS point
-            FROM ocean_gis.gis_file_spatial_metadata sm
-            CROSS JOIN LATERAL ST_Dump(sm.geographic_extent) AS part
-            WHERE sm.file_meta_id = #{id} AND NOT ST_IsEmpty(part.geom)
-            ORDER BY ST_Dimension(part.geom) DESC,
-                     CASE ST_Dimension(part.geom)
-                         WHEN 2 THEN
-                             CASE WHEN ST_XMax(Box3D(part.geom)) - ST_XMin(Box3D(part.geom)) &gt;= 180
-                                        OR ST_YMax(Box3D(part.geom)) - ST_YMin(Box3D(part.geom)) &gt;= 180
-                                  <!-- 大范围轮廓按经纬网分成八个区域后累计椭球面积，避免对跖边及全球面退化。
-                                       分区只用于计量，代表点仍从原始分块选取。 -->
-                                  THEN (
-                                      SELECT SUM(ST_Area(ST_CollectionExtract(ST_Intersection(
-                                          part.geom, ST_MakeEnvelope(lon, lat, lon + 90, lat + 90, 4326)
-                                      ), 3)::geography))
-                                      FROM generate_series(-180, 90, 90) AS longitude(lon)
-                                      CROSS JOIN generate_series(-90, 0, 90) AS latitude(lat)
-                                  )
-                                  ELSE ST_Area(part.geom::geography)
-                             END
-                         WHEN 1 THEN
-                             CASE WHEN ST_XMax(Box3D(part.geom)) - ST_XMin(Box3D(part.geom)) &gt;= 180
-                                        OR ST_YMax(Box3D(part.geom)) - ST_YMin(Box3D(part.geom)) &gt;= 180
-                                  THEN ST_Length(ST_Segmentize(part.geom, 90)::geography)
-                                  ELSE ST_Length(part.geom::geography)
-                             END
-                         ELSE 0
-                     END DESC,
-                     sm.layer_key COLLATE "C", part.path
-            LIMIT 1
-        ) chosen
-    </select>
     <select id="selectDataSetFootprints" resultType="org.ocean.admin.gis.vo.GisDataSetVO$FootprintRow">
         WITH layers AS MATERIALIZED (
             SELECT fm.data_set_id, fm.id AS file_id, sm.id AS layer_id, sm.data_kind,
@@ -182,12 +139,12 @@
     <insert id="insert">
         INSERT INTO ocean_gis.gis_file_spatial_metadata
         (id, file_meta_id, layer_key, layer_name, data_kind, source_crs_code, source_crs_wkt,
-         source_unit, source_extent, geographic_extent, extent_kind, raster_width, raster_height,
+         source_unit, source_extent, extent_kind, raster_width, raster_height,
          band_count, resolution_x, resolution_y, resolution_unit, tile_matrix_set_id,
          tile_width, tile_height, recommended_max_zoom, calculation_details, extra_metadata)
         VALUES (#{item.id}, #{item.fileMetaId}, #{item.layerKey}, #{item.layerName}, #{item.dataKind},
          #{item.sourceCrsCode}, #{item.sourceCrsWkt}, #{item.sourceUnit}, CAST(#{item.sourceExtent} AS jsonb),
-         ST_GeomFromText(#{item.geographicExtent}, 4326), #{item.extentKind}, #{item.rasterWidth},
+          #{item.extentKind}, #{item.rasterWidth},
          #{item.rasterHeight}, #{item.bandCount}, #{item.resolutionX}, #{item.resolutionY},
          #{item.resolutionUnit}, #{item.tileMatrixSetId}, #{item.tileWidth}, #{item.tileHeight},
          #{item.recommendedMaxZoom}, CAST(#{item.calculationDetails} AS jsonb), CAST(#{item.extraMetadata} AS jsonb))
@@ -196,18 +153,18 @@
         SELECT sm.id, sm.file_meta_id, sm.layer_key, sm.layer_name, sm.data_kind,
                sm.source_crs_code, sm.source_crs_wkt, sm.source_unit,
                sm.source_extent::text AS source_extent,
-               <choose>
-                   <when test="includeGeometry">ST_AsText(sm.geographic_extent)</when>
-                   <otherwise>NULL</otherwise>
-               </choose> AS geographic_extent, sm.extent_kind,
                sm.raster_width, sm.raster_height, sm.band_count, sm.resolution_x, sm.resolution_y,
                sm.resolution_unit, sm.tile_matrix_set_id, sm.tile_width, sm.tile_height,
                sm.recommended_max_zoom, sm.calculation_details::text AS calculation_details,
-               sm.extra_metadata::text AS extra_metadata,
-               ST_XMin(Box3D(sm.geographic_extent)) AS west,
-               ST_YMin(Box3D(sm.geographic_extent)) AS south,
-               ST_XMax(Box3D(sm.geographic_extent)) AS east,
-               ST_YMax(Box3D(sm.geographic_extent)) AS north
+               sm.extra_metadata::text AS extra_metadata
+               <if test="includeGeometry">
+                   , ST_AsText(sm.geographic_extent) AS geographic_extent
+                   , CASE WHEN sm.geographic_extent IS NOT NULL THEN sm.extent_kind END AS extent_kind
+                   , ST_XMin(Box3D(sm.geographic_extent)) AS west
+                   , ST_YMin(Box3D(sm.geographic_extent)) AS south
+                   , ST_XMax(Box3D(sm.geographic_extent)) AS east
+                   , ST_YMax(Box3D(sm.geographic_extent)) AS north
+               </if>
         FROM ocean_gis.gis_file_spatial_metadata sm
         JOIN ocean_gis.gis_file_meta fm ON fm.id = sm.file_meta_id AND fm.metadata_status = 'COMPLETED'
         WHERE sm.file_meta_id IN

@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.ocean.admin.gis.entity.GisDataSet;
 import org.ocean.admin.gis.entity.GisFileMeta;
+import org.ocean.admin.gis.config.TaskExecutionConfig.IngestionCapacity;
 import org.ocean.admin.gis.mapper.GisDataSetMapper;
 import org.ocean.admin.gis.mapper.GisFileMetaMapper;
 import org.ocean.admin.gis.util.FileUploadUtil;
@@ -26,6 +27,9 @@ import java.nio.file.FileVisitOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -62,6 +66,7 @@ public class WorkspaceImportService {
     private final GisProcessingProperties processingProperties;
     private final TransactionTemplate transactions;
     private final FileFormatService formats;
+    private final IngestionCapacity capacity;
 
     private static final String WORKSPACE_TASK_TYPE = "GIS_WORKSPACE_IMPORT";
     private static final long WORKSPACE_PUSH_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
@@ -69,8 +74,11 @@ public class WorkspaceImportService {
     private final Semaphore workspaceSlots = new Semaphore(100);
     private final RealtimeProgressService progressService;
 
-    @Resource(name = "taskExecutor")
+    @Resource(name = "workspaceImportExecutor")
     private Executor workspaceExecutor;
+
+    @Resource(name = "workspaceFileExecutor")
+    private Executor workspaceFileExecutor;
 
     /** 查询配置的工作区根路径，供接入界面说明相对路径的起点。 */
     public GisFileMetaVO.WorkspaceInfo workspaceInfo(String workspaceCode) {
@@ -111,18 +119,12 @@ public class WorkspaceImportService {
         String progressId = TaskNoGenerator.generateWorkspaceImportTaskNo();
         WorkspaceRun run = new WorkspaceRun(progressId, dataSet, request, kind, operatorId);
         workspaceRuns.put(progressId, run);
+        observe(run, () -> progressService.startIngestion(progressId, WORKSPACE_TASK_TYPE,
+                "工作区接入：" + dataSet.getDataSetName(), dataSetId, 0, null));
         try {
-            run.progressHandle = progressService.create(progressId, null, "工作区接入：" + dataSet.getDataSetName(),
-                    0, WORKSPACE_TASK_TYPE, ProgressUnit.FILE,
-                    new ProgressSnapshot.Resource("DATA_SET", dataSetId.toString(), "/api/gis/dataSet/" + dataSetId));
             workspaceExecutor.execute(() -> executeWorkspaceImport(run));
         } catch (RuntimeException ex) {
-            synchronized (run) {
-                run.error = "工作区接入任务未能启动";
-                run.scanComplete = true;
-                finishWorkspaceImport(run);
-            }
-            workspaceRuns.remove(progressId, run);
+            finishWorkspaceImport(run, "工作区接入任务未能启动");
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE, "工作区接入队列已满，请稍后重试");
         }
@@ -131,27 +133,33 @@ public class WorkspaceImportService {
     }
 
     private void executeWorkspaceImport(WorkspaceRun run) {
+        WorkspaceInventory inventory = new WorkspaceInventory();
         try {
             reportWorkspaceProgress(run, true);
-            Path entry = workspaceResolver.resolve(run.request.workspaceCode(), run.request.relativePath());
-            if (Files.isDirectory(entry) != "DIRECTORY".equals(run.entryType))
-                throw new IllegalArgumentException("工作区入口类型已变化，请重新提交");
-            if ("DIRECTORY".equals(run.entryType)) scanWorkspace(entry, run);
-            else {
-                countWorkspaceEntry(run);
-                registerWorkspaceCandidate(run, entry);
+            try {
+                Path entry = workspaceResolver.resolve(run.request.workspaceCode(), run.request.relativePath());
+                if (Files.isDirectory(entry) != "DIRECTORY".equals(run.entryType))
+                    throw new IllegalArgumentException("工作区入口类型已变化，请重新提交");
+                if ("DIRECTORY".equals(run.entryType)) scanWorkspace(entry, run, inventory);
+                else {
+                    countWorkspaceEntry(run);
+                    addWorkspaceCandidate(run, inventory, entry, workspaceResolver.fileAttributes(entry));
+                }
+            } catch (RuntimeException ex) {
+                inventory.complete = false;
+                recordWorkspaceFailure(run, ex);
             }
-        } catch (RuntimeException ex) {
             synchronized (run) {
-                run.error = ex instanceof IllegalArgumentException || ex instanceof IllegalStateException
-                        ? ex.getMessage() : "工作区扫描登记失败";
-                run.registrationFailed++;
-                run.lastError = run.error;
+                run.inventoryFinished = true;
+                if (inventory.complete) run.inventoryBytes = run.discoveredBytes;
+                reportWorkspaceProgress(run, true);
             }
-            log.warn("工作区接入停止: progressId={}, dataSetId={}", run.id, run.dataSet.getId(), ex);
+            registerWorkspaceCandidates(run, inventory);
+        } catch (RuntimeException ex) {
+            recordWorkspaceFailure(run, ex);
         } finally {
             synchronized (run) {
-                run.scanComplete = true;
+                run.registrationComplete = true;
                 if (run.registered == 0 && run.duplicates == 0 && run.unsupported == 0
                         && run.registrationFailed == 0 && run.error == null) {
                     run.error = "未发现该数据集分类可接入的文件";
@@ -164,29 +172,106 @@ public class WorkspaceImportService {
         }
     }
 
+    private void recordWorkspaceFailure(WorkspaceRun run, RuntimeException error) {
+        synchronized (run) {
+            run.error = error instanceof IllegalArgumentException || error instanceof IllegalStateException
+                    ? error.getMessage() : "工作区扫描登记失败";
+            run.registrationFailed++;
+            run.lastError = run.error;
+        }
+        log.warn("工作区接入部分失败: progressId={}, dataSetId={}", run.id, run.dataSet.getId(), error);
+    }
+
     private void countWorkspaceEntry(WorkspaceRun run) {
         synchronized (run) {
             if (++run.scanned > processingProperties.getWorkspaceMaxScanEntries())
-                throw new IllegalArgumentException("扫描条目超过工作区接入上限，已登记文件保留，请缩小目录范围");
+                throw new IllegalArgumentException("扫描条目超过工作区接入上限，仅登记已扫描的文件，请缩小目录范围");
             reportWorkspaceProgress(run, false);
         }
     }
 
-    private void registerWorkspaceCandidate(WorkspaceRun run, Path path) {
-        String relative = workspaceResolver.normalizeRelative(path, run.request.workspaceCode());
-        synchronized (run) { run.currentPath = relative; }
-        GisFileMetaVO.WorkspaceItem item;
-        try {
-            item = transactions.execute(status -> registerWorkspaceFile(run.dataSet, run.request, relative, run.operatorId, run.id));
-        } catch (RuntimeException ex) {
-            workspaceRegistrationFailed(run, "文件登记失败：" + relative);
-            log.warn("工作区文件登记失败: progressId={}, relativePath={}", run.id, relative, ex);
-            return;
-        }
+    private void addWorkspaceCandidate(WorkspaceRun run, WorkspaceInventory inventory,
+                                       Path path, BasicFileAttributes discovered) {
+        long index;
         synchronized (run) {
-            if ("DUPLICATE".equals(item.status())) run.duplicates++;
-            else {
+            run.discoveredBytes = Math.addExact(run.discoveredBytes, discovered.size());
+            index = run.scanned;
+            reportWorkspaceProgress(run, false);
+        }
+        inventory.candidates.computeIfAbsent(path.getParent(), ignored -> new ArrayList<>())
+                .add(new WorkspaceCandidate(path, discovered, index));
+    }
+
+    private void registerWorkspaceCandidates(WorkspaceRun run, WorkspaceInventory inventory) {
+        try (var workers = new FileGroupAssemblyService.InputQueue<WorkspaceResult>(workspaceFileExecutor,
+                capacity, result -> applyWorkspaceResult(run, result))) {
+            for (Path directory : inventory.closedDirectories) {
+                List<WorkspaceCandidate> candidates = inventory.candidates.remove(directory);
+                if (candidates == null) continue;
+                for (WorkspaceCandidate candidate : candidates) {
+                    workers.submit(() -> registerWorkspaceCandidate(run, candidate));
+                }
+                workers.drain();
+                List<Long> ids = run.directoryFiles.remove(directory);
+                if (!run.incompleteDirectories.contains(directory) && ids != null && !ids.isEmpty()) {
+                    try { spatialMetadataService.releaseIngestionFiles(run.id, ids); }
+                    catch (RuntimeException ex) {
+                        log.warn("工作区文件组提前放行失败，批次收口时重试: progressId={}", run.id, ex);
+                    }
+                }
+            }
+            for (List<WorkspaceCandidate> candidates : inventory.candidates.values()) {
+                for (WorkspaceCandidate candidate : candidates) {
+                    workers.submit(() -> registerWorkspaceCandidate(run, candidate));
+                }
+            }
+        }
+    }
+
+    private WorkspaceResult registerWorkspaceCandidate(WorkspaceRun run, WorkspaceCandidate candidate) {
+        Path path = candidate.path();
+        BasicFileAttributes discovered = candidate.attributes();
+        String name = path.getFileName().toString();
+        String key = "workspace:" + candidate.index();
+        observe(run, () -> progressService.reportIngestionFile(run.id, key, name,
+                ProgressStage.indeterminate("REGISTERING", "正在登记")));
+        try {
+            String code = run.request.workspaceCode().toUpperCase(Locale.ROOT);
+            String relative = workspaceResolver.normalizeRelative(path, code);
+            long started = System.nanoTime();
+            Path resolved = workspaceResolver.resolve(code, relative);
+            BasicFileAttributes attributes = workspaceResolver.fileAttributes(resolved);
+            capacity.recordStorageLatency(System.nanoTime() - started);
+            if (!path.equals(resolved) || attributes.size() != discovered.size()
+                    || !attributes.lastModifiedTime().equals(discovered.lastModifiedTime())
+                    || !Objects.equals(attributes.fileKey(), discovered.fileKey()))
+                throw new IllegalArgumentException("文件在扫描后已变化");
+            if (relative.length() > 1000 || name.length() > 255)
+                throw new IllegalArgumentException("文件路径或名称过长");
+            var item = transactions.execute(status -> registerWorkspaceFile(run, code, relative, name, attributes));
+            return new WorkspaceResult(path.getParent(), discovered.size(), item, null);
+        } catch (RuntimeException ex) {
+            log.warn("工作区文件登记失败: progressId={}, fileName={}", run.id, name, ex);
+            return new WorkspaceResult(path.getParent(), discovered.size(), null, "文件登记失败：" + name);
+        } finally {
+            observe(run, () -> progressService.reportIngestionFile(run.id, key, name, null));
+        }
+    }
+
+    private void applyWorkspaceResult(WorkspaceRun run, WorkspaceResult result) {
+        synchronized (run) {
+            if (result.error() != null) {
+                run.registrationFailed++;
+                run.failedBytes += result.bytes();
+                run.lastError = result.error();
+                run.incompleteDirectories.add(result.directory());
+            } else if ("DUPLICATE".equals(result.item().status())) {
+                run.duplicates++;
+                run.skippedBytes += result.bytes();
+            } else {
                 run.registered++;
+                run.registeredBytes += result.bytes();
+                run.directoryFiles.computeIfAbsent(result.directory(), ignored -> new ArrayList<>()).add(result.item().fileMetaId());
             }
             reportWorkspaceProgress(run, false);
         }
@@ -194,14 +279,8 @@ public class WorkspaceImportService {
 
     private void releaseWorkspaceMetadata(WorkspaceRun run) {
         try {
-            if (!run.metadataReleased) {
-                spatialMetadataService.releaseIngestion(run.id);
-                run.metadataReleased = true;
-            }
-            progressService.refreshIngestion(run.id);
-            synchronized (run) {
-                finishWorkspaceImport(run);
-            }
+            spatialMetadataService.releaseIngestion(run.id);
+            finishWorkspaceImport(run, run.error);
         } catch (RuntimeException ex) {
             log.warn("工作区解析放行失败: progressId={}", run.id, ex);
         } finally {
@@ -221,19 +300,23 @@ public class WorkspaceImportService {
 
     private void reportWorkspaceProgress(WorkspaceRun run, boolean force) {
         synchronized (run) {
-            if (run.completedAt != null || run.progressHandle == null) return;
+            if (run.completed) return;
             run.progressDirty = true;
             long now = System.nanoTime();
             if (!force && now - run.lastPush < WORKSPACE_PUSH_INTERVAL_NANOS) return;
             run.lastPush = now;
             String message = "已扫描" + run.scanned + "项，登记" + run.registered + "个，重复"
                     + run.duplicates + "个，不支持" + run.unsupported + "个，登记失败" + run.registrationFailed + "个";
-            if (run.currentPath != null) message += "；当前：" + run.currentPath;
             if (run.lastError != null) message += "；" + run.lastError;
-            var stage = !run.scanComplete
-                    ? ProgressStage.counting("SCANNING", message, run.scanned,
-                            ProgressUnit.ENTRY)
-                    : ProgressStage.indeterminate("VERIFYING_SOURCES", "扫描登记结束，正在核对输入文件");
+            ProgressStage stage;
+            if (!run.inventoryFinished) {
+                stage = ProgressStage.counting("SCANNING", message, run.scanned, ProgressUnit.ENTRY);
+            } else if (!run.registrationComplete) {
+                stage = ProgressStage.indeterminate("REGISTERING", "正在登记已扫描文件。" + message);
+            } else {
+                stage = ProgressStage.indeterminate("INGESTING", "扫描登记结束，正在核对文件组");
+            }
+            Long totalBytes = run.inventoryBytes;
             List<ProgressUpdate> updates = new ArrayList<>();
             updates.add(ProgressUpdate.summaryChanged(new org.ocean.admin.gis.progress.ProgressSummary(
                     run.registered + run.registrationFailed + run.duplicates + run.unsupported,
@@ -244,45 +327,61 @@ public class WorkspaceImportService {
             updates.add(ProgressUpdate.metric("DUPLICATE_FILES", "重复跳过", run.duplicates, null, ProgressUnit.FILE));
             updates.add(ProgressUpdate.metric("UNSUPPORTED_FILES", "格式不支持", run.unsupported, null, ProgressUnit.FILE));
             updates.add(ProgressUpdate.metric("REGISTRATION_FAILED", "登记失败", run.registrationFailed, null, ProgressUnit.FILE));
+            updates.add(ProgressUpdate.metric("DISCOVERED_BYTES", "已发现文件字节", run.discoveredBytes, totalBytes, ProgressUnit.BYTE));
+            updates.add(ProgressUpdate.metric("REGISTERED_BYTES", "已登记文件字节", run.registeredBytes, totalBytes, ProgressUnit.BYTE));
+            updates.add(ProgressUpdate.metric("SKIPPED_BYTES", "已跳过文件字节", run.skippedBytes, totalBytes, ProgressUnit.BYTE));
+            updates.add(ProgressUpdate.metric("INPUT_FAILED_BYTES", "登记失败文件字节", run.failedBytes, totalBytes, ProgressUnit.BYTE));
             updates.add(ProgressUpdate.stageChanged(stage));
-            updates.add(ProgressUpdate.overallProgressChanged(null));
-            progressService.update(run.progressHandle, updates.toArray(ProgressUpdate[]::new));
+            observe(run, () -> progressService.updateIngestion(run.id, updates.toArray(ProgressUpdate[]::new)));
             run.progressDirty = false;
         }
     }
 
     /** 扫描执行结束即可释放扫描槽；解析结果由统一进度服务跨实例汇总。 */
-    private void finishWorkspaceImport(WorkspaceRun run) {
-        if (run.completedAt != null) return;
-        run.completedAt = LocalDateTime.now();
+    private void finishWorkspaceImport(WorkspaceRun run, String error) {
+        synchronized (run) {
+            if (run.completed) return;
+            run.completed = true;
+        }
         workspaceRuns.remove(run.id, run);
         workspaceSlots.release();
-        if (run.progressHandle != null && !run.metadataReleased)
-            progressService.finish(run.progressHandle, TaskStatus.FAILED, run.error == null ? "工作区接入中断" : run.error);
+        observe(run, () -> progressService.sealIngestion(run.id, error));
+    }
+
+    private void observe(WorkspaceRun run, Runnable update) {
+        try { update.run(); }
+        catch (RuntimeException ex) { log.debug("工作区进度更新不可用: progressId={}", run.id, ex); }
     }
 
     /** 节流窗口内的最后一次变化也会发送，避免只有少量慢文件时中间计数长期不更新。 */
     @Scheduled(fixedDelay = 500)
     public void flushWorkspaceProgress() {
         for (WorkspaceRun run : workspaceRuns.values()) {
+            boolean renew = false;
+            boolean retry = false;
             synchronized (run) {
-                if (run.completedAt != null) continue;
+                if (run.completed) continue;
                 long now = System.nanoTime();
                 if (now - run.waitRenewedAt >= TimeUnit.SECONDS.toNanos(30)) {
                     run.waitRenewedAt = now;
-                    try {
-                        // 大文件校验可能持续超过等待租约；续租不能等待校验线程释放锁。
-                        if (!run.scanComplete || (run.releasing && !run.metadataReleased))
-                            spatialMetadataService.renewIngestionWaiting(run.id);
-                        if (run.scanComplete && !run.releasing) {
-                            workspaceExecutor.execute(() -> releaseWorkspaceMetadata(run));
-                            run.releasing = true;
-                        }
-                    } catch (RuntimeException ex) {
-                        log.warn("工作区接入续租或放行重试失败: progressId={}", run.id, ex);
+                    renew = true;
+                    if (run.registrationComplete && !run.releasing) {
+                        run.releasing = true;
+                        retry = true;
                     }
                 }
                 if (run.progressDirty) reportWorkspaceProgress(run, false);
+            }
+            if (renew) {
+                try { spatialMetadataService.renewIngestionWaiting(run.id); }
+                catch (RuntimeException ex) { log.warn("工作区接入续租失败: progressId={}", run.id, ex); }
+            }
+            if (retry) {
+                try { workspaceExecutor.execute(() -> releaseWorkspaceMetadata(run)); }
+                catch (RuntimeException ex) {
+                    synchronized (run) { run.releasing = false; }
+                    log.warn("工作区接入放行重试失败: progressId={}", run.id, ex);
+                }
             }
         }
     }
@@ -294,23 +393,36 @@ public class WorkspaceImportService {
         final GisFileMetaVO.WorkspaceRequest request;
         final String entryType;
         final Long operatorId;
+        final Map<Path, List<Long>> directoryFiles = new HashMap<>();
+        final Set<Path> incompleteDirectories = new HashSet<>();
         long scanned, registered, duplicates, unsupported, registrationFailed, lastPush;
-        boolean scanComplete;
+        long discoveredBytes, registeredBytes, skippedBytes, failedBytes;
+        Long inventoryBytes;
+        boolean inventoryFinished;
+        boolean registrationComplete;
         boolean releasing;
-        volatile boolean metadataReleased;
         long waitRenewedAt = System.nanoTime();
-        volatile boolean progressDirty;
-        String currentPath, lastError, error;
-        volatile LocalDateTime completedAt;
-        ProgressSnapshot.Handle progressHandle;
+        boolean progressDirty;
+        String lastError, error;
+        boolean completed;
 
         WorkspaceRun(String id, GisDataSet dataSet, GisFileMetaVO.WorkspaceRequest request, String entryType, Long operatorId) {
             this.id = id; this.dataSet = dataSet; this.request = request; this.entryType = entryType; this.operatorId = operatorId;
         }
     }
 
-    /** 边遍历边登记，不收集目录路径或文件清单，文件结果通过进度标识回报。 */
-    private void scanWorkspace(Path entry, WorkspaceRun run) {
+    private record WorkspaceResult(Path directory, long bytes, GisFileMetaVO.WorkspaceItem item, String error) { }
+
+    private record WorkspaceCandidate(Path path, BasicFileAttributes attributes, long index) { }
+
+    /** 文件清单受扫描条目上限约束，随后登记复用此处获得的文件属性。 */
+    private static final class WorkspaceInventory {
+        final Map<Path, List<WorkspaceCandidate>> candidates = new LinkedHashMap<>();
+        final List<Path> closedDirectories = new ArrayList<>();
+        boolean complete = true;
+    }
+
+    private void scanWorkspace(Path entry, WorkspaceRun run, WorkspaceInventory inventory) {
         try {
             Files.walkFileTree(entry, Set.<FileVisitOption>of(),
                     Boolean.TRUE.equals(run.request.includeSubdirectories()) ? Integer.MAX_VALUE : 1,
@@ -322,6 +434,8 @@ public class WorkspaceImportService {
                                         workspaceResolver.normalizeRelative(directory, run.request.workspaceCode()));
                                 return FileVisitResult.CONTINUE;
                             } catch (IllegalArgumentException ex) {
+                                inventory.complete = false;
+                                run.incompleteDirectories.add(directory.getParent());
                                 workspaceRegistrationFailed(run, "目录不在受控范围或不可读");
                                 return FileVisitResult.SKIP_SUBTREE;
                             }
@@ -334,22 +448,38 @@ public class WorkspaceImportService {
                             if (reason != null) {
                                 synchronized (run) {
                                     run.unsupported++;
+                                    if (attributes.isRegularFile()) {
+                                        run.discoveredBytes = Math.addExact(run.discoveredBytes, attributes.size());
+                                        run.skippedBytes += attributes.size();
+                                    }
                                     run.lastError = reason;
                                     reportWorkspaceProgress(run, false);
                                 }
-                            } else if (attributes.isRegularFile()) registerWorkspaceCandidate(run, file);
-                            else workspaceRegistrationFailed(run, "禁止接入链接或特殊文件");
+                            } else if (attributes.isRegularFile()) {
+                                addWorkspaceCandidate(run, inventory, file, attributes);
+                            } else {
+                                run.incompleteDirectories.add(file.getParent());
+                                workspaceRegistrationFailed(run, "禁止接入链接或特殊文件");
+                            }
                             return FileVisitResult.CONTINUE;
                         }
 
                         @Override public FileVisitResult visitFileFailed(Path file, IOException error) {
                             countWorkspaceEntry(run);
+                            inventory.complete = false;
+                            run.incompleteDirectories.add(file.getParent());
                             workspaceRegistrationFailed(run, "无法扫描文件或目录");
                             return FileVisitResult.CONTINUE;
                         }
 
                         @Override public FileVisitResult postVisitDirectory(Path directory, IOException error) {
-                            if (error != null) workspaceRegistrationFailed(run, "目录未能完整扫描");
+                            if (error != null) {
+                                inventory.complete = false;
+                                workspaceRegistrationFailed(run, "目录未能完整扫描");
+                            } else if (!entry.equals(directory) && !run.incompleteDirectories.contains(directory)
+                                    && inventory.candidates.containsKey(directory)) {
+                                inventory.closedDirectories.add(directory);
+                            }
                             return FileVisitResult.CONTINUE;
                         }
                     });
@@ -358,41 +488,33 @@ public class WorkspaceImportService {
         }
     }
 
-    private GisFileMetaVO.WorkspaceItem registerWorkspaceFile(GisDataSet expectedDataSet,
-            GisFileMetaVO.WorkspaceRequest request, String relative, Long operatorId, String progressId) {
-        GisDataSet locked = gisDataSetMapper.selectActiveByIdForUpdate(expectedDataSet.getId());
-        if (locked == null || !Objects.equals(locked.getCategoryId(), expectedDataSet.getCategoryId()))
+    private GisFileMetaVO.WorkspaceItem registerWorkspaceFile(WorkspaceRun run, String code, String relative,
+                                                              String name, BasicFileAttributes attributes) {
+        GisDataSet locked = gisDataSetMapper.selectActiveByIdForUpdate(run.dataSet.getId());
+        if (locked == null || !Objects.equals(locked.getCategoryId(), run.dataSet.getCategoryId()))
             throw new IllegalStateException("数据集已删除或分类已变更，请重新接入");
-        Path path = workspaceResolver.resolve(request.workspaceCode(), relative);
-        BasicFileAttributes attributes = workspaceResolver.fileAttributes(path);
-        String normalized = workspaceResolver.normalizeRelative(path, request.workspaceCode());
-        String code = request.workspaceCode().toUpperCase(Locale.ROOT);
-        String reason = formats.checkAcceptance(locked.getCategoryId(), path.getFileName().toString());
-        if (reason != null) throw new IllegalArgumentException(reason);
         GisFileMeta existing = gisFileMetaMapper.selectOne(new LambdaQueryWrapper<GisFileMeta>()
                 .eq(GisFileMeta::getDataSetId, locked.getId()).eq(GisFileMeta::getSourceType, "WORKSPACE")
-                .eq(GisFileMeta::getWorkspaceCode, code).eq(GisFileMeta::getRelativePath, normalized));
+                .eq(GisFileMeta::getWorkspaceCode, code).eq(GisFileMeta::getRelativePath, relative));
         if (existing != null) {
             boolean changed = !Objects.equals(existing.getSizeBytes(), attributes.size())
                     || !Objects.equals(existing.getSourceModifiedAt(), attributes.lastModifiedTime().toMillis());
             if (changed) spatialMetadataService.markSourceUnavailable(existing.getId(), "SOURCE_CHANGED", "工作区源文件已变化，请删除记录后重新接入");
-            return new GisFileMetaVO.WorkspaceItem(existing.getId(), normalized, "DUPLICATE",
+            return new GisFileMetaVO.WorkspaceItem(existing.getId(), relative, "DUPLICATE",
                     changed ? "源文件已变化，请删除记录后重新接入" : null);
         }
-        if (normalized.length() > 1000 || path.getFileName().toString().length() > 255)
-            throw new IllegalArgumentException("文件路径或名称过长");
         GisFileMeta meta = new GisFileMeta();
         meta.setId(IdWorker.getId());
         meta.setDataSetId(locked.getId());
-        meta.setIngestProgressId(progressId);
+        meta.setIngestProgressId(run.id);
         meta.setSourceType("WORKSPACE");
         meta.setWorkspaceCode(code);
-        meta.setRelativePath(normalized);
+        meta.setRelativePath(relative);
         meta.setSourceModifiedAt(attributes.lastModifiedTime().toMillis());
-        meta.setOriginalName(path.getFileName().toString());
+        meta.setOriginalName(name);
         meta.setExtension(FileUploadUtil.extensionOf(meta.getOriginalName()));
         meta.setSizeBytes(attributes.size());
-        meta.setCreatedBy(operatorId);
+        meta.setCreatedBy(run.operatorId);
         meta.setFileStatus("READY");
         meta.setCleanupStatus("NOT_REQUIRED");
         meta.setMetadataStatus("WAITING");
@@ -402,11 +524,12 @@ public class WorkspaceImportService {
         meta.setCreateTime(LocalDateTime.now());
         meta.setUpdateTime(meta.getCreateTime());
         if (Long.valueOf(2).equals(locked.getCategoryId())) {
-            meta.setVectorDatasetStyleId(vectorDataSetStyles.preparePlacement(locked.getId(), request.vectorPlacement() == null ? "AUTO" : request.vectorPlacement()).getId());
-            meta.setVectorPlacement(request.vectorPlacement() == null ? "AUTO" : request.vectorPlacement());
+            String placement = Objects.requireNonNullElse(run.request.vectorPlacement(), "AUTO");
+            meta.setVectorDatasetStyleId(vectorDataSetStyles.preparePlacement(locked.getId(), placement).getId());
+            meta.setVectorPlacement(placement);
         }
         if (gisFileMetaMapper.insert(meta) != 1) throw new IllegalStateException("工作区文件登记失败");
         dataSetService.updateFileStatistics(null, meta);
-        return new GisFileMetaVO.WorkspaceItem(meta.getId(), normalized, "WAITING", null);
+        return new GisFileMetaVO.WorkspaceItem(meta.getId(), relative, "WAITING", null);
     }
 }

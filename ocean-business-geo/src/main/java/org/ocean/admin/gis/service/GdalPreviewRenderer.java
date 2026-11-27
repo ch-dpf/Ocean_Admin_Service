@@ -19,7 +19,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.Vector;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +39,7 @@ public final class GdalPreviewRenderer {
             throw new IllegalArgumentException("预览来源不在受控成员目录");
         GisFileFormat format = GisFileFormat.valueOf(request.path("format").asText());
         if (!format.isRaster()) throw new IllegalArgumentException("该操作仅支持栅格");
+        boolean preferImageryRgb = format == GisFileFormat.GEOTIFF && request.path("preferImageryRgb").asBoolean();
         Dataset container =
                 gdal.OpenEx(
                         input.toString(),
@@ -82,7 +82,7 @@ public final class GdalPreviewRenderer {
                                                         | gdalconstConstants.OF_READONLY,
                                                 new Vector<>(format.driverNames()),
                                                 new Vector<>());
-                        layers.add(describe(source, keys.get(i), request.path("options"), json));
+                        layers.add(describe(source, keys.get(i), request.path("options"), preferImageryRgb, json));
                     } catch (RuntimeException ex) {
                         layers.addObject()
                                 .put("key", keys.get(i))
@@ -113,7 +113,7 @@ public final class GdalPreviewRenderer {
                                     new Vector<>());
             try {
                 if (source == null) throw new IllegalArgumentException("子数据集不可读取");
-                return render(source, request.path("options"), parameters, directory, json);
+                return render(source, request.path("options"), parameters, preferImageryRgb, directory, json);
             } finally {
                 if (source != container && source != null) source.delete();
             }
@@ -240,7 +240,7 @@ public final class GdalPreviewRenderer {
     }
 
     private static ObjectNode describe(
-            Dataset source, String key, JsonNode options, ObjectMapper json) {
+            Dataset source, String key, JsonNode options, boolean preferImageryRgb, ObjectMapper json) {
         if (source == null || source.GetRasterCount() == 0)
             throw new IllegalArgumentException("集合没有可读取波段");
         JsonNode metadata = info(source, json);
@@ -257,17 +257,14 @@ public final class GdalPreviewRenderer {
             ObjectNode item = bands.addObject();
             for (String field : List.of("band", "description"))
                 if (band.has(field)) item.set(field, band.get(field));
-            boolean renderable =
-                    !band.path("type").asText().startsWith("C")
-                            && !band.path("type").asText().equals("Unknown");
-            item.put("renderable", renderable);
+            item.put("renderable", GdalDatasetReader.isRenderableBand(band));
             ObjectNode grib = item.putObject("grib");
             JsonNode values = band.path("metadata").path("");
             for (String field : List.of("GRIB_ELEMENT", "GRIB_SHORT_NAME", "GRIB_VALID_TIME"))
                 if (values.has(field)) grib.set(field, values.get(field));
         }
         try {
-            bands(source, json.createObjectNode());
+            bands(metadata.path("bands"), json.createObjectNode(), preferImageryRgb);
             result.put("imageAvailable", true);
         } catch (IllegalArgumentException ex) {
             return result.put("imageReason", "该集合仅包含复数或不支持的波段，请先明确需要展示的物理量。");
@@ -329,81 +326,24 @@ public final class GdalPreviewRenderer {
         return metadata.path("metadata").path("RPC").isEmpty() ? "" : "EPSG:4326";
     }
 
-    /** RGB优先采用颜色解释，其次采用无歧义的颜色名称；无颜色语义时显示单波段。 */
-    private static List<Integer> bands(Dataset source, JsonNode parameters) {
-        List<Integer> selected = new ArrayList<>();
-        if (parameters.path("bands").isArray())
-            parameters.path("bands").forEach(value -> selected.add(value.asInt()));
-        else {
-            int[] colors = {
-                gdalconstConstants.GCI_RedBand,
-                gdalconstConstants.GCI_GreenBand,
-                gdalconstConstants.GCI_BlueBand
-            };
-            int[] interpreted = new int[3];
-            int[] named = new int[3];
-            for (int i = 1; i <= source.GetRasterCount(); i++) {
-                Band band = source.GetRasterBand(i);
-                try {
-                    String type = gdal.GetDataTypeName(band.GetRasterDataType());
-                    if (type.startsWith("C") || type.equals("Unknown")) continue;
-                    int interpretation = band.GetColorInterpretation();
-                    for (int channel = 0; channel < colors.length; channel++) {
-                        if (interpretation == colors[channel] && interpreted[channel] == 0)
-                            interpreted[channel] = i;
-                    }
-                    // 名称仅补充缺失的颜色语义，不能覆盖显式RGB、调色板或Alpha标记。
-                    if (interpretation != gdalconstConstants.GCI_Undefined
-                            && interpretation != gdalconstConstants.GCI_GrayIndex) continue;
-                    String description = band.GetDescription();
-                    if (description == null) continue;
-                    int channel =
-                            switch (description.trim().toLowerCase(Locale.ROOT)) {
-                                case "red" -> 0;
-                                case "green" -> 1;
-                                case "blue" -> 2;
-                                default -> -1;
-                            };
-                    if (channel < 0) continue;
-                    if (named[channel] == 0) named[channel] = i;
-                    else named[channel] = -1;
-                } finally {
-                    band.delete();
-                }
-            }
-            for (int channel = 0; channel < colors.length; channel++) {
-                int index = interpreted[channel];
-                if (index == 0) index = named[channel];
-                if (index > 0) selected.add(index);
-            }
-            if (selected.size() != 3) {
-                selected.clear();
-                for (int i = 1; i <= source.GetRasterCount(); i++) {
-                    Band band = source.GetRasterBand(i);
-                    try {
-                        String type = gdal.GetDataTypeName(band.GetRasterDataType());
-                        if (!type.startsWith("C") && !type.equals("Unknown")) {
-                            selected.add(i);
-                            break;
-                        }
-                    } finally {
-                        band.delete();
-                    }
-                }
-            }
+    private static List<Integer> bands(JsonNode sourceBands, JsonNode parameters, boolean preferImageryRgb) {
+        if (!parameters.path("bands").isArray()) {
+            var defaults = GdalDatasetReader.defaultImageryBands(sourceBands, preferImageryRgb);
+            // 预览渲染单独附加源 Alpha，这里只返回颜色波段。
+            if (!defaults.isEmpty()) return defaults.subList(0, defaults.size() < 3 ? 1 : 3);
+            for (int index = 0; index < sourceBands.size(); index++)
+                if (GdalDatasetReader.isRenderableBand(sourceBands.get(index))) return List.of(index + 1);
+            throw new IllegalArgumentException("该集合没有可预览的数值波段");
         }
+        List<Integer> selected = new ArrayList<>();
+        parameters.path("bands").forEach(value -> selected.add(value.asInt()));
         if (selected.size() != 1 && selected.size() != 3)
             throw new IllegalArgumentException("请选择一个数值波段或三个RGB波段");
         for (int index : selected) {
-            if (index < 1 || index > source.GetRasterCount())
+            if (index < 1 || index > sourceBands.size())
                 throw new IllegalArgumentException("波段不存在");
-            Band band = source.GetRasterBand(index);
-            try {
-                if (gdal.GetDataTypeName(band.GetRasterDataType()).startsWith("C"))
-                    throw new IllegalArgumentException("复数波段需要先明确物理量转换");
-            } finally {
-                band.delete();
-            }
+            if (sourceBands.get(index - 1).path("type").asText().startsWith("C"))
+                throw new IllegalArgumentException("复数波段需要先明确物理量转换");
         }
         return selected;
     }
@@ -412,6 +352,7 @@ public final class GdalPreviewRenderer {
             Dataset source,
             JsonNode options,
             JsonNode parameters,
+            boolean preferImageryRgb,
             Path directory,
             ObjectMapper json)
             throws Exception {
@@ -419,7 +360,8 @@ public final class GdalPreviewRenderer {
                 height = parameters.path("height").asInt(768);
         if (width < 1 || height < 1 || width > 2048 || height > 2048)
             throw new IllegalArgumentException("预览尺寸须为1至2048");
-        List<Integer> selected = bands(source, parameters);
+        JsonNode metadata = info(source, json);
+        List<Integer> selected = bands(metadata.path("bands"), parameters, preferImageryRgb);
         boolean indexedColor = false;
         for (int index : selected) {
             Band band = source.GetRasterBand(index);
@@ -432,7 +374,7 @@ public final class GdalPreviewRenderer {
         }
         Vector<String> selection = new Vector<>(List.of("-of", "VRT"));
         for (int index : selected) selection.addAll(List.of("-b", Integer.toString(index)));
-        String crs = sourceCrs(source, options, info(source, json));
+        String crs = sourceCrs(source, options, metadata);
         // 像素查看不需要坐标转换，错误的定位配置不应阻断原始图像读取。
         if (parameters.has("bbox") && crs != null && !crs.isBlank())
             selection.addAll(List.of("-a_srs", crs));

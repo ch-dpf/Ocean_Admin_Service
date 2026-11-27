@@ -11,7 +11,6 @@ import java.util.List;
 
 @Mapper
 public interface GisFileSpatialMetadataMapper {
-    GisFileMeta selectRepresentativePoint(@Param("id") Long fileId);
     List<GisDataSetVO.FootprintRow> selectDataSetFootprints(@Param("ids") List<Long> ids);
     List<Long> selectCandidates(@Param("limit") int limit);
     List<Long> releaseIngestion(@Param("progressId") String progressId);
