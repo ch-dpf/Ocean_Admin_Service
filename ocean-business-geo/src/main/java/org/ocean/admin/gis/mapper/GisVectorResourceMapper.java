@@ -25,6 +25,17 @@ public interface GisVectorResourceMapper {
     @Select("SELECT *,definition::text AS definition_json FROM ocean_gis.gis_vector_resource WHERE data_set_id=#{dataSetId} AND status='READY' ORDER BY id")
     List<GisVectorResource> resources(Long dataSetId);
 
+    @Select("""
+        SELECT r.*, r.definition::text AS definition_json
+        FROM ocean_gis.gis_vector_resource r
+        JOIN ocean_gis.gis_file_meta f ON f.id = r.source_file_id AND f.data_set_id = r.data_set_id
+        JOIN ocean_gis.gis_file_group g ON g.entry_file_id = f.id AND g.id = f.file_group_id
+        WHERE r.data_set_id = #{dataSetId} AND r.resource_kind = 'SOURCE' AND r.status = 'READY'
+          AND f.deleted = 0 AND g.deleted = 0 AND g.duplicate_of_group_id IS NULL
+        ORDER BY r.id
+        """)
+    List<GisVectorResource> clipSources(@Param("dataSetId") Long dataSetId);
+
     @Insert("""
         INSERT INTO ocean_gis.gis_vector_resource(id,data_set_id,source_file_id,resource_kind,storage_type,storage_key,status,data_version,size_bytes,checksum,definition)
         VALUES(#{id},#{dataSetId},#{sourceFileId},#{resourceKind},#{storageType},#{storageKey},'READY',#{dataVersion},#{sizeBytes},#{checksum},CAST(#{definitionJson} AS jsonb))

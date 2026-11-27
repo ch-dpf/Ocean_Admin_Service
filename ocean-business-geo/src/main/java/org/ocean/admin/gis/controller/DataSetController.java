@@ -1,11 +1,14 @@
 package org.ocean.admin.gis.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import jakarta.validation.Valid;
 import org.ocean.admin.gis.dto.GisDataSetProcessingRequest;
+import org.ocean.admin.gis.service.GisClipExportService;
 import org.ocean.admin.gis.service.ProcessingService;
+import org.ocean.admin.gis.util.FileDownloadUtil;
 import org.ocean.admin.gis.vo.GisBatchProcessingTaskVO;
 import org.ocean.admin.kernel.audit.OperationLog;
 import org.ocean.admin.kernel.audit.OperationType;
@@ -14,6 +17,10 @@ import org.ocean.admin.kernel.common.ResponseResult;
 import org.ocean.admin.gis.service.DataSetService;
 import org.ocean.admin.gis.vo.GisDataSetVO;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import java.util.List;
 
@@ -31,6 +38,8 @@ public class DataSetController {
 
     private final DataSetService dataSetService;
     private final ProcessingService processingService;
+    private final GisClipExportService clipExports;
+    private final FileDownloadUtil downloads;
 
     @PostMapping("/{id}/process")
     @Operation(summary = "按数据集生成静态瓦片",
@@ -100,11 +109,42 @@ public class DataSetController {
         return ResponseResult.success(dataSetService.getDatasetDetail(id));
     }
 
-    @GetMapping("/{id}/footprints")
-    @Operation(summary = "获取数据集详情（概略范围）", description = "返回所有可用图层经纬度外接矩形的并集，保留分离区域和矩形间的空白。")
-    public ResponseResult<GisDataSetVO> getDatasetFootprints(@PathVariable Long id) {
-        return ResponseResult.success(dataSetService.getDatasetFootprints(id));
+    @PostMapping("/{id}/clip-export")
+    @Operation(summary = "按范围裁剪导出数据集",
+            description = "提交框选矩形或上传 GeoJSON 边界。栅格按所选 EPSG 裁剪，多组 GeoTIFF 打包为 ZIP。"
+                    + "矢量上传线提取重合线段，上传面裁剪相交面，结果汇总为单个 WGS84 GeoJSON。"
+                    + "返回一次性下载令牌。")
+    @OperationLog(module = "GIS_DATA_SET", type = OperationType.EXPORT, description = "数据集按范围裁剪导出")
+    public ResponseResult<?> clipExport(
+            @Parameter(description = "数据集ID", required = true)
+            @PathVariable Long id,
+            @Parameter(description = "裁剪边界 GeoJSON 文件；与框选范围二选一")
+            @RequestPart(value = "clipFile", required = false) MultipartFile clipFile,
+            @Parameter(description = "栅格输出 EPSG 编码，矢量使用 WGS84，无需传入")
+            @RequestParam(value = "targetCrs", required = false) String targetCrs,
+            @RequestParam(value = "west", required = false) Double west,
+            @RequestParam(value = "south", required = false) Double south,
+            @RequestParam(value = "east", required = false) Double east,
+            @RequestParam(value = "north", required = false) Double north) throws Exception {
+        return ResponseResult.success("裁剪导出完成",
+                clipExports.clipExport(id, clipFile, targetCrs, west, south, east, north, () -> { }));
     }
 
+    /** 裁剪导出下载直链：令牌一次性使用，文件在响应写出后立即删除。 */
+    @GetMapping("/clip-export/{token}/download")
+    @Operation(summary = "下载裁剪导出的 GeoTIFF 或 GeoJSON", description = "令牌由裁剪导出接口返回，仅可使用一次。")
+    @OperationLog(module = "GIS_DATA_SET", type = OperationType.EXPORT, description = "下载裁剪导出文件")
+    public void downloadClip(
+            @Parameter(description = "裁剪导出令牌", required = true)
+            @PathVariable String token,
+            HttpServletRequest request,
+            HttpServletResponse response) throws Exception {
+        var clip = clipExports.take(token);
+        try {
+            downloads.writeTemporaryPathToResponse(clip.file(), clip.fileName(), request, response);
+        } finally {
+            clipExports.discard(clip);
+        }
+    }
 
 }

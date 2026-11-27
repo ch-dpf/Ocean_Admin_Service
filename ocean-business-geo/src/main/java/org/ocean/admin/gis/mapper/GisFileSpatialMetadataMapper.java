@@ -4,7 +4,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.ocean.admin.gis.entity.GisFileMeta;
 import org.ocean.admin.gis.entity.GisFileSpatialMetadata;
-import org.ocean.admin.gis.vo.GisDataSetVO;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -12,7 +11,6 @@ import java.util.List;
 @Mapper
 public interface GisFileSpatialMetadataMapper {
     GisFileMeta selectRepresentativePoint(@Param("id") Long fileId);
-    List<GisDataSetVO.FootprintRow> selectDataSetFootprints(@Param("ids") List<Long> ids);
     List<Long> selectCandidates(@Param("limit") int limit);
     List<Long> releaseIngestion(@Param("progressId") String progressId);
     int renewIngestionWaiting(@Param("progressId") String progressId, @Param("leaseExpiresAt") LocalDateTime leaseExpiresAt);

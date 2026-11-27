@@ -82,6 +82,24 @@ public class FileDownloadUtil {
             String downloadName,
             HttpServletRequest request,
             HttpServletResponse response) {
+        return writePathToResponse(source, downloadName, request, response, true);
+    }
+
+    /** 临时文件由调用方在返回后删除，必须在当前线程读完文件。 */
+    public DownloadResult writeTemporaryPathToResponse(
+            Path source,
+            String downloadName,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        return writePathToResponse(source, downloadName, request, response, false);
+    }
+
+    private DownloadResult writePathToResponse(
+            Path source,
+            String downloadName,
+            HttpServletRequest request,
+            HttpServletResponse response,
+            boolean allowSendfile) {
         if (source == null || !Files.isRegularFile(source)) {
             throw new IllegalArgumentException("待下载文件不存在");
         }
@@ -128,7 +146,7 @@ public class FileDownloadUtil {
             if ("HEAD".equalsIgnoreCase(request.getMethod())) {
                 return new DownloadResult(contentLength, TransferMode.NONE);
             }
-            if (contentLength > 0 && supportsTomcatSendfile(request)) {
+            if (allowSendfile && contentLength > 0 && supportsTomcatSendfile(request)) {
                 delegateToTomcatSendfile(request, source, start, contentLength);
                 return new DownloadResult(contentLength, TransferMode.TOMCAT_SENDFILE);
             }

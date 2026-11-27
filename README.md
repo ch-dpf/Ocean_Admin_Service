@@ -161,13 +161,9 @@ JAVA_TOOL_OPTIONS=-Dapp.redis.progress-timeout=2s -Docean.gis.realtime.sse.max-c
 
 ## GIS 空间元数据与范围查询
 
-`GET /api/gis/dataSet/page` 仅接受 `current`、`size`、`categoryId`、`dataSetName`，返回数据集基本信息及文件数、文件组数、总大小，不查询或返回 `filePoints`，也不加载文件解析状态汇总。卡片按分类显示 `GET /api/gis/dataSet/thumbnails/{imagery|terrain|vector}.png` 提供的类型示意图，原图位于 GIS 模块的 `src/main/resources/static/dataset-thumbnails/`，浏览器缓存一天。示意图不代表数据集实际覆盖范围；详情按需调用 `GET /api/gis/dataSet/{id}/footprints`，返回合并后的概略范围。前后端需同步更新。
+`GET /api/gis/dataSet/page` 仅接受 `current`、`size`、`categoryId`、`dataSetName`，返回数据集基本信息及文件数、文件组数、总大小，不查询或返回 `filePoints`，也不加载文件解析状态汇总。卡片按分类显示 `GET /api/gis/dataSet/thumbnails/{imagery|terrain|vector}.png` 提供的类型示意图，原图位于 GIS 模块的 `src/main/resources/static/dataset-thumbnails/`，浏览器缓存一天。示意图用于区分数据集分类。
 
-范围接口按当前可用图层（文件未删除、源状态 READY、元数据 COMPLETED 且具有经纬度范围）取 EPSG:4326 外接矩形，并返回这些矩形的几何并集。相交部分融合，分离区域和框间孔洞保留。局部跨日期线的已切分范围按两侧取框；单点和零宽、零高的范围可返回点或线。
-
-为消除栅格瓦片坐标尾差造成的细缝，详情查询在合并前对有行列数的栅格面框做边界对齐。对齐步长最多为 2⁻¹⁷ 度，且不超过按框宽高估算的较小像元边长的 1/32。矢量范围沿用原始坐标。
-
-有范围时，`footprints` 包含一个数据集级 Feature，属性为 `dataSetId`、`sourceFileCount`、`sourceLayerCount` 和 `extentKind=ENVELOPE_UNION`；无范围时返回空 FeatureCollection。文件数和图层数按来源统计。详情查询实时使用已入库的空间元数据，不接受精度选择。
+数据集详情返回基本信息和文件解析状态摘要。地图框选使用文件级空间元数据筛选命中文件。
 
 上传或工作区扫描整批收口后，后台自动识别文件组，再进入 `EXTRACTING_METADATA`。文件组是业务管理和解析单位，单个独立文件也建立组；同一数据集可包含多个组，每个物理文件最多属于一个组。矢量组在同一次提取中生成可编辑图层与要素，所有图层 READY 后才计为解析成功。接入仍使用现有数据集、文件或工作区路径参数，不要求客户端提供分组清单。
 

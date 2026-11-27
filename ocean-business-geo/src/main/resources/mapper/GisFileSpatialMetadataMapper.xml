@@ -44,66 +44,6 @@
             LIMIT 1
         ) chosen
     </select>
-    <select id="selectDataSetFootprints" resultType="org.ocean.admin.gis.vo.GisDataSetVO$FootprintRow">
-        WITH layers AS MATERIALIZED (
-            SELECT fm.data_set_id, fm.id AS file_id, sm.id AS layer_id, sm.data_kind,
-                   sm.raster_width, sm.raster_height, ST_Envelope(sm.geographic_extent) AS box
-            FROM ocean_gis.gis_file_spatial_metadata sm
-            JOIN ocean_gis.gis_file_meta fm ON fm.id = sm.file_meta_id
-            WHERE fm.deleted = 0 AND fm.file_status = 'READY' AND fm.metadata_status = 'COMPLETED'
-              AND sm.geographic_extent IS NOT NULL
-              AND fm.data_set_id IN
-            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
-        ), halves AS MATERIALIZED (
-            <!-- 常规图层只读外接框。仅对横跨两半球的大跨度多部件图层检查经度分片。 -->
-            SELECT l.layer_id, sides.west, sides.east
-            FROM layers l JOIN ocean_gis.gis_file_spatial_metadata sm ON sm.id = l.layer_id
-            CROSS JOIN LATERAL (
-                SELECT ST_SetSRID(ST_Extent(p.geom) FILTER (WHERE ST_XMin(p.geom) &lt; 0)::geometry, 4326) AS west,
-                       ST_SetSRID(ST_Extent(p.geom) FILTER (WHERE ST_XMin(p.geom) >= 0)::geometry, 4326) AS east
-                FROM ST_Dump(sm.geographic_extent) p
-            ) sides
-            WHERE ST_XMin(l.box) &lt; 0 AND ST_XMax(l.box) > 0
-              AND ST_XMax(l.box) - ST_XMin(l.box) > 180 AND ST_NumGeometries(sm.geographic_extent) > 1
-        ), boxes AS (
-            SELECT l.data_set_id, l.file_id, l.layer_id, l.data_kind, l.raster_width, l.raster_height, part.box
-            FROM layers l LEFT JOIN halves h ON h.layer_id = l.layer_id
-            <!-- 日期线两侧更接近时分别取框，保留中间经度带的空白。 -->
-            CROSS JOIN LATERAL unnest(
-                CASE WHEN ST_XMin(h.east) - ST_XMax(h.west) > 360 - (ST_XMax(l.box) - ST_XMin(l.box))
-                     THEN ARRAY[h.west, h.east] ELSE ARRAY[l.box] END
-            ) part(box)
-        ), raster_grid AS (
-            SELECT boxes.*,
-                   <!-- 栅格拼接缝按共同的二进制经纬网格对齐，保证 ±180° 和 ±90° 可精确表示。
-                        步长上限为 2^-17 度，且不超过框内估算像元宽高的 1/32，保护细小范围。 -->
-                   CASE WHEN data_kind = 'RASTER' AND raster_width > 0 AND raster_height > 0
-                                  AND ST_Dimension(box) = 2 THEN
-                       power(2::float8, LEAST(-17, floor(ln(LEAST(
-                           (ST_XMax(box) - ST_XMin(box)) / raster_width,
-                           (ST_YMax(box) - ST_YMin(box)) / raster_height
-                       ) / 32) / ln(2::float8))))
-                   END AS grid_step
-            FROM boxes
-        ), grouped AS (
-            SELECT data_set_id, COUNT(DISTINCT file_id) AS source_file_count,
-                   COUNT(DISTINCT layer_id) AS source_layer_count,
-                   ST_ClusterIntersecting(CASE WHEN grid_step IS NULL THEN box
-                                              ELSE ST_SnapToGrid(box, grid_step) END) AS clusters
-            FROM raster_grid
-            GROUP BY data_set_id
-        )
-        SELECT data_set_id, source_file_count, source_layer_count,
-               ST_AsGeoJSON(ST_ForcePolygonCCW((
-                   <!-- 独立框直接收集，只对同一相交组执行并集，保留组间空白。 -->
-                   SELECT ST_CollectionHomogenize(ST_Collect(
-                       CASE WHEN ST_NumGeometries(cluster) = 1 THEN ST_GeometryN(cluster, 1)
-                            ELSE ST_UnaryUnion(cluster) END))
-                   FROM unnest(clusters) cluster
-               )), 15, 0) AS geo_json
-        FROM grouped
-        ORDER BY data_set_id
-    </select>
     <sql id="eligible">
         deleted = 0 AND file_status = 'READY'
         AND (metadata_status = 'QUEUED'

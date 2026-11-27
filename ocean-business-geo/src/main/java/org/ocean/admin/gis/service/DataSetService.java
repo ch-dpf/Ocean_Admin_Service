@@ -13,7 +13,6 @@ import org.ocean.admin.gis.mapper.GisFileMetaMapper;
 import org.ocean.admin.gis.mapper.GisFileGroupMapper;
 import org.ocean.admin.gis.entity.GisFileGroup;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import org.ocean.admin.gis.mapper.GisFileSpatialMetadataMapper;
 import org.ocean.admin.gis.mapper.GisProcessingInputMapper;
 import org.ocean.admin.gis.util.FileUploadUtil;
 import org.ocean.admin.gis.dto.TaskStatus;
@@ -29,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -57,9 +55,7 @@ public class DataSetService {
     private final GisFileMetaMapper gisFileMetaMapper;
     private final GisFileGroupMapper fileGroupMapper;
     private final GisProcessingInputMapper processingInputMapper;
-    private final GisFileSpatialMetadataMapper spatialMetadataMapper;
     private final FileUploadUtil fileUploadUtil;
-    private final ObjectMapper objectMapper;
     private final RealtimeProgressService progress;
     private final ApplicationEventPublisher events;
 
@@ -143,7 +139,7 @@ public class DataSetService {
                 .orderByDesc(GisDataSet::getCreateTime)
                 .orderByDesc(GisDataSet::getId);
         List<GisDataSetVO> records = gisDataSetMapper.selectList(queryWrapper).stream().map(this::toVO).toList();
-        populateFileInformation(records, false);
+        populateFileInformation(records);
         return records;
     }
 
@@ -300,15 +296,6 @@ public class DataSetService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public GisDataSetVO getDatasetDetail(Long id) {
-        return loadDatasetInformation(id, false);
-    }
-
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public GisDataSetVO getDatasetFootprints(Long id) {
-        return loadDatasetInformation(id, true);
-    }
-
-    private GisDataSetVO loadDatasetInformation(Long id, boolean includeFootprints) {
         if (id == null) {
             throw new IllegalArgumentException("数据集ID不能为空");
         }
@@ -317,25 +304,17 @@ public class DataSetService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "数据集不存在或已删除: " + id);
         }
         GisDataSetVO result = toVO(dataSet);
-        populateFileInformation(List.of(result), includeFootprints);
+        populateFileInformation(List.of(result));
         return result;
     }
 
-    /**
-     * 填充数据集文件信息
-     * @param records   数据集记录
-     * @param includeFootprints 是否包含脚印信息
-     */
-    private void populateFileInformation(List<GisDataSetVO> records, boolean includeFootprints) {
+    /** 填充数据集文件组数量及文件解析状态摘要。 */
+    private void populateFileInformation(List<GisDataSetVO> records) {
         if (records.isEmpty()) return;
         populateFileGroupCounts(records);
         List<Long> ids = records.stream().map(GisDataSetVO::getId).toList();
         Map<Long, GisDataSetVO.FileSummary> summaries = gisFileMetaMapper.selectDataSetFileSummaries(ids).stream()
                 .collect(Collectors.toMap(GisDataSetVO.FileSummary::getDataSetId, item -> item));
-        Map<Long, GisDataSetVO.FootprintRow> footprints = includeFootprints
-                ? spatialMetadataMapper.selectDataSetFootprints(ids).stream()
-                    .collect(Collectors.toMap(GisDataSetVO.FootprintRow::getDataSetId, item -> item))
-                : Map.of();
         for (GisDataSetVO record : records) {
             GisDataSetVO.FileSummary summary = summaries.get(record.getId());
             if (summary == null) {
@@ -343,15 +322,6 @@ public class DataSetService {
                 summary.setDataSetId(record.getId());
             }
             record.setFileSummary(summary);
-            if (includeFootprints) {
-                GisDataSetVO.FootprintRow row = footprints.get(record.getId());
-                List<GisDataSetVO.FootprintFeature> features = row == null ? List.of() : List.of(
-                        new GisDataSetVO.FootprintFeature("Feature", "dataset-" + record.getId(),
-                                objectMapper.readTree(row.getGeoJson()),
-                                new GisDataSetVO.FootprintProperties(record.getId(), row.getSourceFileCount(),
-                                        row.getSourceLayerCount(), "ENVELOPE_UNION")));
-                record.setFootprints(new GisDataSetVO.FootprintCollection("FeatureCollection", features));
-            }
         }
     }
 

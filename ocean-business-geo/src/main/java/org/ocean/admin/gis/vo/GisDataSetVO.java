@@ -6,7 +6,6 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import tools.jackson.databind.JsonNode;
 
 /**
  * 数据集VO
@@ -61,10 +60,6 @@ public class GisDataSetVO {
     @Schema(description = "源状态为READY的未删除文件及其轮廓处理状态摘要；分页接口不加载", accessMode = Schema.AccessMode.READ_ONLY)
     private FileSummary fileSummary;
 
-    @Schema(description = "EPSG:4326 GeoJSON FeatureCollection；可用范围合并为一个数据集级要素，无范围时为空；仅轮廓接口返回",
-            accessMode = Schema.AccessMode.READ_ONLY)
-    private FootprintCollection footprints;
-
     @Data
     public static class FileSummary {
         private Long dataSetId;
@@ -73,22 +68,6 @@ public class GisDataSetVO {
         private long pendingMetadataFileCount;
         private long failedMetadataFileCount;
         private long notApplicableFileCount;
-    }
-
-    public record FootprintCollection(String type, List<FootprintFeature> features) { }
-
-    public record FootprintFeature(String type, String id, JsonNode geometry, FootprintProperties properties) { }
-
-    public record FootprintProperties(Long dataSetId, long sourceFileCount, long sourceLayerCount,
-            @Schema(description = "ENVELOPE_UNION 表示图层经纬度外接矩形的并集") String extentKind) { }
-
-    /** 轮廓批量查询投影；数据库 GeoJSON 文本在业务层转换为 JSON 对象。 */
-    @Data
-    public static class FootprintRow {
-        private Long dataSetId;
-        private long sourceFileCount;
-        private long sourceLayerCount;
-        private String geoJson;
     }
 
     @Schema(description = "创建时间", accessMode = Schema.AccessMode.READ_ONLY)
