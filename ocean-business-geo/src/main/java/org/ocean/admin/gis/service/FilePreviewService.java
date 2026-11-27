@@ -59,7 +59,6 @@ public class FilePreviewService {
     public record Request(String layerKey, Integer band) {}
     public record Image(byte[] bytes, String mediaType) {}
     record CacheInvalidated(Long dataSetId, Long groupId, Long revision) {}
-    record SourceReady(GisFileGroup group) {}
 
     private record CacheRevision(Long dataSetId, Long groupId, Long revision) {}
     private record Source(GisFileGroup requested, GisFileGroup effective) {
@@ -264,11 +263,6 @@ public class FilePreviewService {
             Thread.currentThread().interrupt();
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "预览读取已中断", ex);
         }
-    }
-
-    @TransactionalEventListener
-    public void onSourceReady(SourceReady event) {
-        queue(new Source(event.group(), event.group()));
     }
 
     private CompletableFuture<Void> queue(Source source) {

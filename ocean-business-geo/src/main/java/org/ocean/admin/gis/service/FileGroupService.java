@@ -95,8 +95,6 @@ public class FileGroupService {
             setState(current, blocked ? "BLOCKED" : "COMPLETE", blocked ? "PARKED" : metadataStatus, errorCode, errorMessage);
             if ("SOURCE_CHANGED".equals(errorCode) || "SOURCE_UNAVAILABLE".equals(errorCode)) current.setFingerprint(null);
             groups.updateState(current);
-            if ("COMPLETED".equals(metadataStatus) && "GEOTIFF".equals(current.getFormat()))
-                events.publishEvent(new FilePreviewService.SourceReady(current));
         });
     }
 
