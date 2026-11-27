@@ -3,21 +3,16 @@ package org.ocean.admin.gis.progress;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.ocean.admin.gis.dto.TaskStatus;
-import org.ocean.admin.gis.entity.GisFileMeta;
-import org.ocean.admin.gis.mapper.GisFileMetaMapper;
 import org.ocean.admin.gis.entity.GisProcessingTask;
 import org.ocean.admin.gis.entity.GisTileSetArchive;
 import org.ocean.admin.gis.mapper.GisProcessingTaskMapper;
 import org.ocean.admin.gis.mapper.GisTileSetArchiveMapper;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 import static org.ocean.admin.gis.progress.ProgressSnapshot.*;
 
@@ -25,7 +20,6 @@ import static org.ocean.admin.gis.progress.ProgressSnapshot.*;
 @Component
 @RequiredArgsConstructor
 public class ProgressSnapshotProvider {
-    private final GisFileMetaMapper files;
     private final GisProcessingTaskMapper processing;
     private final GisTileSetArchiveMapper archives;
 
@@ -70,49 +64,6 @@ public class ProgressSnapshotProvider {
         }
         return null;
     }
-
-    public GisFileMeta ingestionFile(Long id) { return files.selectById(id); }
-
-    public boolean isExtracting(String id) {
-        return files.isIngestionFileExtracting(Long.valueOf(id));
-    }
-
-    public List<String> ingestionIds(List<Long> ids) {
-        if (ids.isEmpty()) return List.of();
-        return files.selectList(new LambdaQueryWrapper<GisFileMeta>().in(GisFileMeta::getId, ids))
-                .stream().map(GisFileMeta::getIngestProgressId).filter(java.util.Objects::nonNull).distinct().toList();
-    }
-
-    /** 在同一数据库快照中读取文件结果和去重后的组指标，供 Redis 一次发布。 */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public IngestionProgress ingestionProgress(String id, long expectedFiles, Map<String, Metric> previousMetrics) {
-        var counts = files.ingestionCounts(id);
-        var groups = files.ingestionGroupCounts(id);
-        long registrationFailed = previousMetrics.values().stream()
-                .filter(metric -> "REGISTRATION_FAILED".equals(metric.code()) || "INPUT_FAILED_FILES".equals(metric.code()))
-                .mapToLong(Metric::value).sum();
-        long externalSkipped = previousMetrics.values().stream()
-                .filter(metric -> "DUPLICATE_FILES".equals(metric.code()) || "UNSUPPORTED_FILES".equals(metric.code()))
-                .mapToLong(Metric::value).sum();
-        // 工作区扫描可能跳过未新增记录的文件；仅补足非持久记录的空位，刷新时不累加旧 skipped。
-        long unregisteredSlots = Math.max(0, expectedFiles - counts.total() - registrationFailed);
-        externalSkipped = Math.min(externalSkipped, unregisteredSlots);
-        ProgressSummary summary = new ProgressSummary(Math.max(expectedFiles, counts.total() + registrationFailed), counts.succeeded(),
-                counts.failed() + registrationFailed, counts.skipped() + externalSkipped, ProgressUnit.FILE);
-        Map<String, Metric> metrics = new LinkedHashMap<>(previousMetrics);
-        metrics.put("RECEIVED_UNPARSED_FILES", new Metric("RECEIVED_UNPARSED_FILES", "已接收未解析文件", counts.parked(), counts.total(), ProgressUnit.FILE));
-        metrics.put("DUPLICATE_INPUT_FILES", new Metric("DUPLICATE_INPUT_FILES", "重复输入文件", counts.duplicate(), counts.total(), ProgressUnit.FILE));
-        metrics.put("SETTLED_BYTES", new Metric("SETTLED_BYTES", "已有处理结果的文件字节", counts.settledBytes(), null, ProgressUnit.BYTE));
-        metrics.put("FILE_GROUPS", new Metric("FILE_GROUPS", "本批关联文件组", groups.total(), null, ProgressUnit.FILE_GROUP));
-        metrics.put("COMPLETED_FILE_GROUPS", new Metric("COMPLETED_FILE_GROUPS", "解析完成文件组", groups.completed(), groups.total(), ProgressUnit.FILE_GROUP));
-        metrics.put("FAILED_FILE_GROUPS", new Metric("FAILED_FILE_GROUPS", "解析失败文件组", groups.failed(), groups.total(), ProgressUnit.FILE_GROUP));
-        metrics.put("DUPLICATE_FILE_GROUPS", new Metric("DUPLICATE_FILE_GROUPS", "重复文件组", groups.duplicate(), groups.total(), ProgressUnit.FILE_GROUP));
-        metrics.put("PARKED_FILE_GROUPS", new Metric("PARKED_FILE_GROUPS", "已接收未解析文件组", groups.parked(), groups.total(), ProgressUnit.FILE_GROUP));
-        boolean pending = counts.total() > counts.succeeded() + counts.failed() + counts.skipped();
-        return new IngestionProgress(summary, metrics, pending);
-    }
-
-    public record IngestionProgress(ProgressSummary summary, Map<String, Metric> metrics, boolean pending) { }
 
     private ProgressSnapshot snapshot(String id, String correlation, String type, String category,
             String title, TaskStatus status, String stage, ProgressSummary summary, List<Metric> metrics,

@@ -4,20 +4,17 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.ocean.admin.gis.dto.TaskStatus;
-import org.ocean.admin.gis.entity.GisFileMeta;
-import org.ocean.admin.gis.service.FileSpatialMetadataService;
 import org.ocean.admin.kernel.realtime.EventMessage;
 import org.ocean.admin.kernel.realtime.RealtimeEventPublisher;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.transaction.event.TransactionalEventListener;
 import tools.jackson.databind.ObjectMapper;
+import java.math.BigInteger;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -36,13 +33,36 @@ public class RealtimeProgressService {
     private static final String PROGRESS_PREFIX = "ocean-admin:gis:progress:";
     private static final Duration RETENTION = Duration.ofMinutes(30);
     private static final Duration ACTIVE_RETENTION = Duration.ofHours(6);
+    private static final long VERIFICATION_BASE = 1_000_000_000L;
     private static final DefaultRedisScript<Long> CAS = new DefaultRedisScript<>("""
             if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
             redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]); return 1
             """, Long.class);
+    // 分段累计可在 Redis Lua 中精确处理 Java long 字节量。
+    private static final DefaultRedisScript<List> SAVE_VERIFICATION = new DefaultRedisScript<>("""
+            local function split(bytes)
+                local cut = #bytes - 9
+                if cut <= 0 then return 0, tonumber(bytes) end
+                return tonumber(bytes:sub(1, cut)), tonumber(bytes:sub(cut + 1))
+            end
+            local high, low = 0, 0
+            for i = 2, #ARGV, 2 do
+                local file, offset = ARGV[i], ARGV[i + 1]
+                local before = redis.call('HGET', KEYS[1], file) or '0'
+                if #offset > #before or (#offset == #before and offset > before) then
+                    redis.call('HSET', KEYS[1], file, offset)
+                    local newHigh, newLow = split(offset)
+                    local oldHigh, oldLow = split(before)
+                    high, low = high + newHigh - oldHigh, low + newLow - oldLow
+                end
+            end
+            if high ~= 0 then redis.call('HINCRBY', KEYS[1], '!high', high) end
+            if low ~= 0 then redis.call('HINCRBY', KEYS[1], '!low', low) end
+            redis.call('PEXPIRE', KEYS[1], ARGV[1])
+            return {redis.call('HGET', KEYS[1], '!high') or '0',
+                    redis.call('HGET', KEYS[1], '!low') or '0'}
+            """, List.class);
     private final Map<String, PendingIngestion> pendingIngestion = new ConcurrentHashMap<>();
-    private final Map<Long, FileSpatialMetadataService.MetadataWork> metadataWork = new ConcurrentHashMap<>();
-    private final Set<Long> metadataOutcomes = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService ingestionPublisher = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("geo-ingestion-progress").factory());
     private final ProgressSnapshotProvider provider;
@@ -225,12 +245,13 @@ public class RealtimeProgressService {
         });
     }
 
-    /** 接入线程只投递观察值；读取数据库、更新快照及 SSE 推送由独立调度完成。 */
+    /** 接入线程只投递观察值；更新快照及 SSE 推送由独立调度完成。 */
     public void startIngestion(String id, String type, String title, Long dataSetId, long fileCount, Long totalBytes) {
         offerIngestion(id, pending -> {
             pending.start = new IngestionStart(type, title, dataSetId, fileCount);
             if (totalBytes != null) {
                 pending.put(ProgressUpdate.metric("CONFIRMED_BYTES", "确认落盘字节", 0, totalBytes, ProgressUnit.BYTE));
+                pending.put(ProgressUpdate.metric("VERIFIED_BYTES", "已读取校验字节", 0, totalBytes, ProgressUnit.BYTE));
                 pending.put(ProgressUpdate.stageChanged(ProgressStage.indeterminate("UPLOADING", "正在接收文件")));
             }
         });
@@ -249,20 +270,28 @@ public class RealtimeProgressService {
     public void reportIngestionFile(String id, String fileKey, String fileName, ProgressStage stage) {
         offerIngestion(id, pending -> {
             if (stage == null) pending.active.put(fileKey, null);
-            else pending.active.put(fileKey, new FileWork(fileKey, fileName, stage, TaskStatus.RUNNING, 0));
+            else {
+                pending.active.put(fileKey, new FileWork(fileKey, fileName, stage, TaskStatus.RUNNING, 0));
+                if (stage.unit() == ProgressUnit.BYTE
+                        && ("VERIFYING".equals(stage.code()) || "VERIFYING_SOURCES".equals(stage.code()))) {
+                    pending.verifiedOffsets.merge(fileKey, stage.completed(), Math::max);
+                }
+            }
         });
     }
 
-    public void sealIngestion(String id, String error) {
+    /** 登记记录可确认落盘文件已经完整计算过摘要。 */
+    public void confirmVerifiedUpload(String id, Map<String, Long> offsets) {
+        if (offsets.isEmpty()) return;
+        offerIngestion(id, pending -> offsets.forEach((key, value) -> pending.verifiedOffsets.merge(key, value, Math::max)));
+    }
+
+    public void sealIngestion(String id, String error, ProgressUpdate... updates) {
         offerIngestion(id, pending -> {
+            for (ProgressUpdate update : updates) pending.put(update);
             pending.sealed = true;
             pending.error = error;
-            pending.refresh = true;
         });
-    }
-
-    private void refreshIngestion(String id) {
-        if (id != null) offerIngestion(id, pending -> pending.refresh = true);
     }
 
     private void offerIngestion(String id, java.util.function.Consumer<PendingIngestion> observation) {
@@ -271,16 +300,6 @@ public class RealtimeProgressService {
             observation.accept(pending);
             return pending;
         });
-    }
-
-    @TransactionalEventListener(fallbackExecution = true)
-    public void onMetadataProgress(FileSpatialMetadataService.MetadataProgress event) {
-        metadataOutcomes.addAll(event.fileIds());
-    }
-
-    @EventListener
-    public void onMetadataWork(FileSpatialMetadataService.MetadataWork event) {
-        metadataWork.merge(event.fileId(), event, (old, next) -> old.version() > next.version() ? old : next);
     }
 
     @PostConstruct
@@ -294,11 +313,6 @@ public class RealtimeProgressService {
     }
 
     private void publishIngestionObservations() {
-        try {
-            collectMetadataObservations();
-        } catch (RuntimeException ex) {
-            log.warn("读取文件组进度失败: {}", ex.getMessage());
-        }
         for (String id : pendingIngestion.keySet()) {
             PendingIngestion pending = pendingIngestion.remove(id);
             if (pending == null) continue;
@@ -314,7 +328,13 @@ public class RealtimeProgressService {
                     pending.put(ProgressUpdate.metric("CONFIRMED_BYTES", "确认落盘字节",
                             confirmed, bytes.total(), ProgressUnit.BYTE));
                 }
-                if (change(id, old -> projectIngestion(old, pending)) != null) continue;
+                String verificationKey = PROGRESS_PREFIX + id + ":verification";
+                pending.verifiedBytes = saveVerification(verificationKey, pending.verifiedOffsets);
+                ProgressSnapshot snapshot = change(id, old -> projectIngestion(old, pending));
+                if (snapshot != null) {
+                    if (snapshot.status().isTerminal()) redis.expire(verificationKey, RETENTION);
+                    continue;
+                }
             } catch (RuntimeException ex) {
                 log.warn("发布接入进度失败: progressId={}, cause={}", id, ex.getMessage());
             }
@@ -325,25 +345,17 @@ public class RealtimeProgressService {
         }
     }
 
-    private void collectMetadataObservations() {
-        List<Long> outcomes = List.copyOf(metadataOutcomes);
-        if (!outcomes.isEmpty()) {
-            metadataOutcomes.removeAll(outcomes);
-            try {
-                for (String id : provider.ingestionIds(outcomes)) refreshIngestion(id);
-            } catch (RuntimeException ex) {
-                metadataOutcomes.addAll(outcomes);
-                throw ex;
-            }
-        }
-        metadataWork.forEach((fileId, event) -> {
-            if (!metadataWork.remove(fileId, event)) return;
-            GisFileMeta file = provider.ingestionFile(fileId);
-            if (file == null || file.getIngestProgressId() == null || !"RUNNING".equals(file.getMetadataStatus())
-                    || !Objects.equals(event.version(), file.getMetadataVersion())) return;
-            FileWork work = new FileWork(fileId.toString(), file.getOriginalName(), event.stage(), TaskStatus.RUNNING, event.version());
-            offerIngestion(file.getIngestProgressId(), pending -> pending.active.put(work.fileId(), work));
+    private long saveVerification(String key, Map<String, Long> offsets) {
+        List<String> arguments = new ArrayList<>(1 + offsets.size() * 2);
+        arguments.add(Long.toString(ACTIVE_RETENTION.toMillis()));
+        offsets.forEach((file, offset) -> {
+            arguments.add(file);
+            arguments.add(Long.toString(offset));
         });
+        List<?> result = redis.execute(SAVE_VERIFICATION, List.of(key), arguments.toArray());
+        if (result == null || result.size() != 2) throw new IllegalStateException("读取批次校验字节失败");
+        return Math.addExact(Math.multiplyExact(Long.parseLong(result.get(0).toString()), VERIFICATION_BASE),
+                Long.parseLong(result.get(1).toString()));
     }
 
     private ProgressSnapshot projectIngestion(ProgressSnapshot old, PendingIngestion pending) {
@@ -356,46 +368,63 @@ public class RealtimeProgressService {
         ProgressSummary summary = old.summary();
         for (ProgressUpdate update : pending.updates.values()) {
             if (update instanceof ProgressUpdate.StageChanged value) stage = normalizeStage(value.stage());
-            else if (update instanceof ProgressUpdate.SummaryChanged value)
-                summary = new ProgressSummary(Math.max(summary.total(), value.summary().total()),
-                        summary.succeeded(), summary.failed(), summary.skipped(), summary.unit());
+            else if (update instanceof ProgressUpdate.SummaryChanged value) summary = value.summary();
             else if (update instanceof ProgressUpdate.MetricChanged value)
                 metrics.merge(value.metric().code(), value.metric(), RealtimeProgressService::laterIngestionMetric);
         }
         pending.active.forEach((key, work) -> {
             if (work == null) active.remove(key);
-            else if (!active.containsKey(key) || active.get(key).runVersion() <= work.runVersion()) active.put(key, work);
+            else active.put(key, work);
         });
         ErrorInfo error = old.error();
-        if (pending.sealed) {
-            metrics.put("INGESTION_SEALED", new Metric("INGESTION_SEALED", "接入输入已收口", 1, 1L, ProgressUnit.OPERATION));
-            if (pending.error != null) error = new ErrorInfo("INGESTION_FAILED", pending.error);
-        }
-        boolean sealed = metrics.containsKey("INGESTION_SEALED");
-        boolean done = false;
-        if (pending.refresh || pending.sealed) {
-            var observed = provider.ingestionProgress(old.progressId(), summary.total(), metrics);
-            metrics = observed.metrics();
-            summary = observed.summary();
-            active.values().removeIf(work -> work.runVersion() > 0 && !provider.isExtracting(work.fileId()));
-            done = sealed && !observed.pending() && (summary.processed() == summary.total() || error != null);
-        }
         TaskStatus status = TaskStatus.RUNNING;
-        if (done) {
+        if (pending.sealed) {
+            if (pending.error != null || summary.failed() > 0) {
+                error = new ErrorInfo("INGESTION_FAILED", pending.error == null
+                        ? "部分或全部文件登记失败" : pending.error);
+            }
             status = summary.failed() == 0 && error == null ? TaskStatus.COMPLETED
                     : summary.succeeded() == 0 ? TaskStatus.FAILED : TaskStatus.PARTIAL_FAILED;
-            stage = ProgressStage.indeterminate(status.name(), "接入结束");
+            stage = ProgressStage.indeterminate(status.name(), switch (status) {
+                case COMPLETED -> "文件登记完成";
+                case PARTIAL_FAILED -> "部分文件登记失败";
+                default -> "文件登记失败";
+            });
             active.clear();
-        } else if (sealed) {
-            stage = ProgressStage.indeterminate("EXTRACTING_METADATA", "接收登记结束，正在解析文件组");
         }
-        if (done && error == null && summary.failed() > 0)
-            error = new ErrorInfo("INGESTION_FAILED", "部分或全部文件接入失败，请查看文件组结果");
-        Metric resolved = resolvedIngestionBytes(metrics);
+
+        boolean upload = "GIS_UPLOAD".equals(old.type());
+        Metric source = metrics.get(upload ? "CONFIRMED_BYTES" : "DISCOVERED_BYTES");
+        Long total = source == null ? null : source.total();
+        Metric verification = metrics.get("VERIFIED_BYTES");
+        Long verificationTotal = verification == null ? null : verification.total();
+        long verified = Math.max(pending.verifiedBytes, verification == null ? 0 : verification.value());
+        if (pending.sealed && upload && total != null) {
+            verified = Math.max(verified, total - metricValue(metrics, "INPUT_FAILED_BYTES"));
+        }
+        if (verificationTotal != null) verified = Math.min(verified, verificationTotal);
+        if (verification != null || verified > 0) {
+            metrics.put("VERIFIED_BYTES", new Metric("VERIFIED_BYTES", "已读取校验字节", verified,
+                    verificationTotal, ProgressUnit.BYTE));
+        }
         Integer percent = null;
-        if (resolved != null) {
-            metrics.put(resolved.code(), resolved);
-            percent = (int) (100d * resolved.value() / resolved.total());
+        if (total != null && total > 0 && verificationTotal != null) {
+            long primaryCompleted = upload ? source.value() : metricValue(metrics, "REGISTERED_BYTES")
+                    + metricValue(metrics, "SKIPPED_BYTES") + metricValue(metrics, "INPUT_FAILED_BYTES");
+            if (!pending.sealed && primaryCompleted == total) {
+                stage = ProgressStage.indeterminate("INGESTING", upload
+                        ? "文件已接收，正在核对登记" : "扫描登记结束，正在核对文件组");
+            }
+            long skippedVerification = Math.min(verificationTotal - verified, metricValue(metrics, "VERIFICATION_SKIPPED_BYTES"));
+            BigInteger planned = BigInteger.valueOf(total).add(BigInteger.valueOf(verificationTotal));
+            BigInteger completed = BigInteger.valueOf(primaryCompleted).add(BigInteger.valueOf(verified + skippedVerification));
+            if (pending.sealed || completed.compareTo(planned) < 0) {
+                percent = completed.multiply(BigInteger.valueOf(100)).divide(planned).intValueExact();
+                if (planned.bitLength() <= Long.SIZE - 1) {
+                    stage = ProgressStage.determinate(stage.code(), stage.message(), completed.longValueExact(),
+                            planned.longValueExact(), ProgressUnit.BYTE);
+                }
+            }
         }
         List<Metric> currentMetrics = List.copyOf(metrics.values());
         List<FileWork> currentWork = List.copyOf(active.values());
@@ -404,7 +433,7 @@ public class RealtimeProgressService {
                 && Objects.equals(percent, old.overall().percent()) && Objects.equals(error, old.error())) return old;
         return new ProgressSnapshot(old.progressId(), old.correlationId(), old.type(), old.category(), old.title(),
                 status, Overall.of(percent), stage, currentMetrics, currentWork, summary, old.resource(), error,
-                old.startedAt(), done ? LocalDateTime.now() : null, nextRevision(old));
+                old.startedAt(), pending.sealed ? LocalDateTime.now() : null, nextRevision(old));
     }
 
     private static Metric laterIngestionMetric(Metric previous, Metric incoming) {
@@ -412,18 +441,6 @@ public class RealtimeProgressService {
         Long total = incoming.total() != null ? incoming.total() : previous.total();
         if (total != null && total < value) total = value;
         return new Metric(incoming.code(), incoming.name(), value, total, incoming.unit());
-    }
-
-    /** 每个文件只按清单大小计一次，已接入、失败或跳过都表示已有处理结果。 */
-    private static Metric resolvedIngestionBytes(Map<String, Metric> metrics) {
-        Metric received = metrics.get("CONFIRMED_BYTES");
-        Metric discovered = metrics.get("DISCOVERED_BYTES");
-        Long total = received != null ? received.total() : discovered == null ? null : discovered.total();
-        if (total == null || total == 0) return null;
-        long resolved = Math.min(total, metricValue(metrics, "SETTLED_BYTES"));
-        resolved += Math.min(total - resolved, metricValue(metrics, "SKIPPED_BYTES"));
-        resolved += Math.min(total - resolved, metricValue(metrics, "INPUT_FAILED_BYTES"));
-        return new Metric("RESOLVED_BYTES", "已有接入结果的字节", resolved, total, ProgressUnit.BYTE);
     }
 
     private static long metricValue(Map<String, Metric> metrics, String code) {
@@ -439,10 +456,11 @@ public class RealtimeProgressService {
         final long createdAt = System.nanoTime();
         final Map<String, ProgressUpdate> updates = new LinkedHashMap<>();
         final Map<String, FileWork> active = new LinkedHashMap<>();
+        final Map<String, Long> verifiedOffsets = new LinkedHashMap<>();
+        long verifiedBytes;
         IngestionStart start;
         UploadBytes uploadBytes;
         boolean sealed;
-        boolean refresh;
         String error;
 
         void put(ProgressUpdate update) {
@@ -457,13 +475,13 @@ public class RealtimeProgressService {
         PendingIngestion followedBy(PendingIngestion newer) {
             newer.updates.values().forEach(this::put);
             active.putAll(newer.active);
+            newer.verifiedOffsets.forEach((key, offset) -> verifiedOffsets.merge(key, offset, Math::max));
             if (newer.start != null) start = newer.start;
             if (newer.uploadBytes != null) uploadBytes = newer.uploadBytes;
             if (newer.sealed) {
                 sealed = true;
                 error = newer.error;
             }
-            refresh |= newer.refresh;
             return this;
         }
     }

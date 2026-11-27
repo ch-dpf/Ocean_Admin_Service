@@ -21,7 +21,6 @@ import org.ocean.admin.gis.mapper.GisVectorResourceMapper;
 import org.ocean.admin.gis.processing.input.ControlledWorkspaceResolver;
 import org.ocean.admin.gis.vo.GisFileMetaVO;
 import org.ocean.admin.gis.progress.ProgressStage;
-import org.ocean.admin.gis.progress.ProgressUnit;
 import org.springframework.stereotype.Service;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -55,15 +54,9 @@ public class FileSpatialMetadataService {
     private final ApplicationEventPublisher events;
 
     /** null表示领取或心跳，true/false表示已提交的解析或删除结果。事件不创建业务任务。 */
-    public record MetadataProgress(List<Long> fileIds, Boolean succeeded) {
-        public MetadataProgress { fileIds = List.copyOf(fileIds); }
-    }
-
     public record MetadataReady(List<Long> fileIds) {
         public MetadataReady { fileIds = List.copyOf(fileIds); }
     }
-
-    public record MetadataWork(Long fileId, long version, ProgressStage stage) { }
 
     /** 扫描结束后一次放行；过期或已被删除的等待文件不再获得执行资格。 */
     public void releaseIngestion(String progressId) {
@@ -84,21 +77,13 @@ public class FileSpatialMetadataService {
         }
     }
 
-    private void notifyMetadataResult(List<Long> fileIds, Boolean succeeded) {
-        try { events.publishEvent(new MetadataProgress(fileIds, succeeded)); }
-        catch (RuntimeException ex) { log.debug("文件解析结果通知不可用: fileCount={}", fileIds.size(), ex); }
-    }
-
     public void renewIngestionWaiting(String progressId) {
         spatialMapper.renewIngestionWaiting(progressId, LocalDateTime.now().plusMinutes(15));
     }
 
     /** 接入前置阶段失去活动后明确失败，保留文件供删除后重新录入。 */
     public void expireIngestionWaiting() {
-        transactions.executeWithoutResult(status -> {
-            List<Long> expired = spatialMapper.expireIngestionWaiting();
-            if (!expired.isEmpty()) notifyMetadataResult(expired, false);
-        });
+        transactions.executeWithoutResult(status -> spatialMapper.expireIngestionWaiting());
     }
 
     public void extract(Long fileId) {
@@ -107,9 +92,7 @@ public class FileSpatialMetadataService {
         GisFileGroup group = fileGroups.startExtraction(claim);
         if (group == null) return;
         List<GisFileMeta> members = fileGroups.members(group.getId());
-        List<Long> memberIds = members.stream().map(GisFileMeta::getId).toList();
-        notifyMetadataResult(memberIds, null);
-        Consumer<ProgressStage> progress = metadataProgress(claim);
+        Consumer<ProgressStage> progress = ignored -> { };
         Runnable heartbeat = leaseHeartbeat(claim);
         Runnable claimGuard = () -> {
             // 与删除和任务提交保持同一锁顺序，避免建层外键回锁数据集时形成环路。
@@ -155,11 +138,10 @@ public class FileSpatialMetadataService {
         boolean vectorGroup = vector;
         String code = errorCode;
         String message = errorMessage;
-        if (code == null) progress.accept(ProgressStage.determinate("COMMITTING", "提交文件组空间信息与导入结果", 0, 1, ProgressUnit.OPERATION));
-        Boolean committed = transactions.execute(status -> {
-            if (dataSetMapper.selectActiveByIdForUpdate(claim.getDataSetId()) == null || !fileGroups.lockCurrent(group)) return false;
+        transactions.executeWithoutResult(status -> {
+            if (dataSetMapper.selectActiveByIdForUpdate(claim.getDataSetId()) == null || !fileGroups.lockCurrent(group)) return;
             GisFileMeta locked = spatialMapper.lockClaim(fileId, claim.getMetadataVersion());
-            if (locked == null) return false;
+            if (locked == null) return;
             if (vectorGroup && code != null) vectorIngestion.discardIncompleteLayers(fileId);
             spatialMapper.deleteByFileId(fileId);
             for (GisFileSpatialMetadata item : extracted) spatialMapper.insert(item);
@@ -178,12 +160,7 @@ public class FileSpatialMetadataService {
                     .set(GisFileMeta::getRepresentativeExtentKind, null)
                     .set(GisFileMeta::getUpdateTime, LocalDateTime.now()));
             fileGroups.finishExtraction(group, result, code, message);
-            notifyMetadataResult(memberIds, code == null);
-            return true;
         });
-        if (!Boolean.TRUE.equals(committed)) return;
-        progress.accept(code == null ? ProgressStage.determinate("COMMITTING", "文件组导入完成", 1, 1, ProgressUnit.OPERATION)
-                : ProgressStage.indeterminate("FAILED", message));
     }
 
     private GisFileFormat ingestionFormat(GisFileGroup group) {
@@ -280,18 +257,6 @@ public class FileSpatialMetadataService {
                     .set(GisFileMeta::getMetadataErrorCode, code)
                     .set(GisFileMeta::getMetadataErrorMessage, abbreviate(message))
                     .set(GisFileMeta::getUpdateTime, LocalDateTime.now()));
-            List<Long> affected = group == null ? List.of(fileId)
-                    : fileGroups.members(group.getId()).stream().map(GisFileMeta::getId).toList();
-            notifyMetadataResult(affected, false);
-        });
-    }
-    private Consumer<ProgressStage> metadataProgress(GisFileMeta claim) {
-        return ProgressStage.throttled(work -> {
-            try {
-                events.publishEvent(new MetadataWork(claim.getId(), claim.getMetadataVersion(), work));
-            } catch (RuntimeException ex) {
-                log.warn("文件解析进度通知失败: fileId={}, reason={}", claim.getId(), ex.getMessage());
-            }
         });
     }
 
@@ -329,7 +294,6 @@ public class FileSpatialMetadataService {
                     throw new MetadataException("LEASE_LOST", "解析任务租约已失效");
                 }
                 renewedAt = now;
-                notifyMetadataResult(List.of(claim.getId()), null);
             }
         };
     }

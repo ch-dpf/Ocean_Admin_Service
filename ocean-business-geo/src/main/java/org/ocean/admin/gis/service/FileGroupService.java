@@ -256,7 +256,6 @@ public class FileGroupService {
             long size = members.stream().filter(file -> "READY".equals(file.getFileStatus())).mapToLong(GisFileMeta::getSizeBytes).sum();
             int count = (int) members.stream().filter(file -> "READY".equals(file.getFileStatus())).count();
             if (dataSets.adjustFileStatistics(group.getDataSetId(), -count, -size) != 1) throw new IllegalStateException("数据集文件统计更新失败");
-            events.publishEvent(new FileSpatialMetadataService.MetadataProgress(members.stream().map(GisFileMeta::getId).toList(), false));
         });
     }
 
