@@ -3,25 +3,32 @@ package org.ocean.admin.gis.progress;
 import java.util.Objects;
 
 /** 对实时任务状态的一次明确修改。 */
-public sealed interface ProgressUpdate permits
-        ProgressUpdate.StageChanged, // 阶段变更
-        ProgressUpdate.OverallProgressChanged, // 总体进度变更
-        ProgressUpdate.ResultChanged, // 结果变更
-        ProgressUpdate.MetricChanged,
-        ProgressUpdate.SummaryChanged {
+public sealed interface ProgressUpdate
+        permits ProgressUpdate.StageChanged, // 阶段变更
+                ProgressUpdate.OverallProgressChanged, // 总体进度变更
+                ProgressUpdate.ResultChanged, // 结果变更
+                ProgressUpdate.MetricChanged,
+                ProgressUpdate.SummaryChanged {
 
-    static ProgressUpdate metric(String code, String name, long value, Long total, ProgressUnit unit) {
+    static ProgressUpdate metric(
+            String code, String name, long value, Long total, ProgressUnit unit) {
         return new MetricChanged(new ProgressSnapshot.Metric(code, name, value, total, unit));
     }
 
-    static ProgressUpdate summaryChanged(ProgressSummary summary) { return new SummaryChanged(summary); }
+    static ProgressUpdate summaryChanged(ProgressSummary summary) {
+        return new SummaryChanged(summary);
+    }
 
     record MetricChanged(ProgressSnapshot.Metric metric) implements ProgressUpdate {
-        public MetricChanged { Objects.requireNonNull(metric); }
+        public MetricChanged {
+            Objects.requireNonNull(metric);
+        }
     }
 
     record SummaryChanged(ProgressSummary summary) implements ProgressUpdate {
-        public SummaryChanged { Objects.requireNonNull(summary); }
+        public SummaryChanged {
+            Objects.requireNonNull(summary);
+        }
     }
 
     static ProgressUpdate stageChanged(ProgressStage stage) {
@@ -57,5 +64,4 @@ public sealed interface ProgressUpdate permits
             }
         }
     }
-
 }

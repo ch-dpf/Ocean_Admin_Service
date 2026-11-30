@@ -61,7 +61,9 @@ public class TileMatrix {
     public void deleteObjects() {
         for (List<GeographicTerrainTile> row : tilesMatrixRowCol) {
             for (GeographicTerrainTile tile : row) {
-                if (tile != null) {tile.deleteObjects();}
+                if (tile != null) {
+                    tile.deleteObjects();
+                }
             }
         }
 
@@ -69,7 +71,8 @@ public class TileMatrix {
         listHalfEdges.clear();
     }
 
-    private boolean refineAdjacentTilesVertically(TerrainMesh upMesh, TerrainMesh downMesh, boolean isModify) {
+    private boolean refineAdjacentTilesVertically(
+            TerrainMesh upMesh, TerrainMesh downMesh, boolean isModify) {
         if (upMesh == null || downMesh == null) {
             return false;
         }
@@ -82,8 +85,12 @@ public class TileMatrix {
             int splitCountUp = 0;
             int splitCountDown = 0;
 
-            splitCountUp = refineTileOneSide(upMesh, downTileUpVertices, CardinalDirection.SOUTH, isModify);
-            splitCountDown = refineTileOneSide(downMesh, upTileDownVertices, CardinalDirection.NORTH, isModify);
+            splitCountUp =
+                    refineTileOneSide(
+                            upMesh, downTileUpVertices, CardinalDirection.SOUTH, isModify);
+            splitCountDown =
+                    refineTileOneSide(
+                            downMesh, upTileDownVertices, CardinalDirection.NORTH, isModify);
 
             return true;
         }
@@ -91,7 +98,8 @@ public class TileMatrix {
         return false;
     }
 
-    private boolean refineAdjacentTilesHorizontally(TerrainMesh leftMesh, TerrainMesh rightMesh, boolean isModify) {
+    private boolean refineAdjacentTilesHorizontally(
+            TerrainMesh leftMesh, TerrainMesh rightMesh, boolean isModify) {
         if (leftMesh == null || rightMesh == null) {
             return false;
         }
@@ -103,15 +111,23 @@ public class TileMatrix {
 
             int splitCountLeft = 0;
             int splitCountRight = 0;
-            splitCountLeft = refineTileOneSide(leftMesh, rightTileLeftVertices, CardinalDirection.EAST, isModify);
-            splitCountRight = refineTileOneSide(rightMesh, leftTileRightVertices, CardinalDirection.WEST, isModify);
+            splitCountLeft =
+                    refineTileOneSide(
+                            leftMesh, rightTileLeftVertices, CardinalDirection.EAST, isModify);
+            splitCountRight =
+                    refineTileOneSide(
+                            rightMesh, leftTileRightVertices, CardinalDirection.WEST, isModify);
             return true;
         }
 
         return false;
     }
 
-    private int refineTileOneSide(TerrainMesh meshToRefine, List<TerrainVertex> vertices, CardinalDirection tileSide, boolean isModify) {
+    private int refineTileOneSide(
+            TerrainMesh meshToRefine,
+            List<TerrainVertex> vertices,
+            CardinalDirection tileSide,
+            boolean isModify) {
         double error = 1e-6;
         int verticesCount = vertices.size();
         boolean triangleSplit = false;
@@ -149,7 +165,13 @@ public class TileMatrix {
                         TerrainTriangle triangle = hEdge.getTriangle();
                         try {
                             this.listHalfEdges.clear();
-                            meshToRefine.splitTriangle(triangle, this.manager.getTerrainElevationModeler(), this.manager.getTriangleList(), this.listHalfEdges, isModify, null);
+                            meshToRefine.splitTriangle(
+                                    triangle,
+                                    this.manager.getTerrainElevationModeler(),
+                                    this.manager.getTriangleList(),
+                                    this.listHalfEdges,
+                                    isModify,
+                                    null);
                             this.listHalfEdges.clear();
                             splitCount++;
                         } catch (Exception e) {
@@ -183,9 +205,15 @@ public class TileMatrix {
         return splitCount;
     }
 
-    private boolean setTwinsBetweenHalfEdgesInverseOrder(List<TerrainHalfEdge> listHEdges_A, List<TerrainHalfEdge> listHEdges_B) {
+    private boolean setTwinsBetweenHalfEdgesInverseOrder(
+            List<TerrainHalfEdge> listHEdges_A, List<TerrainHalfEdge> listHEdges_B) {
         if (listHEdges_A.size() != listHEdges_B.size()) {
-            log.error("The size of the halfEdges lists are different." + "A_size: " + listHEdges_A.size() + ", B_size: " + listHEdges_B.size());
+            log.error(
+                    "The size of the halfEdges lists are different."
+                            + "A_size: "
+                            + listHEdges_A.size()
+                            + ", B_size: "
+                            + listHEdges_B.size());
             return false;
         }
 
@@ -212,8 +240,10 @@ public class TileMatrix {
             TerrainVertex startVertex2 = halfEdge2.getStartVertex();
             TerrainVertex endVertex2 = halfEdge2.getEndVertex();
 
-            List<TerrainHalfEdge> outingHalfEdges_strVertex2 = startVertex2.getAllOutingHalfEdges(listHalfEdges);
-            List<TerrainHalfEdge> outingHalfEdges_endVertex2 = endVertex2.getAllOutingHalfEdges(secondHalfEdges);
+            List<TerrainHalfEdge> outingHalfEdges_strVertex2 =
+                    startVertex2.getAllOutingHalfEdges(listHalfEdges);
+            List<TerrainHalfEdge> outingHalfEdges_endVertex2 =
+                    endVertex2.getAllOutingHalfEdges(secondHalfEdges);
 
             for (TerrainHalfEdge outingHalfEdge : outingHalfEdges_strVertex2) {
 
@@ -242,7 +272,9 @@ public class TileMatrix {
                 endVertex2.setObjectStatus(TerrainObjectStatus.DELETED);
             }
 
-            if (startVertex.getOutingHEdge() == null || startVertex.getOutingHEdge().getObjectStatus() == TerrainObjectStatus.DELETED) {
+            if (startVertex.getOutingHEdge() == null
+                    || startVertex.getOutingHEdge().getObjectStatus()
+                            == TerrainObjectStatus.DELETED) {
 
                 for (TerrainHalfEdge outingHalfEdge : outingHalfEdges_endVertex2) {
                     if (outingHalfEdge.getObjectStatus() != TerrainObjectStatus.DELETED) {
@@ -252,7 +284,9 @@ public class TileMatrix {
                 }
             }
 
-            if (endVertex.getOutingHEdge() == null || endVertex.getOutingHEdge().getObjectStatus() == TerrainObjectStatus.DELETED) {
+            if (endVertex.getOutingHEdge() == null
+                    || endVertex.getOutingHEdge().getObjectStatus()
+                            == TerrainObjectStatus.DELETED) {
                 for (TerrainHalfEdge outingHalfEdge : outingHalfEdges_strVertex2) {
                     if (outingHalfEdge.getObjectStatus() != TerrainObjectStatus.DELETED) {
                         endVertex.setOutingHEdge(outingHalfEdge);
@@ -261,11 +295,14 @@ public class TileMatrix {
                 }
             }
 
-            if (startVertex.getOutingHEdge() == null || startVertex.getOutingHEdge().getObjectStatus() == TerrainObjectStatus.DELETED) {
+            if (startVertex.getOutingHEdge() == null
+                    || startVertex.getOutingHEdge().getObjectStatus()
+                            == TerrainObjectStatus.DELETED) {
 
                 boolean foundValid = false;
                 for (TerrainHalfEdge edge : listHEdges_A) {
-                    if (edge.getStartVertex() == startVertex && edge.getObjectStatus() != TerrainObjectStatus.DELETED) {
+                    if (edge.getStartVertex() == startVertex
+                            && edge.getObjectStatus() != TerrainObjectStatus.DELETED) {
                         startVertex.setOutingHEdge(edge);
                         foundValid = true;
                         break;
@@ -273,17 +310,23 @@ public class TileMatrix {
                 }
 
                 if (!foundValid) {
-                    log.warn("Failed to find valid outingHEdge for vertex {} after consolidation. " + "Marking as DELETED to prevent topology corruption.", startVertex.getId());
+                    log.warn(
+                            "Failed to find valid outingHEdge for vertex {} after consolidation. "
+                                    + "Marking as DELETED to prevent topology corruption.",
+                            startVertex.getId());
                     startVertex.setOutingHEdge(null);
                     startVertex.setObjectStatus(TerrainObjectStatus.DELETED);
                 }
             }
 
-            if (endVertex.getOutingHEdge() == null || endVertex.getOutingHEdge().getObjectStatus() == TerrainObjectStatus.DELETED) {
+            if (endVertex.getOutingHEdge() == null
+                    || endVertex.getOutingHEdge().getObjectStatus()
+                            == TerrainObjectStatus.DELETED) {
 
                 boolean foundValid = false;
                 for (TerrainHalfEdge edge : listHEdges_A) {
-                    if (edge.getStartVertex() == endVertex && edge.getObjectStatus() != TerrainObjectStatus.DELETED) {
+                    if (edge.getStartVertex() == endVertex
+                            && edge.getObjectStatus() != TerrainObjectStatus.DELETED) {
                         endVertex.setOutingHEdge(edge);
                         foundValid = true;
                         break;
@@ -291,7 +334,10 @@ public class TileMatrix {
                 }
 
                 if (!foundValid) {
-                    log.warn("Failed to find valid outingHEdge for vertex {} after consolidation. " + "Marking as DELETED to prevent topology corruption.", endVertex.getId());
+                    log.warn(
+                            "Failed to find valid outingHEdge for vertex {} after consolidation. "
+                                    + "Marking as DELETED to prevent topology corruption.",
+                            endVertex.getId());
                     endVertex.setOutingHEdge(null);
                     endVertex.setObjectStatus(TerrainObjectStatus.DELETED);
                 }
@@ -301,7 +347,8 @@ public class TileMatrix {
         return true;
     }
 
-    public void makeMatrixMeshModifyMode(boolean isFirstGeneration) throws TransformException, IOException {
+    public void makeMatrixMeshModifyMode(boolean isFirstGeneration)
+            throws TransformException, IOException {
         TileIndices tileIndices = new TileIndices();
 
         boolean originIsLeftUp = this.manager.isOriginIsLeftUp();
@@ -322,10 +369,15 @@ public class TileMatrix {
             for (int X = minTileX; X <= maxTileX; X++) {
                 tileIndices.set(X, Y, tilesRange.getTileDepth());
 
-                GeographicTerrainTile tile = this.manager.loadOrCreateGeographicTerrainTile(tileIndices);
+                GeographicTerrainTile tile =
+                        this.manager.loadOrCreateGeographicTerrainTile(tileIndices);
                 if (counter >= 100) {
                     counter = 0;
-                    log.debug("Loading Tile Level : {}, i : {}/{}", tileIndices.getL(), counterAux, totalTiles);
+                    log.debug(
+                            "Loading Tile Level : {}, i : {}/{}",
+                            tileIndices.getL(),
+                            counterAux,
+                            totalTiles);
                 }
 
                 tilesListRow.add(tile);
@@ -354,15 +406,24 @@ public class TileMatrix {
                         rowMesh = tileMesh;
                     } else {
 
-                        List<TerrainHalfEdge> rowMeshRightHalfEdges = rowMesh.getRightHalfEdgesSortedDownToUp();
-                        List<TerrainHalfEdge> tileMeshLeftHalfEdges = tileMesh.getLeftHalfEdgesSortedUpToDown();
+                        List<TerrainHalfEdge> rowMeshRightHalfEdges =
+                                rowMesh.getRightHalfEdgesSortedDownToUp();
+                        List<TerrainHalfEdge> tileMeshLeftHalfEdges =
+                                tileMesh.getLeftHalfEdgesSortedUpToDown();
 
                         if (!rowMeshRightHalfEdges.isEmpty()) {
                             if (rowMeshRightHalfEdges.size() != tileMeshLeftHalfEdges.size()) {
-                                log.debug("The size of the halfEdges lists are different." + "rowMeshRightHalfEdges_size: " + rowMeshRightHalfEdges.size() + ", tileMeshLeftHalfEdges_size: " + tileMeshLeftHalfEdges.size());
-                                refineAdjacentTilesHorizontally(rowMesh, tileMesh, context.isModify());
+                                log.debug(
+                                        "The size of the halfEdges lists are different."
+                                                + "rowMeshRightHalfEdges_size: "
+                                                + rowMeshRightHalfEdges.size()
+                                                + ", tileMeshLeftHalfEdges_size: "
+                                                + tileMeshLeftHalfEdges.size());
+                                refineAdjacentTilesHorizontally(
+                                        rowMesh, tileMesh, context.isModify());
                             }
-                            this.setTwinsBetweenHalfEdgesInverseOrder(rowMeshRightHalfEdges, tileMeshLeftHalfEdges);
+                            this.setTwinsBetweenHalfEdgesInverseOrder(
+                                    rowMeshRightHalfEdges, tileMeshLeftHalfEdges);
 
                             rowMesh.removeDeletedObjects();
                             rowMesh.mergeMesh(tileMesh);
@@ -385,28 +446,39 @@ public class TileMatrix {
             } else {
                 if (originIsLeftUp) {
 
-                    List<TerrainHalfEdge> resultMeshDownHalfEdges = resultMesh.getDownHalfEdgesSortedLeftToRight();
-                    List<TerrainHalfEdge> rowMeshUpHalfEdges = rowMesh.getUpHalfEdgesSortedRightToLeft();
+                    List<TerrainHalfEdge> resultMeshDownHalfEdges =
+                            resultMesh.getDownHalfEdgesSortedLeftToRight();
+                    List<TerrainHalfEdge> rowMeshUpHalfEdges =
+                            rowMesh.getUpHalfEdgesSortedRightToLeft();
 
                     if (!resultMeshDownHalfEdges.isEmpty()) {
 
                         if (resultMeshDownHalfEdges.size() != rowMeshUpHalfEdges.size()) {
-                            log.debug("The size of the halfEdges lists are different." + "resultMeshDownHalfEdges_size: " + resultMeshDownHalfEdges.size() + ", rowMeshUpHalfEdges_size: " + rowMeshUpHalfEdges.size());
+                            log.debug(
+                                    "The size of the halfEdges lists are different."
+                                            + "resultMeshDownHalfEdges_size: "
+                                            + resultMeshDownHalfEdges.size()
+                                            + ", rowMeshUpHalfEdges_size: "
+                                            + rowMeshUpHalfEdges.size());
                             refineAdjacentTilesVertically(resultMesh, rowMesh, context.isModify());
                         }
-                        this.setTwinsBetweenHalfEdgesInverseOrder(resultMeshDownHalfEdges, rowMeshUpHalfEdges);
+                        this.setTwinsBetweenHalfEdgesInverseOrder(
+                                resultMeshDownHalfEdges, rowMeshUpHalfEdges);
 
                         resultMesh.removeDeletedObjects();
                         resultMesh.mergeMesh(rowMesh);
                     }
                 } else {
 
-                    List<TerrainHalfEdge> resultMeshUpHalfEdges = resultMesh.getUpHalfEdgesSortedRightToLeft();
-                    List<TerrainHalfEdge> rowMeshDownHalfEdges = rowMesh.getDownHalfEdgesSortedLeftToRight();
+                    List<TerrainHalfEdge> resultMeshUpHalfEdges =
+                            resultMesh.getUpHalfEdgesSortedRightToLeft();
+                    List<TerrainHalfEdge> rowMeshDownHalfEdges =
+                            rowMesh.getDownHalfEdgesSortedLeftToRight();
 
                     if (!resultMeshUpHalfEdges.isEmpty()) {
 
-                        this.setTwinsBetweenHalfEdgesInverseOrder(resultMeshUpHalfEdges, rowMeshDownHalfEdges);
+                        this.setTwinsBetweenHalfEdgesInverseOrder(
+                                resultMeshUpHalfEdges, rowMeshDownHalfEdges);
 
                         resultMesh.removeDeletedObjects();
                         resultMesh.mergeMesh(rowMesh);
@@ -477,7 +549,11 @@ public class TileMatrix {
                 }
                 if (counter >= 100) {
                     counter = 0;
-                    log.debug("Loading Tile Level : {}, i : {}/{}", tileIndices.getL(), counterAux, totalTiles);
+                    log.debug(
+                            "Loading Tile Level : {}, i : {}/{}",
+                            tileIndices.getL(),
+                            counterAux,
+                            totalTiles);
                 }
 
                 tilesListRow.add(tile);
@@ -506,11 +582,14 @@ public class TileMatrix {
                         rowMesh = tileMesh;
                     } else {
 
-                        List<TerrainHalfEdge> rowMeshRightHalfEdges = rowMesh.getRightHalfEdgesSortedDownToUp();
-                        List<TerrainHalfEdge> tileMeshLeftHalfEdges = tileMesh.getLeftHalfEdgesSortedUpToDown();
+                        List<TerrainHalfEdge> rowMeshRightHalfEdges =
+                                rowMesh.getRightHalfEdgesSortedDownToUp();
+                        List<TerrainHalfEdge> tileMeshLeftHalfEdges =
+                                tileMesh.getLeftHalfEdgesSortedUpToDown();
 
                         if (!rowMeshRightHalfEdges.isEmpty()) {
-                            this.setTwinsBetweenHalfEdgesInverseOrder(rowMeshRightHalfEdges, tileMeshLeftHalfEdges);
+                            this.setTwinsBetweenHalfEdgesInverseOrder(
+                                    rowMeshRightHalfEdges, tileMeshLeftHalfEdges);
 
                             rowMesh.removeDeletedObjects();
                             rowMesh.mergeMesh(tileMesh);
@@ -533,28 +612,33 @@ public class TileMatrix {
             } else {
                 if (originIsLeftUp) {
 
-                    List<TerrainHalfEdge> resultMeshDownHalfEdges = resultMesh.getDownHalfEdgesSortedLeftToRight();
-                    List<TerrainHalfEdge> rowMeshUpHalfEdges = rowMesh.getUpHalfEdgesSortedRightToLeft();
+                    List<TerrainHalfEdge> resultMeshDownHalfEdges =
+                            resultMesh.getDownHalfEdgesSortedLeftToRight();
+                    List<TerrainHalfEdge> rowMeshUpHalfEdges =
+                            rowMesh.getUpHalfEdgesSortedRightToLeft();
 
                     if (!resultMeshDownHalfEdges.isEmpty()) {
 
-                        this.setTwinsBetweenHalfEdgesInverseOrder(resultMeshDownHalfEdges, rowMeshUpHalfEdges);
+                        this.setTwinsBetweenHalfEdgesInverseOrder(
+                                resultMeshDownHalfEdges, rowMeshUpHalfEdges);
 
                         resultMesh.removeDeletedObjects();
                         resultMesh.mergeMesh(rowMesh);
                     }
                 } else {
 
-                    List<TerrainHalfEdge> resultMeshUpHalfEdges = resultMesh.getUpHalfEdgesSortedRightToLeft();
-                    List<TerrainHalfEdge> rowMeshDownHalfEdges = rowMesh.getDownHalfEdgesSortedLeftToRight();
+                    List<TerrainHalfEdge> resultMeshUpHalfEdges =
+                            resultMesh.getUpHalfEdgesSortedRightToLeft();
+                    List<TerrainHalfEdge> rowMeshDownHalfEdges =
+                            rowMesh.getDownHalfEdgesSortedLeftToRight();
 
                     if (!resultMeshUpHalfEdges.isEmpty()) {
 
-                        this.setTwinsBetweenHalfEdgesInverseOrder(resultMeshUpHalfEdges, rowMeshDownHalfEdges);
+                        this.setTwinsBetweenHalfEdgesInverseOrder(
+                                resultMeshUpHalfEdges, rowMeshDownHalfEdges);
 
                         resultMesh.removeDeletedObjects();
                         resultMesh.mergeMesh(rowMesh);
-
                     }
                 }
             }
@@ -605,17 +689,26 @@ public class TileMatrix {
             GeographicTerrainTile tile = new GeographicTerrainTile(null, this.manager);
             tile.setTileIndices(tileIndices);
             String imageryType = this.manager.getImaginaryType();
-            tile.setGeographicExtension(GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(tileIndices.getL(), tileIndices.getX(), tileIndices.getY(), null, imageryType, originIsLeftUp));
+            tile.setGeographicExtension(
+                    GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
+                            tileIndices.getL(),
+                            tileIndices.getX(),
+                            tileIndices.getY(),
+                            null,
+                            imageryType,
+                            originIsLeftUp));
             tile.setMesh(mesh);
 
             QuantizedMeshManager quantizedMeshManager = new QuantizedMeshManager();
-            QuantizedMesh quantizedMesh = quantizedMeshManager.getQuantizedMeshFromTile(tile, calculateNormals);
+            QuantizedMesh quantizedMesh =
+                    quantizedMeshManager.getQuantizedMeshFromTile(tile, calculateNormals);
             String tileFullPath = this.manager.getQuantizedMeshTilePath(tileIndices);
             String tileFolderPath = this.manager.getQuantizedMeshTileFolderPath(tileIndices);
             FileUtils.createAllFoldersIfNoExist(tileFolderPath);
 
-            try (LittleEndianDataOutputStream dataOutputStream = new LittleEndianDataOutputStream(
-                    new BufferedOutputStream(new FileOutputStream(tileFullPath)))) {
+            try (LittleEndianDataOutputStream dataOutputStream =
+                    new LittleEndianDataOutputStream(
+                            new BufferedOutputStream(new FileOutputStream(tileFullPath)))) {
                 quantizedMesh.saveDataOutputStream(dataOutputStream, calculateNormals);
             }
             context.tileWritten();
@@ -632,12 +725,20 @@ public class TileMatrix {
             TerrainTriangle triangle = mesh.triangles.getFirst();
             TileIndices tileIndices = triangle.getOwnerTileIndices();
             String tileTempDirectory = context.getTileTempPath();
-            String tileFilePath = GeographicTerrainTileUtils.getTileFilePath(tileIndices.getX(), tileIndices.getY(), tileIndices.getL());
+            String tileFilePath =
+                    GeographicTerrainTileUtils.getTileFilePath(
+                            tileIndices.getX(), tileIndices.getY(), tileIndices.getL());
             String tileFullPath = tileTempDirectory + File.separator + tileFilePath;
 
             if (counter >= 100) {
                 counter = 0;
-                log.debug("Saving separated tiles... L : " + tileIndices.getL() + " i : " + i + " / " + meshesCount);
+                log.debug(
+                        "Saving separated tiles... L : "
+                                + tileIndices.getL()
+                                + " i : "
+                                + i
+                                + " / "
+                                + meshesCount);
             }
 
             try {
@@ -659,7 +760,9 @@ public class TileMatrix {
         }
     }
 
-    public void recalculateElevation(TerrainMesh terrainMesh, TileRange tilesRange, boolean skipNoDataType) throws TransformException, IOException {
+    public void recalculateElevation(
+            TerrainMesh terrainMesh, TileRange tilesRange, boolean skipNoDataType)
+            throws TransformException, IOException {
         List<TerrainTriangle> triangles = new ArrayList<>();
         terrainMesh.getTrianglesByTilesRange(tilesRange, triangles, null);
 
@@ -689,8 +792,11 @@ public class TileMatrix {
             TerrainVertex vertex = verticesOfCurrentTile.get(i);
             Vector3d position = vertex.getPosition();
 
-            GeographicTerrainTileUtils.selectTileIndices(currDepth, position.x, position.y, tileIndicesAux, originIsLeftUp);
-            double z = terrainElevationModeler.sampleBilinearElevation(tileIndicesAux, this.manager, position.x, position.y, intersectionType);
+            GeographicTerrainTileUtils.selectTileIndices(
+                    currDepth, position.x, position.y, tileIndicesAux, originIsLeftUp);
+            double z =
+                    terrainElevationModeler.sampleBilinearElevation(
+                            tileIndicesAux, this.manager, position.x, position.y, intersectionType);
             if (skipNoDataType) {
 
                 if (intersectionType[0] == 1) {
@@ -714,7 +820,8 @@ public class TileMatrix {
         this.listHalfEdges.clear();
         this.listVertices = triangle.getVertices(this.listVertices, this.listHalfEdges);
 
-        GaiaBoundingBox bboxTriangle = triangle.getBoundingBox(this.listVertices, this.listHalfEdges);
+        GaiaBoundingBox bboxTriangle =
+                triangle.getBoundingBox(this.listVertices, this.listHalfEdges);
         double bboxMaxLength = bboxTriangle.getLongestDistanceXY();
         double equatorialRadius = context.getCelestialBody().getEquatorialRadius();
         double bboxMaxLengthInMeters = Math.toRadians(bboxMaxLength) * equatorialRadius;
@@ -726,28 +833,50 @@ public class TileMatrix {
 
         scale = 0.8 * scale + 0.2;
 
-        double maxDiff = this.manager.getMaxDiffBetweenGeoTiffSampleAndTrianglePlane(triangle.getOwnerTileIndices().getL());
+        double maxDiff =
+                this.manager.getMaxDiffBetweenGeoTiffSampleAndTrianglePlane(
+                        triangle.getOwnerTileIndices().getL());
         maxDiff *= scale;
 
-        GeographicTerrainTileRaster tileRaster = terrainElevationModeler.getGeographicTerrainTileRaster(tileIndices, this.manager);
+        GeographicTerrainTileRaster tileRaster =
+                terrainElevationModeler.getGeographicTerrainTileRaster(tileIndices, this.manager);
 
-        double triangleMaxLengthMeters = Math.toRadians(Math.max(bboxTriangle.getLengthX(), bboxTriangle.getLengthY())) * equatorialRadius;
+        double triangleMaxLengthMeters =
+                Math.toRadians(Math.max(bboxTriangle.getLengthX(), bboxTriangle.getLengthY()))
+                        * equatorialRadius;
         double minTriangleSizeForDepth = this.manager.getMinTriangleSizeForTileDepth(currL);
 
         if (triangleMaxLengthMeters < minTriangleSizeForDepth) {
             triangle.setRefineChecked(true);
-            log.debug("Filtered by Min Triangle Size : L : " + tileIndices.getL() + " # triangleMaxLengthMeters : " + triangleMaxLengthMeters + " # minTriangleSizeForDepth : " + minTriangleSizeForDepth);
+            log.debug(
+                    "Filtered by Min Triangle Size : L : "
+                            + tileIndices.getL()
+                            + " # triangleMaxLengthMeters : "
+                            + triangleMaxLengthMeters
+                            + " # minTriangleSizeForDepth : "
+                            + minTriangleSizeForDepth);
             return false;
         }
 
         double maxTriangleSizeForDepth = this.manager.getMaxTriangleSizeForTileDepth(currL);
         if (triangleMaxLengthMeters > maxTriangleSizeForDepth) {
-            log.debug("Filtered by Max Triangle Size : L : " + tileIndices.getL() + " # triangleMaxLengthMeters : " + triangleMaxLengthMeters + " # maxTriangleSizeForDepth : " + maxTriangleSizeForDepth);
+            log.debug(
+                    "Filtered by Max Triangle Size : L : "
+                            + tileIndices.getL()
+                            + " # triangleMaxLengthMeters : "
+                            + triangleMaxLengthMeters
+                            + " # maxTriangleSizeForDepth : "
+                            + maxTriangleSizeForDepth);
             return true;
         }
 
-        GeographicExtension rootGeographicExtension = terrainElevationModeler.getRootGeographicExtension();
-        if (!rootGeographicExtension.intersectsBox(bboxTriangle.getMinX(), bboxTriangle.getMinY(), bboxTriangle.getMaxX(), bboxTriangle.getMaxY())) {
+        GeographicExtension rootGeographicExtension =
+                terrainElevationModeler.getRootGeographicExtension();
+        if (!rootGeographicExtension.intersectsBox(
+                bboxTriangle.getMinX(),
+                bboxTriangle.getMinY(),
+                bboxTriangle.getMaxX(),
+                bboxTriangle.getMaxY())) {
 
             for (TerrainVertex vertex : this.listVertices) {
                 if (vertex.getPosition().z > maxDiff) {
@@ -762,7 +891,7 @@ public class TileMatrix {
             return false;
         }
 
-        float cosAng = 1.0f;
+        float cosAng = 1.0F;
         boolean requiresCosAng = tileIndices.getL() > 10;
         boolean cosAngComputed = !requiresCosAng;
 
@@ -790,7 +919,17 @@ public class TileMatrix {
 
         if (distToPlane > maxDiff) {
 
-            log.debug("Filtered by Barycenter : L : " + tileIndices.getL() + " # col : " + colIdx + " # row : " + rowIdx + " # distToPlane : " + distToPlane + " # maxDiff : " + maxDiff);
+            log.debug(
+                    "Filtered by Barycenter : L : "
+                            + tileIndices.getL()
+                            + " # col : "
+                            + colIdx
+                            + " # row : "
+                            + rowIdx
+                            + " # distToPlane : "
+                            + distToPlane
+                            + " # maxDiff : "
+                            + maxDiff);
             return true;
         }
 
@@ -807,10 +946,17 @@ public class TileMatrix {
             return false;
         }
 
-        tileRaster.populateRasterTriangle(triangle, this.listVertices, this.listHalfEdges, this.rasterTriangleScratch);
+        tileRaster.populateRasterTriangle(
+                triangle, this.listVertices, this.listHalfEdges, this.rasterTriangleScratch);
         RasterTriangle rasterTriangle = this.rasterTriangleScratch;
-        if (rasterTriangle == null || rasterTriangle.p1() == null || rasterTriangle.p2() == null || rasterTriangle.p3() == null) {
-            log.warn("Unable to get valid raster triangle for triangle {}. Skipping refinement check.", triangle.getId());
+        if (rasterTriangle == null
+                || rasterTriangle.p1() == null
+                || rasterTriangle.p2() == null
+                || rasterTriangle.p3() == null) {
+            log.warn(
+                    "Unable to get valid raster triangle for triangle {}. Skipping refinement"
+                        + " check.",
+                    triangle.getId());
             triangle.setRefineChecked(true);
             return false;
         }
@@ -867,12 +1013,16 @@ public class TileMatrix {
 
                 intersects = false;
                 int rowOffsetFromP3 = row - rasterTriangleP3.y;
-                double alpha = (deltaYBC * colOffsetFromP3 + deltaXCB * rowOffsetFromP3) * inverseDenominator;
+                double alpha =
+                        (deltaYBC * colOffsetFromP3 + deltaXCB * rowOffsetFromP3)
+                                * inverseDenominator;
                 if (alpha < 0 || alpha > 1) {
                     rowAux++;
                     continue;
                 }
-                double beta = (deltaYCA * colOffsetFromP3 + deltaXAC * rowOffsetFromP3) * inverseDenominator;
+                double beta =
+                        (deltaYCA * colOffsetFromP3 + deltaXAC * rowOffsetFromP3)
+                                * inverseDenominator;
                 if (beta < 0 || beta > 1) {
                     rowAux++;
                     continue;
@@ -908,7 +1058,23 @@ public class TileMatrix {
                 }
                 if (distToPlane > maxDiff) {
 
-                    log.debug("Filtered by RasterTile : L : " + tileIndices.getL() + " # col : " + col + " / " + colsCount + " # row : " + row + " / " + rowsCount + " # cosAng : " + cosAng + " # distToPlane : " + distToPlane + " # maxDiff : " + maxDiff);
+                    log.debug(
+                            "Filtered by RasterTile : L : "
+                                    + tileIndices.getL()
+                                    + " # col : "
+                                    + col
+                                    + " / "
+                                    + colsCount
+                                    + " # row : "
+                                    + row
+                                    + " / "
+                                    + rowsCount
+                                    + " # cosAng : "
+                                    + cosAng
+                                    + " # distToPlane : "
+                                    + distToPlane
+                                    + " # maxDiff : "
+                                    + maxDiff);
                     return true;
                 }
                 rowAux++;
@@ -917,22 +1083,51 @@ public class TileMatrix {
         }
         triangle.setRefineChecked(true);
 
-        log.debug("Filtered by RasterTile : L : " + tileIndices.getL() + " # col : " + colAux + " / " + colsCount + " # row : " + rowAux + " / " + rowsCount + " # cosAng : " + cosAng + " # distToPlane : " + distToPlane + " # maxDiff : " + maxDiff);
+        log.debug(
+                "Filtered by RasterTile : L : "
+                        + tileIndices.getL()
+                        + " # col : "
+                        + colAux
+                        + " / "
+                        + colsCount
+                        + " # row : "
+                        + rowAux
+                        + " / "
+                        + rowsCount
+                        + " # cosAng : "
+                        + cosAng
+                        + " # distToPlane : "
+                        + distToPlane
+                        + " # maxDiff : "
+                        + maxDiff);
         return false;
     }
 
     private float computeCosAng(TerrainTriangle triangle, GeographicTerrainTileRaster tileRaster) {
         Vector3f triangleNormalWC = triangle.getNormal();
-        Vector3d triangleNormalDouble = new Vector3d(triangleNormalWC.x, triangleNormalWC.y, triangleNormalWC.z);
+        Vector3d triangleNormalDouble =
+                new Vector3d(triangleNormalWC.x, triangleNormalWC.y, triangleNormalWC.z);
         GeographicExtension geographicExtension = tileRaster.getGeographicExtension();
         Vector3d centerGeoCoord = geographicExtension.getMidPoint();
         CelestialBody body = context.getCelestialBody();
-        double[] centerCartesian = GlobeUtils.geographicToCartesian(centerGeoCoord.x, centerGeoCoord.y, centerGeoCoord.z, body);
-        Vector3d normalAtCartesian = GlobeUtils.normalAtCartesianPoint(centerCartesian[0], centerCartesian[1], centerCartesian[2], body);
-        return (float) GeometryUtils.cosineBetweenUnitaryVectors(triangleNormalDouble.x, triangleNormalDouble.y, triangleNormalDouble.z, normalAtCartesian.x, normalAtCartesian.y, normalAtCartesian.z);
+        double[] centerCartesian =
+                GlobeUtils.geographicToCartesian(
+                        centerGeoCoord.x, centerGeoCoord.y, centerGeoCoord.z, body);
+        Vector3d normalAtCartesian =
+                GlobeUtils.normalAtCartesianPoint(
+                        centerCartesian[0], centerCartesian[1], centerCartesian[2], body);
+        return (float)
+                GeometryUtils.cosineBetweenUnitaryVectors(
+                        triangleNormalDouble.x,
+                        triangleNormalDouble.y,
+                        triangleNormalDouble.z,
+                        normalAtCartesian.x,
+                        normalAtCartesian.y,
+                        normalAtCartesian.z);
     }
 
-    private boolean refineMeshOneIteration(TerrainMesh mesh, TileRange tilesRange) throws TransformException, IOException {
+    private boolean refineMeshOneIteration(TerrainMesh mesh, TileRange tilesRange)
+            throws TransformException, IOException {
 
         boolean isModify = context.isModify();
         final int memoryCheckSplitInterval = 256;
@@ -955,16 +1150,30 @@ public class TileMatrix {
             if (mustRefineTriangle(triangle)) {
                 int currentSplitCount = splitCount.get();
                 if (currentSplitCount == 0 || currentSplitCount % memoryCheckSplitInterval == 0) {
-                    MemoryMonitor.MemoryState memState = MemoryMonitor.checkMemory("RefineMesh-Split");
+                    MemoryMonitor.MemoryState memState =
+                            MemoryMonitor.checkMemory("RefineMesh-Split");
                     if (memState.isCritical) {
-                        log.error("[RefineMesh] Stopping current iteration before split due to critical memory pressure: " + "free={}%, triangles={}, vertices={}, splits_this_iteration={}.", memState.getFormattedPercent(), mesh.triangles.size(), mesh.vertices.size(), currentSplitCount);
+                        log.error(
+                                "[RefineMesh] Stopping current iteration before split due to"
+                                    + " critical memory pressure: free={}%, triangles={},"
+                                    + " vertices={}, splits_this_iteration={}.",
+                                memState.getFormattedPercent(),
+                                mesh.triangles.size(),
+                                mesh.vertices.size(),
+                                currentSplitCount);
                         break;
                     }
                 }
 
                 this.manager.getTriangleList().clear();
                 this.listHalfEdges.clear();
-                mesh.splitTriangle(triangle, this.manager.getTerrainElevationModeler(), this.manager.getTriangleList(), this.listHalfEdges, isModify, null);
+                mesh.splitTriangle(
+                        triangle,
+                        this.manager.getTerrainElevationModeler(),
+                        this.manager.getTriangleList(),
+                        this.listHalfEdges,
+                        isModify,
+                        null);
                 this.listHalfEdges.clear();
 
                 if (!this.manager.getTriangleList().isEmpty()) {
@@ -1008,27 +1217,45 @@ public class TileMatrix {
             if (edgeCount > 10) {
                 verticesWithExcessiveEdges++;
                 if (edgeCount > 15) {
-                    log.warn("[TopologyHealth] Critical: Vertex {} has {} half-edges (threshold: 15)", vertex.getId(), edgeCount);
+                    log.warn(
+                            "[TopologyHealth] Critical: Vertex {} has {} half-edges (threshold:"
+                                + " 15)",
+                            vertex.getId(),
+                            edgeCount);
                 }
             }
         }
 
         if (verticesWithExcessiveEdges > 0) {
             double corruptionRate = (double) verticesWithExcessiveEdges / totalVertices * 100.0;
-            log.warn("[TopologyHealth] Detected {} vertices with >10 edges out of {} total ({:.2f}%). " + "Max edges: {} (vertex {})", verticesWithExcessiveEdges, totalVertices, String.format("%.2f", corruptionRate), maxEdgeCount, criticalVertexId);
+            log.warn(
+                    "[TopologyHealth] Detected {} vertices with >10 edges out of {} total"
+                        + " ({:.2f}%). Max edges: {} (vertex {})",
+                    verticesWithExcessiveEdges,
+                    totalVertices,
+                    String.format("%.2f", corruptionRate),
+                    maxEdgeCount,
+                    criticalVertexId);
         }
 
-        return new int[]{totalVertices, verticesWithExcessiveEdges, maxEdgeCount};
+        return new int[] {totalVertices, verticesWithExcessiveEdges, maxEdgeCount};
     }
 
-    public void refineMesh(TerrainMesh mesh, TileRange tilesRange) throws TransformException, IOException {
+    public void refineMesh(TerrainMesh mesh, TileRange tilesRange)
+            throws TransformException, IOException {
         refineMeshWithMemoryGuard(mesh, tilesRange);
     }
 
-    public void refineMeshLegacy(TerrainMesh mesh, TileRange tilesRange) throws TransformException, IOException {
+    public void refineMeshLegacy(TerrainMesh mesh, TileRange tilesRange)
+            throws TransformException, IOException {
 
-        double maxDiff = this.manager.getMaxDiffBetweenGeoTiffSampleAndTrianglePlane(tilesRange.getTileDepth());
-        log.debug("[RefineMesh] Tile Level : {} # MaxDiff(m) : {}", tilesRange.getTileDepth(), maxDiff);
+        double maxDiff =
+                this.manager.getMaxDiffBetweenGeoTiffSampleAndTrianglePlane(
+                        tilesRange.getTileDepth());
+        log.debug(
+                "[RefineMesh] Tile Level : {} # MaxDiff(m) : {}",
+                tilesRange.getTileDepth(),
+                maxDiff);
 
         boolean finished = false;
         int splitCount = 0;
@@ -1047,10 +1274,19 @@ public class TileMatrix {
         }
     }
 
-    public void refineMeshWithMemoryGuard(TerrainMesh mesh, TileRange tilesRange) throws TransformException, IOException {
+    public void refineMeshWithMemoryGuard(TerrainMesh mesh, TileRange tilesRange)
+            throws TransformException, IOException {
 
-        double maxDiff = this.manager.getMaxDiffBetweenGeoTiffSampleAndTrianglePlane(tilesRange.getTileDepth());
-        log.debug("[RefineMesh] Starting refinement: Tile depth={}, Initial triangles={}, MaxDiff(m)={}, Max iterations={}", tilesRange.getTileDepth(), mesh.triangles.size(), maxDiff, this.manager.getTriangleRefinementMaxIterations());
+        double maxDiff =
+                this.manager.getMaxDiffBetweenGeoTiffSampleAndTrianglePlane(
+                        tilesRange.getTileDepth());
+        log.debug(
+                "[RefineMesh] Starting refinement: Tile depth={}, Initial triangles={},"
+                    + " MaxDiff(m)={}, Max iterations={}",
+                tilesRange.getTileDepth(),
+                mesh.triangles.size(),
+                maxDiff,
+                this.manager.getTriangleRefinementMaxIterations());
 
         boolean finished = false;
         int splitCount = 0;
@@ -1059,12 +1295,16 @@ public class TileMatrix {
         int previousTriangleCount = mesh.triangles.size();
         final int CONVERGENCE_WINDOW = 7;
 
-        long previousUsedMemory = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+        long previousUsedMemory =
+                Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
         final int MEMORY_CHECK_INTERVAL = 1;
 
         MemoryMonitor.MemoryState initialMemState = MemoryMonitor.checkMemory("RefineMesh-Start");
         if (initialMemState.isCritical) {
-            log.error("[RefineMesh] CRITICAL memory pressure BEFORE refinement starts: free={}%. " + "Cannot proceed. Increase heap size (-Xmx).", initialMemState.getFormattedPercent());
+            log.error(
+                    "[RefineMesh] CRITICAL memory pressure BEFORE refinement starts: free={}%. "
+                            + "Cannot proceed. Increase heap size (-Xmx).",
+                    initialMemState.getFormattedPercent());
             return;
         }
 
@@ -1072,15 +1312,28 @@ public class TileMatrix {
             context.checkCancelled();
 
             if (splitCount % MEMORY_CHECK_INTERVAL == 0) {
-                MemoryMonitor.MemoryState memState = MemoryMonitor.checkMemory("RefineMesh-Iter" + splitCount);
+                MemoryMonitor.MemoryState memState =
+                        MemoryMonitor.checkMemory("RefineMesh-Iter" + splitCount);
 
                 if (memState.isCritical) {
                     int currentTriangleCount = mesh.triangles.size();
                     int currentVertexCount = mesh.vertices.size();
 
-                    MemoryMonitor.MemoryMetrics metrics = new MemoryMonitor.MemoryMetrics(memState.usedMemory, currentTriangleCount, currentVertexCount);
+                    MemoryMonitor.MemoryMetrics metrics =
+                            new MemoryMonitor.MemoryMetrics(
+                                    memState.usedMemory, currentTriangleCount, currentVertexCount);
 
-                    log.error("[RefineMesh] STOPPING at iteration {} due to CRITICAL memory pressure: " + "free={}%, triangles={}, vertices={}, " + "memory_per_triangle={}, memory_per_vertex={}. " + "Increase heap size (-Xmx) or reduce refinement intensity to process deeper tiles.", splitCount, memState.getFormattedPercent(), currentTriangleCount, currentVertexCount, metrics.formattedBytesPerTriangle, metrics.formattedBytesPerVertex);
+                    log.error(
+                            "[RefineMesh] STOPPING at iteration {} due to CRITICAL memory pressure:"
+                                + " free={}%, triangles={}, vertices={}, memory_per_triangle={},"
+                                + " memory_per_vertex={}. Increase heap size (-Xmx) or reduce"
+                                + " refinement intensity to process deeper tiles.",
+                            splitCount,
+                            memState.getFormattedPercent(),
+                            currentTriangleCount,
+                            currentVertexCount,
+                            metrics.formattedBytesPerTriangle,
+                            metrics.formattedBytesPerVertex);
 
                     finished = true;
                     continue;
@@ -1088,9 +1341,23 @@ public class TileMatrix {
 
                 if (memState.isWarning && splitCount % 5 == 0) {
                     int currentTriangleCount = mesh.triangles.size();
-                    MemoryMonitor.MemoryGrowth growth = MemoryMonitor.calculateGrowth(previousUsedMemory, memState.usedMemory, previousTriangleCount, currentTriangleCount);
+                    MemoryMonitor.MemoryGrowth growth =
+                            MemoryMonitor.calculateGrowth(
+                                    previousUsedMemory,
+                                    memState.usedMemory,
+                                    previousTriangleCount,
+                                    currentTriangleCount);
 
-                    log.warn("[RefineMesh] Memory warning at iteration {}: free={}%, " + "triangles_added={}, memory_growth={}MB, " + "triangles_total={}, vertices_total={}", splitCount, memState.getFormattedPercent(), growth.triangleDelta, String.format("%.2f", growth.growthRateMB), currentTriangleCount, mesh.vertices.size());
+                    log.warn(
+                            "[RefineMesh] Memory warning at iteration {}: free={}%, "
+                                    + "triangles_added={}, memory_growth={}MB, "
+                                    + "triangles_total={}, vertices_total={}",
+                            splitCount,
+                            memState.getFormattedPercent(),
+                            growth.triangleDelta,
+                            String.format("%.2f", growth.growthRateMB),
+                            currentTriangleCount,
+                            mesh.vertices.size());
                 }
 
                 previousUsedMemory = memState.usedMemory;
@@ -1114,16 +1381,28 @@ public class TileMatrix {
                     int maxEdgeCount = health[2];
 
                     if (totalVertices > 0) {
-                        double corruptionRate = (double) verticesWithExcessiveEdges / totalVertices * 100.0;
+                        double corruptionRate =
+                                (double) verticesWithExcessiveEdges / totalVertices * 100.0;
 
                         if (corruptionRate > 5.0 || maxEdgeCount > 20) {
-                            log.error("[RefineMesh] SEVERE topology corruption detected at iteration {}: " + "corruption_rate={}%, max_edges={}. " + "Stopping refinement to prevent OutOfMemoryError.", splitCount, String.format("%.2f", corruptionRate), maxEdgeCount);
+                            log.error(
+                                    "[RefineMesh] SEVERE topology corruption detected at iteration"
+                                        + " {}: corruption_rate={}%, max_edges={}. Stopping"
+                                        + " refinement to prevent OutOfMemoryError.",
+                                    splitCount,
+                                    String.format("%.2f", corruptionRate),
+                                    maxEdgeCount);
                             finished = true;
                             continue;
                         }
 
                         if (corruptionRate > 2.0 && corruptionRate <= 5.0) {
-                            log.warn("[RefineMesh] MODERATE topology corruption at iteration {}: " + "corruption_rate={}%, max_edges={}. Watching closely.", splitCount, String.format("%.2f", corruptionRate), maxEdgeCount);
+                            log.warn(
+                                    "[RefineMesh] MODERATE topology corruption at iteration {}:"
+                                        + " corruption_rate={}%, max_edges={}. Watching closely.",
+                                    splitCount,
+                                    String.format("%.2f", corruptionRate),
+                                    maxEdgeCount);
                         }
                     }
                 }
@@ -1131,31 +1410,65 @@ public class TileMatrix {
                 if (trianglesAdded <= 0) {
 
                     consecutiveNoProgressCount++;
-                    log.warn("[RefineMesh] Iteration {}/{} added no new triangles (current: {}, previous: {}). " + "Consecutive no-progress count: {}/{}", splitCount, maxIterations, currentTriangleCount, previousTriangleCount, consecutiveNoProgressCount, CONVERGENCE_WINDOW);
+                    log.warn(
+                            "[RefineMesh] Iteration {}/{} added no new triangles (current: {},"
+                                + " previous: {}). Consecutive no-progress count: {}/{}",
+                            splitCount,
+                            maxIterations,
+                            currentTriangleCount,
+                            previousTriangleCount,
+                            consecutiveNoProgressCount,
+                            CONVERGENCE_WINDOW);
 
                     if (consecutiveNoProgressCount >= CONVERGENCE_WINDOW) {
-                        log.error("[RefineMesh] No progress for {} consecutive iterations. " + "Stopping refinement to prevent infinite loop. " + "This may indicate topology corruption or deadlock issues.", CONVERGENCE_WINDOW);
+                        log.error(
+                                "[RefineMesh] No progress for {} consecutive iterations. Stopping"
+                                    + " refinement to prevent infinite loop. This may indicate"
+                                    + " topology corruption or deadlock issues.",
+                                CONVERGENCE_WINDOW);
                         finished = true;
                     }
                 } else {
                     consecutiveNoProgressCount = 0;
-                    log.debug("[RefineMesh] Iteration {}/{}: added {} triangles, total {}, vertices {}", splitCount, maxIterations, trianglesAdded, currentTriangleCount, mesh.vertices.size());
+                    log.debug(
+                            "[RefineMesh] Iteration {}/{}: added {} triangles, total {}, vertices"
+                                + " {}",
+                            splitCount,
+                            maxIterations,
+                            trianglesAdded,
+                            currentTriangleCount,
+                            mesh.vertices.size());
                 }
 
                 previousTriangleCount = currentTriangleCount;
 
                 if (splitCount >= maxIterations) {
-                    log.warn("[RefineMesh] Reached maximum iterations ({}) without full convergence. " + "Final triangle count: {}", maxIterations, currentTriangleCount);
+                    log.warn(
+                            "[RefineMesh] Reached maximum iterations ({}) without full convergence."
+                                + " Final triangle count: {}",
+                            maxIterations,
+                            currentTriangleCount);
                     finished = true;
                 }
             }
         }
 
-        log.debug("[RefineMesh] Refinement complete: {} iterations, final triangle count: {}", splitCount, mesh.triangles.size());
+        log.debug(
+                "[RefineMesh] Refinement complete: {} iterations, final triangle count: {}",
+                splitCount,
+                mesh.triangles.size());
 
         MemoryMonitor.MemoryState finalMemState = MemoryMonitor.checkMemory("RefineMesh-Complete");
-        MemoryMonitor.MemoryMetrics finalMetrics = new MemoryMonitor.MemoryMetrics(finalMemState.usedMemory, mesh.triangles.size(), mesh.vertices.size());
+        MemoryMonitor.MemoryMetrics finalMetrics =
+                new MemoryMonitor.MemoryMetrics(
+                        finalMemState.usedMemory, mesh.triangles.size(), mesh.vertices.size());
 
-        log.debug("[RefineMesh] Final memory state: used={}, free={}%, " + "avg_memory_per_triangle={}, avg_memory_per_vertex={}", finalMemState.getUsedMemoryDisplay(), finalMemState.getFormattedPercent(), finalMetrics.formattedBytesPerTriangle, finalMetrics.formattedBytesPerVertex);
+        log.debug(
+                "[RefineMesh] Final memory state: used={}, free={}%, "
+                        + "avg_memory_per_triangle={}, avg_memory_per_vertex={}",
+                finalMemState.getUsedMemoryDisplay(),
+                finalMemState.getFormattedPercent(),
+                finalMetrics.formattedBytesPerTriangle,
+                finalMetrics.formattedBytesPerVertex);
     }
 }

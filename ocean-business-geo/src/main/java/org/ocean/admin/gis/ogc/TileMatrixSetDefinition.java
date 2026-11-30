@@ -9,19 +9,27 @@ import java.util.Locale;
  * WebMercatorQuad 零级 1x1，WorldCRS84Quad 零级 2x1。</p>
  */
 public enum TileMatrixSetDefinition {
-
-    WEB_MERCATOR_QUAD("WebMercatorQuad", "urn:ogc:def:crs:EPSG::3857",
+    WEB_MERCATOR_QUAD(
+            "WebMercatorQuad",
+            "urn:ogc:def:crs:EPSG::3857",
             "urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible",
-            -20037508.342789244, 20037508.342789244, 1,
+            -20037508.342789244,
+            20037508.342789244,
+            1,
             559082264.0287178),
 
-    WORLD_CRS84_QUAD("WorldCRS84Quad", "urn:ogc:def:crs:OGC:1.3:CRS84",
+    WORLD_CRS84_QUAD(
+            "WorldCRS84Quad",
+            "urn:ogc:def:crs:OGC:1.3:CRS84",
             "urn:ogc:def:wkss:OGC:1.0:GoogleCRS84Quad",
-            -180d, 90d, 2,
+            -180D,
+            90D,
+            2,
             279541132.0143589);
 
     /** WMTS 标准瓦片像素尺寸。 */
     public static final int TILE_SIZE = 256;
+
     public static final int MAX_ZOOM = 22;
 
     /** Web Mercator 方形世界矩阵的纬度边界，避免十进制舍入将范围扩展到矩阵之外。 */
@@ -35,8 +43,13 @@ public enum TileMatrixSetDefinition {
     private final int levelZeroWidth;
     private final double levelZeroScaleDenominator;
 
-    TileMatrixSetDefinition(String id, String supportedCrs, String wellKnownScaleSet,
-            double topLeftX, double topLeftY, int levelZeroWidth,
+    TileMatrixSetDefinition(
+            String id,
+            String supportedCrs,
+            String wellKnownScaleSet,
+            double topLeftX,
+            double topLeftY,
+            int levelZeroWidth,
             double levelZeroScaleDenominator) {
         this.id = id;
         this.supportedCrs = supportedCrs;
@@ -132,15 +145,15 @@ public enum TileMatrixSetDefinition {
         int minCol = clamp((int) Math.floor((minX - topLeftX) / tileSpan), 0, maxCol);
         int minRow = clamp((int) Math.floor((topLeftY - maxY) / tileSpan), 0, maxRow);
         // 范围退化或跨日界线时，保证闭区间顺序合法且至少覆盖一个瓦片。
-        int maxColIndex = Math.max(minCol,
-                clamp((int) Math.floor((maxX - topLeftX) / tileSpan), 0, maxCol));
-        int maxRowIndex = Math.max(minRow,
-                clamp((int) Math.floor((topLeftY - minY) / tileSpan), 0, maxRow));
+        int maxColIndex =
+                Math.max(minCol, clamp((int) Math.floor((maxX - topLeftX) / tileSpan), 0, maxCol));
+        int maxRowIndex =
+                Math.max(minRow, clamp((int) Math.floor((topLeftY - minY) / tileSpan), 0, maxRow));
         return new MatrixLimits(minCol, maxColIndex, minRow, maxRowIndex);
     }
 
     private double pixelSize(int zoom) {
-        double worldWidth = this == WEB_MERCATOR_QUAD ? 2 * 20037508.342789244 : 360d;
+        double worldWidth = this == WEB_MERCATOR_QUAD ? 2 * 20037508.342789244 : 360D;
         return worldWidth / ((double) matrixWidth(zoom) * TILE_SIZE);
     }
 
@@ -177,17 +190,18 @@ public enum TileMatrixSetDefinition {
 
     /** 矩阵原点左下角纵坐标。 */
     public double originY() {
-        return this == WEB_MERCATOR_QUAD ? -20037508.342789244 : -90d;
+        return this == WEB_MERCATOR_QUAD ? -20037508.342789244 : -90D;
     }
 
     /** 将发布范围限制在本矩阵集的地理覆盖内，保留经纬度顺序且不修改输入数组。 */
     public double[] normalizeWgs84Bounds(double[] wgs84) {
-        double maxLatitude = this == WEB_MERCATOR_QUAD ? MAX_WEB_MERCATOR_LATITUDE : 90d;
-        return new double[]{
-                Math.max(-180d, Math.min(180d, wgs84[0])),
-                Math.max(-maxLatitude, Math.min(maxLatitude, wgs84[1])),
-                Math.max(-180d, Math.min(180d, wgs84[2])),
-                Math.max(-maxLatitude, Math.min(maxLatitude, wgs84[3]))};
+        double maxLatitude = this == WEB_MERCATOR_QUAD ? MAX_WEB_MERCATOR_LATITUDE : 90D;
+        return new double[] {
+            Math.max(-180D, Math.min(180D, wgs84[0])),
+            Math.max(-maxLatitude, Math.min(maxLatitude, wgs84[1])),
+            Math.max(-180D, Math.min(180D, wgs84[2])),
+            Math.max(-maxLatitude, Math.min(maxLatitude, wgs84[3]))
+        };
     }
 
     /**
@@ -198,25 +212,25 @@ public enum TileMatrixSetDefinition {
      */
     public double[] targetBounds(double[] wgs84) {
         double[] bounds = normalizeWgs84Bounds(wgs84);
-        return new double[]{
-                projectX(bounds[0]), projectY(bounds[1]),
-                projectX(bounds[2]), projectY(bounds[3])};
+        return new double[] {
+            projectX(bounds[0]), projectY(bounds[1]),
+            projectX(bounds[2]), projectY(bounds[3])
+        };
     }
 
     private double projectX(double longitude) {
-        return this == WEB_MERCATOR_QUAD
-                ? longitude * 20037508.342789244 / 180d : longitude;
+        return this == WEB_MERCATOR_QUAD ? longitude * 20037508.342789244 / 180D : longitude;
     }
 
     private double projectY(double latitude) {
         if (this != WEB_MERCATOR_QUAD) {
             return latitude;
         }
-        double clamped = Math.max(-MAX_WEB_MERCATOR_LATITUDE,
-                Math.min(MAX_WEB_MERCATOR_LATITUDE, latitude));
+        double clamped =
+                Math.max(-MAX_WEB_MERCATOR_LATITUDE, Math.min(MAX_WEB_MERCATOR_LATITUDE, latitude));
         double radians = Math.toRadians(clamped);
-        double projected = Math.log(Math.tan(Math.PI / 4d + radians / 2d))
-                * 20037508.342789244 / Math.PI;
+        double projected =
+                Math.log(Math.tan(Math.PI / 4D + radians / 2D)) * 20037508.342789244 / Math.PI;
         // 投影计算本身也可能产生浮点越界，TMS 范围必须落在原生矩阵内。
         return Math.max(originY(), Math.min(topLeftY, projected));
     }
@@ -226,6 +240,5 @@ public enum TileMatrixSetDefinition {
     }
 
     /** 某一层级下图层实际覆盖的瓦片行列范围，闭区间。 */
-    public record MatrixLimits(int minCol, int maxCol, int minRow, int maxRow) {
-    }
+    public record MatrixLimits(int minCol, int maxCol, int minRow, int maxRow) {}
 }

@@ -19,12 +19,12 @@ public class ResponseResult<T> implements Serializable {
     /**
      * 状态码
      */
-    private  Integer code;
+    private Integer code;
 
     /**
      * 响应消息
      */
-    private  String message;
+    private String message;
 
     /**
      * 响应数据
@@ -48,7 +48,9 @@ public class ResponseResult<T> implements Serializable {
     /**
      * 成功响应（自定义消息）
      */
-    public static <T> ResponseResult<T> success(String message, T data) { return new ResponseResult<>(200, message, data);}
+    public static <T> ResponseResult<T> success(String message, T data) {
+        return new ResponseResult<>(200, message, data);
+    }
 
     /**
      * 失败响应
@@ -63,5 +65,4 @@ public class ResponseResult<T> implements Serializable {
     public static <T> ResponseResult<T> error(Integer code, String message) {
         return new ResponseResult<>(code, message, null);
     }
-
 }

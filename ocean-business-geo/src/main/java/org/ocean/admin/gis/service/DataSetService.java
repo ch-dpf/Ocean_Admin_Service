@@ -63,16 +63,20 @@ public class DataSetService {
     /** 按固定分类返回全部未删除数据集数量，空分类补零。 */
     @Transactional(readOnly = true)
     public GisDataSetVO.CategorySummary getDataSetCategories() {
-        Map<Long, Long> counts = gisDataSetMapper.selectCategoryCounts().stream()
-                .collect(Collectors.toMap(GisDataSetMapper.CategoryCount::categoryId,
-                        GisDataSetMapper.CategoryCount::dataSetCount));
+        Map<Long, Long> counts =
+                gisDataSetMapper.selectCategoryCounts().stream()
+                        .collect(
+                                Collectors.toMap(
+                                        GisDataSetMapper.CategoryCount::categoryId,
+                                        GisDataSetMapper.CategoryCount::dataSetCount));
         List<GisDataSetVO.CategoryStatistics> categories = new ArrayList<>();
         long totalCount = 0;
         for (var category : dictionaries.items("datasetCategory")) {
             Long categoryId = Long.valueOf(category.code());
             long dataSetCount = counts.getOrDefault(categoryId, 0L);
-            categories.add(new GisDataSetVO.CategoryStatistics(
-                    categoryId, category.label(), dataSetCount));
+            categories.add(
+                    new GisDataSetVO.CategoryStatistics(
+                            categoryId, category.label(), dataSetCount));
             totalCount += dataSetCount;
         }
         return new GisDataSetVO.CategorySummary(totalCount, categories);
@@ -83,31 +87,41 @@ public class DataSetService {
     public void updateFileStatistics(GisFileMeta before, GisFileMeta after) {
         Map<Long, FileStatisticsDelta> deltas = new TreeMap<>();
         if (before != null && contributesToStatistics(before)) {
-            deltas.merge(before.getDataSetId(), new FileStatisticsDelta(-1, -before.getSizeBytes()), FileStatisticsDelta::add);
+            deltas.merge(
+                    before.getDataSetId(),
+                    new FileStatisticsDelta(-1, -before.getSizeBytes()),
+                    FileStatisticsDelta::add);
         }
         if (after != null && contributesToStatistics(after)) {
-            deltas.merge(after.getDataSetId(), new FileStatisticsDelta(1, after.getSizeBytes()), FileStatisticsDelta::add);
+            deltas.merge(
+                    after.getDataSetId(),
+                    new FileStatisticsDelta(1, after.getSizeBytes()),
+                    FileStatisticsDelta::add);
         }
         // 涉及多个数据集时按 ID 顺序更新，避免相反方向的迁移产生锁顺序冲突。
         for (var entry : deltas.entrySet()) {
             FileStatisticsDelta delta = entry.getValue();
             if ((delta.count() != 0 || delta.sizeBytes() != 0)
-                    && gisDataSetMapper.adjustFileStatistics(entry.getKey(), delta.count(), delta.sizeBytes()) != 1) {
+                    && gisDataSetMapper.adjustFileStatistics(
+                                    entry.getKey(), delta.count(), delta.sizeBytes())
+                            != 1) {
                 throw new IllegalStateException("数据集文件统计更新失败或统计值异常: " + entry.getKey());
             }
         }
     }
 
     private boolean contributesToStatistics(GisFileMeta file) {
-        return Integer.valueOf(0).equals(file.getDeleted()) && "READY".equals(file.getFileStatus()) && "RETAINED".equals(file.getRawRetention());
+        return Integer.valueOf(0).equals(file.getDeleted())
+                && "READY".equals(file.getFileStatus())
+                && "RETAINED".equals(file.getRawRetention());
     }
 
     private record FileStatisticsDelta(int count, long sizeBytes) {
         private FileStatisticsDelta add(FileStatisticsDelta other) {
-            return new FileStatisticsDelta(Math.addExact(count, other.count), Math.addExact(sizeBytes, other.sizeBytes));
+            return new FileStatisticsDelta(
+                    Math.addExact(count, other.count), Math.addExact(sizeBytes, other.sizeBytes));
         }
     }
-
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResult<List<GisDataSetVO>> getDataSetPage(
@@ -116,16 +130,18 @@ public class DataSetService {
         long pageSize = size == null || size < 1 ? 10L : Math.min(size, 100);
         String normalizedDataSetName = dataSetName == null ? "" : dataSetName.trim();
 
-        LambdaQueryWrapper<GisDataSet> queryWrapper = new LambdaQueryWrapper<GisDataSet>()
-                .eq(categoryId != null, GisDataSet::getCategoryId, categoryId)
-                .like(!normalizedDataSetName.isEmpty() , GisDataSet::getDataSetName, normalizedDataSetName)
-                .orderByDesc(GisDataSet::getCreateTime)
-                .orderByDesc(GisDataSet::getId);
+        LambdaQueryWrapper<GisDataSet> queryWrapper =
+                new LambdaQueryWrapper<GisDataSet>()
+                        .eq(categoryId != null, GisDataSet::getCategoryId, categoryId)
+                        .like(
+                                !normalizedDataSetName.isEmpty(),
+                                GisDataSet::getDataSetName,
+                                normalizedDataSetName)
+                        .orderByDesc(GisDataSet::getCreateTime)
+                        .orderByDesc(GisDataSet::getId);
 
-        Page<GisDataSet> page = gisDataSetMapper.selectPage(
-                new Page<>(currentPage, pageSize),
-                queryWrapper
-        );
+        Page<GisDataSet> page =
+                gisDataSetMapper.selectPage(new Page<>(currentPage, pageSize), queryWrapper);
         List<GisDataSetVO> records = page.getRecords().stream().map(this::toVO).toList();
         populateFileGroupCounts(records);
         return new PageResult<>(page.getCurrent(), page.getSize(), page.getTotal(), records);
@@ -134,12 +150,17 @@ public class DataSetService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<GisDataSetVO> getDataSets(Long categoryId, String dataSetName) {
         String normalizedDataSetName = dataSetName == null ? "" : dataSetName.trim();
-        LambdaQueryWrapper<GisDataSet> queryWrapper = new LambdaQueryWrapper<GisDataSet>()
-                .eq(categoryId != null, GisDataSet::getCategoryId, categoryId)
-                .like(!normalizedDataSetName.isEmpty() , GisDataSet::getDataSetName, normalizedDataSetName)
-                .orderByDesc(GisDataSet::getCreateTime)
-                .orderByDesc(GisDataSet::getId);
-        List<GisDataSetVO> records = gisDataSetMapper.selectList(queryWrapper).stream().map(this::toVO).toList();
+        LambdaQueryWrapper<GisDataSet> queryWrapper =
+                new LambdaQueryWrapper<GisDataSet>()
+                        .eq(categoryId != null, GisDataSet::getCategoryId, categoryId)
+                        .like(
+                                !normalizedDataSetName.isEmpty(),
+                                GisDataSet::getDataSetName,
+                                normalizedDataSetName)
+                        .orderByDesc(GisDataSet::getCreateTime)
+                        .orderByDesc(GisDataSet::getId);
+        List<GisDataSetVO> records =
+                gisDataSetMapper.selectList(queryWrapper).stream().map(this::toVO).toList();
         populateFileInformation(records, false);
         return records;
     }
@@ -170,8 +191,11 @@ public class DataSetService {
         if (Long.valueOf(2).equals(dataSet.getCategoryId())) {
             vectorDataSetStyles.initialize(dataSet.getId());
         }
-        log.info("创建数据集成功: id={}, code={}, name={}",
-                dataSet.getId(), dataSet.getDataSetCode(), dataSet.getDataSetName());
+        log.info(
+                "创建数据集成功: id={}, code={}, name={}",
+                dataSet.getId(),
+                dataSet.getDataSetCode(),
+                dataSet.getDataSetName());
         return toVO(dataSet);
     }
 
@@ -192,14 +216,14 @@ public class DataSetService {
         String dataSetName = reqVO.getDataSetName().trim();
         ensureDataSetNameAvailable(dataSetName, reqVO.getId());
 
-        int updated = gisDataSetMapper.update(
-                null,
-                new LambdaUpdateWrapper<GisDataSet>()
-                        .eq(GisDataSet::getId, reqVO.getId())
-                        .set(GisDataSet::getDataSetName, dataSetName)
-                        .set(GisDataSet::getDescription, reqVO.getDescription())
-                        .set(GisDataSet::getUpdateTime, LocalDateTime.now())
-        );
+        int updated =
+                gisDataSetMapper.update(
+                        null,
+                        new LambdaUpdateWrapper<GisDataSet>()
+                                .eq(GisDataSet::getId, reqVO.getId())
+                                .set(GisDataSet::getDataSetName, dataSetName)
+                                .set(GisDataSet::getDescription, reqVO.getDescription())
+                                .set(GisDataSet::getUpdateTime, LocalDateTime.now()));
         if (updated != 1) {
             throw new IllegalStateException("数据集更新失败: " + reqVO.getId());
         }
@@ -218,33 +242,52 @@ public class DataSetService {
         GisProcessingInputMapper.ActiveTaskReference task =
                 processingInputMapper.selectFirstActiveByDataSetId(id);
         if (task != null) {
-            throw new IllegalStateException("数据集文件正在被处理任务使用，请等待任务结束后重试: "
-                    + task.taskName() + " (" + task.taskNo() + ", " + task.taskStatus() + ")");
+            throw new IllegalStateException(
+                    "数据集文件正在被处理任务使用，请等待任务结束后重试: "
+                            + task.taskName()
+                            + " ("
+                            + task.taskNo()
+                            + ", "
+                            + task.taskStatus()
+                            + ")");
         }
         List<GisFileGroup> groups = fileGroupMapper.lockByDataSet(id);
-        if (groups.stream().anyMatch(group -> java.util.Set.of("QUEUED", "RUNNING").contains(group.getParseStatus())))
+        if (groups.stream()
+                .anyMatch(
+                        group ->
+                                java.util.Set.of("QUEUED", "RUNNING")
+                                        .contains(group.getParseStatus()))) {
             throw new IllegalStateException("数据集仍有文件组正在解析，请等待结束");
+        }
         List<GisFileMeta> files = gisFileMetaMapper.selectAllByDataSetIdForUpdate(id);
-        if (files.stream().anyMatch(file -> java.util.Set.of("WAITING", "QUEUED", "RUNNING")
-                .contains(file.getMetadataStatus()))) {
+        if (files.stream()
+                .anyMatch(
+                        file ->
+                                java.util.Set.of("WAITING", "QUEUED", "RUNNING")
+                                        .contains(file.getMetadataStatus()))) {
             throw new IllegalStateException("数据集仍有文件正在提取空间元数据，请等待处理结束后重试");
         }
-        List<GisFileMeta> unsupportedStorage = files.stream()
-                .filter(file -> "UPLOAD".equals(file.getSourceType()))
-                .filter(file -> file.getStorageKey() != null && !file.getStorageKey().isBlank())
-                .filter(file -> !"LOCAL".equals(file.getStorageType()))
-                .toList();
+        List<GisFileMeta> unsupportedStorage =
+                files.stream()
+                        .filter(file -> "UPLOAD".equals(file.getSourceType()))
+                        .filter(
+                                file ->
+                                        file.getStorageKey() != null
+                                                && !file.getStorageKey().isBlank())
+                        .filter(file -> !"LOCAL".equals(file.getStorageType()))
+                        .toList();
         if (!unsupportedStorage.isEmpty()) {
-            throw new IllegalStateException("暂不支持删除 "
-                    + unsupportedStorage.getFirst().getStorageType() + " 存储中的数据集文件");
+            throw new IllegalStateException(
+                    "暂不支持删除 " + unsupportedStorage.getFirst().getStorageType() + " 存储中的数据集文件");
         }
 
-        fileUploadUtil.stageStoredForTransactionalDeletion(files.stream()
-                .filter(file -> "UPLOAD".equals(file.getSourceType()))
-                .map(GisFileMeta::getStorageKey)
-                .filter(java.util.Objects::nonNull)
-                .filter(key -> !key.isBlank())
-                .toList());
+        fileUploadUtil.stageStoredForTransactionalDeletion(
+                files.stream()
+                        .filter(file -> "UPLOAD".equals(file.getSourceType()))
+                        .map(GisFileMeta::getStorageKey)
+                        .filter(java.util.Objects::nonNull)
+                        .filter(key -> !key.isBlank())
+                        .toList());
         processingInputMapper.detachTerminalByDataSetId(id);
         // 发布快照独立保留，其余文件资源先登记回收意图，提交后由清理任务释放。
         gisVectorResourceMapper.retireDataSetResources(id);
@@ -252,18 +295,22 @@ public class DataSetService {
             throw new IllegalStateException("数据集删除失败: " + id);
         }
         events.publishEvent(new FilePreviewService.CacheInvalidated(id, null, null));
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                try {
-                    fileUploadUtil.deleteEmptyDataSetDirectory(id);
-                } catch (RuntimeException ex) {
-                    log.warn("数据集已删除，清理空目录失败: {}", id, ex);
-                }
-            }
-        });
-        log.info("删除数据集成功: id={}, name={}, fileCount={}",
-                id, dataSet.getDataSetName(), files.size());
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            fileUploadUtil.deleteEmptyDataSetDirectory(id);
+                        } catch (RuntimeException ex) {
+                            log.warn("数据集已删除，清理空目录失败: {}", id, ex);
+                        }
+                    }
+                });
+        log.info(
+                "删除数据集成功: id={}, name={}, fileCount={}",
+                id,
+                dataSet.getDataSetName(),
+                files.size());
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -295,15 +342,24 @@ public class DataSetService {
      * @param includeFootprints 是否包含脚印信息
      */
     private void populateFileInformation(List<GisDataSetVO> records, boolean includeFootprints) {
-        if (records.isEmpty()) return;
+        if (records.isEmpty()) {
+            return;
+        }
         populateFileGroupCounts(records);
         List<Long> ids = records.stream().map(GisDataSetVO::getId).toList();
-        Map<Long, GisDataSetVO.FileSummary> summaries = gisFileMetaMapper.selectDataSetFileSummaries(ids).stream()
-                .collect(Collectors.toMap(GisDataSetVO.FileSummary::getDataSetId, item -> item));
-        Map<Long, GisDataSetVO.FootprintRow> footprints = includeFootprints
-                ? spatialMetadataMapper.selectDataSetFootprints(ids).stream()
-                    .collect(Collectors.toMap(GisDataSetVO.FootprintRow::getDataSetId, item -> item))
-                : Map.of();
+        Map<Long, GisDataSetVO.FileSummary> summaries =
+                gisFileMetaMapper.selectDataSetFileSummaries(ids).stream()
+                        .collect(
+                                Collectors.toMap(
+                                        GisDataSetVO.FileSummary::getDataSetId, item -> item));
+        Map<Long, GisDataSetVO.FootprintRow> footprints =
+                includeFootprints
+                        ? spatialMetadataMapper.selectDataSetFootprints(ids).stream()
+                                .collect(
+                                        Collectors.toMap(
+                                                GisDataSetVO.FootprintRow::getDataSetId,
+                                                item -> item))
+                        : Map.of();
         for (GisDataSetVO record : records) {
             GisDataSetVO.FileSummary summary = summaries.get(record.getId());
             if (summary == null) {
@@ -313,25 +369,42 @@ public class DataSetService {
             record.setFileSummary(summary);
             if (includeFootprints) {
                 GisDataSetVO.FootprintRow row = footprints.get(record.getId());
-                List<GisDataSetVO.FootprintFeature> features = row == null ? List.of() : List.of(
-                        new GisDataSetVO.FootprintFeature("Feature", "dataset-" + record.getId(),
-                                objectMapper.readTree(row.getGeoJson()),
-                                new GisDataSetVO.FootprintProperties(record.getId(), row.getSourceFileCount(),
-                                        row.getSourceLayerCount(), "ENVELOPE_UNION")));
-                record.setFootprints(new GisDataSetVO.FootprintCollection("FeatureCollection", features));
+                List<GisDataSetVO.FootprintFeature> features =
+                        row == null
+                                ? List.of()
+                                : List.of(
+                                        new GisDataSetVO.FootprintFeature(
+                                                "Feature",
+                                                "dataset-" + record.getId(),
+                                                objectMapper.readTree(row.getGeoJson()),
+                                                new GisDataSetVO.FootprintProperties(
+                                                        record.getId(),
+                                                        row.getSourceFileCount(),
+                                                        row.getSourceLayerCount(),
+                                                        "ENVELOPE_UNION")));
+                record.setFootprints(
+                        new GisDataSetVO.FootprintCollection("FeatureCollection", features));
             }
         }
     }
 
     /** 列表仅补充文件组数量，文件数和总大小直接使用数据集已维护的统计值。 */
     private void populateFileGroupCounts(List<GisDataSetVO> records) {
-        if (records.isEmpty()) return;
+        if (records.isEmpty()) {
+            return;
+        }
         List<Long> ids = records.stream().map(GisDataSetVO::getId).toList();
         Map<Long, Long> groupCounts = new TreeMap<>();
-        for (Map<String, Object> row : fileGroupMapper.selectMaps(new QueryWrapper<GisFileGroup>()
-                .select("data_set_id", "COUNT(*) AS group_count").in("data_set_id", ids)
-                .ne("assembly_status", "DUPLICATE").groupBy("data_set_id"))) {
-            groupCounts.put(((Number) row.get("data_set_id")).longValue(), ((Number) row.get("group_count")).longValue());
+        for (Map<String, Object> row :
+                fileGroupMapper.selectMaps(
+                        new QueryWrapper<GisFileGroup>()
+                                .select("data_set_id", "COUNT(*) AS group_count")
+                                .in("data_set_id", ids)
+                                .ne("assembly_status", "DUPLICATE")
+                                .groupBy("data_set_id"))) {
+            groupCounts.put(
+                    ((Number) row.get("data_set_id")).longValue(),
+                    ((Number) row.get("group_count")).longValue());
         }
         for (GisDataSetVO record : records) {
             record.setFileGroupCount(groupCounts.getOrDefault(record.getId(), 0L));
@@ -361,13 +434,14 @@ public class DataSetService {
 
     /**
      * 确保数据集名称可用
-      * @param dataSetName 数据集名称
+     * @param dataSetName 数据集名称
      * @param excludedId 排除的ID
      */
     private void ensureDataSetNameAvailable(String dataSetName, Long excludedId) {
-        LambdaQueryWrapper<GisDataSet> query = new LambdaQueryWrapper<GisDataSet>()
-                .eq(GisDataSet::getDataSetName, dataSetName)
-                .ne(excludedId != null, GisDataSet::getId, excludedId);
+        LambdaQueryWrapper<GisDataSet> query =
+                new LambdaQueryWrapper<GisDataSet>()
+                        .eq(GisDataSet::getDataSetName, dataSetName)
+                        .ne(excludedId != null, GisDataSet::getId, excludedId);
         if (gisDataSetMapper.exists(query)) {
             throw new IllegalArgumentException("数据集名称已存在: " + dataSetName);
         }

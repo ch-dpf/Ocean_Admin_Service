@@ -33,20 +33,29 @@ public class TerrainRasterPreprocessor {
     private final TerrainTilingContext context;
 
     public void standardizeInputRasters() {
-        List<String> rasterFileNames = new AvailableTileAnalyzer(context).resolveInputRasterFileNames();
-        log.info("[Pre][Standardization] Found Total {} GeoTiff files in input paths", rasterFileNames.size());
+        List<String> rasterFileNames =
+                new AvailableTileAnalyzer(context).resolveInputRasterFileNames();
+        log.info(
+                "[Pre][Standardization] Found Total {} GeoTiff files in input paths",
+                rasterFileNames.size());
 
         if (rasterFileNames.isEmpty()) {
-            throw new RuntimeException("No GeoTiff files found in input paths: " + resolveConfiguredInputPaths());
+            throw new RuntimeException(
+                    "No GeoTiff files found in input paths: " + resolveConfiguredInputPaths());
         }
 
         standardizeRasterFiles(rasterFileNames);
 
         File tempFolder = new File(context.getStandardizeTempPath());
         List<String> standardizedRasterPaths = new ArrayList<>();
-        FileUtils.getFilePathsByExtension(tempFolder.getAbsolutePath(), TerrainRasterFormat.EXTENSION, standardizedRasterPaths, true);
+        FileUtils.getFilePathsByExtension(
+                tempFolder.getAbsolutePath(),
+                TerrainRasterFormat.EXTENSION,
+                standardizedRasterPaths,
+                true);
         if (standardizedRasterPaths.isEmpty()) {
-            throw new IllegalStateException("输入高程栅格没有可用数据，未生成标准化栅格: " + tempFolder.getAbsolutePath());
+            throw new IllegalStateException(
+                    "输入高程栅格没有可用数据，未生成标准化栅格: " + tempFolder.getAbsolutePath());
         }
 
         context.getStandardizedGeoTiffFiles().clear();
@@ -75,63 +84,105 @@ public class TerrainRasterPreprocessor {
 
         if (hasGeoid) {
             File geoidFile = new File(geoidPath);
-            geoTiffFileNames.forEach(geoTiffFileName -> {
-                GridCoverage2D originalGridCoverage2D = getGeoTiffCoverageStore().loadGeoTiffGridCoverage2D(geoTiffFileName);
-                GridCoverage2D standardizeSource = prepareCoverageForStandardization(geoTiffFileName, originalGridCoverage2D, maxUsefulPixelSizeMeters);
-                RasterStandardizer rasterStandardizer = new RasterStandardizer(context);
-                File sourceOutputDirectory = resolveStandardizedSourceDirectory(tempFolder, geoTiffFileName);
-                try {
-                    rasterStandardizer.standardizeWithGeoid(standardizeSource, sourceOutputDirectory, geoidFile);
-                } finally {
-                    if (standardizeSource != originalGridCoverage2D) {
-                        standardizeSource.dispose(true);
-                    }
-                    originalGridCoverage2D.dispose(true);
-                }
-            });
+            geoTiffFileNames.forEach(
+                    geoTiffFileName -> {
+                        GridCoverage2D originalGridCoverage2D =
+                                getGeoTiffCoverageStore()
+                                        .loadGeoTiffGridCoverage2D(geoTiffFileName);
+                        GridCoverage2D standardizeSource =
+                                prepareCoverageForStandardization(
+                                        geoTiffFileName,
+                                        originalGridCoverage2D,
+                                        maxUsefulPixelSizeMeters);
+                        RasterStandardizer rasterStandardizer = new RasterStandardizer(context);
+                        File sourceOutputDirectory =
+                                resolveStandardizedSourceDirectory(tempFolder, geoTiffFileName);
+                        try {
+                            rasterStandardizer.standardizeWithGeoid(
+                                    standardizeSource, sourceOutputDirectory, geoidFile);
+                        } finally {
+                            if (standardizeSource != originalGridCoverage2D) {
+                                standardizeSource.dispose(true);
+                            }
+                            originalGridCoverage2D.dispose(true);
+                        }
+                    });
         } else {
-            geoTiffFileNames.forEach(geoTiffFileName -> {
-                GridCoverage2D originalGridCoverage2D = getGeoTiffCoverageStore().loadGeoTiffGridCoverage2D(geoTiffFileName);
-                GridCoverage2D standardizeSource = prepareCoverageForStandardization(geoTiffFileName, originalGridCoverage2D, maxUsefulPixelSizeMeters);
-                RasterStandardizer rasterStandardizer = new RasterStandardizer(context);
-                File sourceOutputDirectory = resolveStandardizedSourceDirectory(tempFolder, geoTiffFileName);
-                try {
-                    rasterStandardizer.standardize(standardizeSource, sourceOutputDirectory);
-                } finally {
-                    if (standardizeSource != originalGridCoverage2D) {
-                        standardizeSource.dispose(true);
-                    }
-                }
-            });
+            geoTiffFileNames.forEach(
+                    geoTiffFileName -> {
+                        GridCoverage2D originalGridCoverage2D =
+                                getGeoTiffCoverageStore()
+                                        .loadGeoTiffGridCoverage2D(geoTiffFileName);
+                        GridCoverage2D standardizeSource =
+                                prepareCoverageForStandardization(
+                                        geoTiffFileName,
+                                        originalGridCoverage2D,
+                                        maxUsefulPixelSizeMeters);
+                        RasterStandardizer rasterStandardizer = new RasterStandardizer(context);
+                        File sourceOutputDirectory =
+                                resolveStandardizedSourceDirectory(tempFolder, geoTiffFileName);
+                        try {
+                            rasterStandardizer.standardize(
+                                    standardizeSource, sourceOutputDirectory);
+                        } finally {
+                            if (standardizeSource != originalGridCoverage2D) {
+                                standardizeSource.dispose(true);
+                            }
+                        }
+                    });
         }
     }
 
-    public void prepareDepthRasters(String terrainElevationDataFolderPath, String currentFolderPath) throws IOException, FactoryException {
+    public void prepareDepthRasters(String terrainElevationDataFolderPath, String currentFolderPath)
+            throws IOException, FactoryException {
         File terrainElevationDataFolder = new File(terrainElevationDataFolderPath);
         if (!terrainElevationDataFolder.exists()) {
             log.error("terrainElevationDataFolder is not exist: " + terrainElevationDataFolderPath);
-            throw new RuntimeException("Error: terrainElevationDataFolder is not exist: " + terrainElevationDataFolderPath);
+            throw new RuntimeException(
+                    "Error: terrainElevationDataFolder is not exist: "
+                            + terrainElevationDataFolderPath);
         } else if (!terrainElevationDataFolder.isDirectory()) {
-            log.error("terrainElevationDataFolder is not a directory: " + terrainElevationDataFolderPath);
-            throw new RuntimeException("Error: terrainElevationDataFolder is not a directory: " + terrainElevationDataFolderPath);
+            log.error(
+                    "terrainElevationDataFolder is not a directory: "
+                            + terrainElevationDataFolderPath);
+            throw new RuntimeException(
+                    "Error: terrainElevationDataFolder is not a directory: "
+                            + terrainElevationDataFolderPath);
         }
 
         List<String> rasterFilePaths = new ArrayList<>();
-        FileUtils.getFilePathsByExtension(terrainElevationDataFolderPath, TerrainRasterFormat.EXTENSION, rasterFilePaths, true);
+        FileUtils.getFilePathsByExtension(
+                terrainElevationDataFolderPath,
+                TerrainRasterFormat.EXTENSION,
+                rasterFilePaths,
+                true);
 
         context.setGeoTiffFilesCount(rasterFilePaths.size());
 
         log.info("[Pre][Resize] Resizing terrain rasters count: {}", rasterFilePaths.size());
-        long usableRasters = rasterFilePaths.stream()
-                .filter(path -> !context.getMapNoUsableGeotiffPaths().containsKey(new File(path).getAbsolutePath())).count();
-        context.beginWork("resampling", "重采样高程分块的各级数据",
-                Math.multiplyExact(usableRasters, context.getMaximumTileDepth() - context.getMinimumTileDepth() + 1L), "BLOCK");
+        long usableRasters =
+                rasterFilePaths.stream()
+                        .filter(
+                                path ->
+                                        !context.getMapNoUsableGeotiffPaths()
+                                                .containsKey(new File(path).getAbsolutePath()))
+                        .count();
+        context.beginWork(
+                "resampling",
+                "重采样高程分块的各级数据",
+                Math.multiplyExact(
+                        usableRasters,
+                        context.getMaximumTileDepth() - context.getMinimumTileDepth() + 1L),
+                "BLOCK");
         resizeRastersByDepth(terrainElevationDataFolderPath, currentFolderPath);
     }
 
-    public void resizeRastersByDepth(String terrainElevationDataFolderPath, String currentFolderPath) throws IOException, FactoryException {
+    public void resizeRastersByDepth(
+            String terrainElevationDataFolderPath, String currentFolderPath)
+            throws IOException, FactoryException {
         List<String> rasterFileNames = new ArrayList<>();
-        FileUtils.getFileNames(terrainElevationDataFolderPath, TerrainRasterFormat.EXTENSION, rasterFileNames);
+        FileUtils.getFileNames(
+                terrainElevationDataFolderPath, TerrainRasterFormat.EXTENSION, rasterFileNames);
 
         if (currentFolderPath == null) {
             currentFolderPath = "";
@@ -141,7 +192,11 @@ public class TerrainRasterPreprocessor {
 
         for (String rasterFileName : rasterFileNames) {
             context.checkCancelled();
-            log.info("[Pre][Resize][{}/{}] Resizing terrain raster: {}", ++rasterFilesCount, rasterFileNames.size(), rasterFileName);
+            log.info(
+                    "[Pre][Resize][{}/{}] Resizing terrain raster: {}",
+                    ++rasterFilesCount,
+                    rasterFileNames.size(),
+                    rasterFileName);
             File sourceFile = new File(terrainElevationDataFolderPath, rasterFileName);
             String rasterFilePath = sourceFile.getAbsolutePath();
 
@@ -155,7 +210,8 @@ public class TerrainRasterPreprocessor {
             int minTileDepth = context.getMinimumTileDepth();
             int maxTileDepth = context.getMaximumTileDepth();
             for (int depth = minTileDepth; depth <= maxTileDepth; depth += 1) {
-                double desiredPixelSizeXinMeters = context.getDepthDesiredPixelSizeXinMetersMap().get(depth);
+                double desiredPixelSizeXinMeters =
+                        context.getDepthDesiredPixelSizeXinMetersMap().get(depth);
                 double desiredPixelSizeYinMeters = desiredPixelSizeXinMeters;
 
                 if (desiredPixelSizeXinMeters < pixelSizeMeters.x) {
@@ -165,7 +221,9 @@ public class TerrainRasterPreprocessor {
                 }
 
                 String depthStr = String.valueOf(depth);
-                String resizedFolderPath = resolveResizedGeoTiffFolderPath(depthStr, currentFolderPath, rasterFilePath);
+                String resizedFolderPath =
+                        resolveResizedGeoTiffFolderPath(
+                                depthStr, currentFolderPath, rasterFilePath);
                 File resizedFile = new File(resizedFolderPath, rasterFileName);
 
                 if (resizedFile.isFile()) {
@@ -174,9 +232,20 @@ public class TerrainRasterPreprocessor {
                     continue;
                 }
 
-                int targetWidth = Math.max((int) ((pixelSizeMeters.x * source.width()) / desiredPixelSizeXinMeters), 24);
-                int targetHeight = Math.max((int) ((pixelSizeMeters.y * source.height()) / desiredPixelSizeYinMeters), 24);
-                TerrainRasterData resized = new TerrainRasterResizer(context).resize(source, targetWidth, targetHeight);
+                int targetWidth =
+                        Math.max(
+                                (int)
+                                        ((pixelSizeMeters.x * source.width())
+                                                / desiredPixelSizeXinMeters),
+                                24);
+                int targetHeight =
+                        Math.max(
+                                (int)
+                                        ((pixelSizeMeters.y * source.height())
+                                                / desiredPixelSizeYinMeters),
+                                24);
+                TerrainRasterData resized =
+                        new TerrainRasterResizer(context).resize(source, targetWidth, targetHeight);
                 new TerrainRasterWriter(context).write(resizedFile.toPath(), resized);
                 addDepthGeoTiffFile(depth, resizedFile);
                 context.advanceWork();
@@ -191,7 +260,6 @@ public class TerrainRasterPreprocessor {
             String folderPath = terrainElevationDataFolderPath + File.separator + folderName;
             resizeRastersByDepth(folderPath, auxFolderPath);
         }
-
     }
 
     public List<File> resolveRasterFilesForDepth(int depth) {
@@ -204,7 +272,12 @@ public class TerrainRasterPreprocessor {
             context.checkCancelled();
             geoTiffFiles = context.getDepthGeoTiffFilesMap().get(fallbackDepth);
             if (geoTiffFiles != null && !geoTiffFiles.isEmpty()) {
-                log.warn("[Raster][DepthPath] Missing raster files for depth {}. Reusing depth {} files: {}", depth, fallbackDepth, geoTiffFiles.size());
+                log.warn(
+                        "[Raster][DepthPath] Missing raster files for depth {}. Reusing depth {}"
+                            + " files: {}",
+                        depth,
+                        fallbackDepth,
+                        geoTiffFiles.size());
                 return geoTiffFiles;
             }
         }
@@ -215,13 +288,21 @@ public class TerrainRasterPreprocessor {
     private void loadExistingStandardizedRasters() {
         File standardizeFolder = new File(context.getStandardizeTempPath());
         if (!standardizeFolder.exists() || !standardizeFolder.isDirectory()) {
-            throw new RuntimeException("Error: Standardization temp path does not exist: " + standardizeFolder.getAbsolutePath());
+            throw new RuntimeException(
+                    "Error: Standardization temp path does not exist: "
+                            + standardizeFolder.getAbsolutePath());
         }
 
         List<String> standardizedRasterPaths = new ArrayList<>();
-        FileUtils.getFilePathsByExtension(standardizeFolder.getAbsolutePath(), TerrainRasterFormat.EXTENSION, standardizedRasterPaths, true);
+        FileUtils.getFilePathsByExtension(
+                standardizeFolder.getAbsolutePath(),
+                TerrainRasterFormat.EXTENSION,
+                standardizedRasterPaths,
+                true);
         if (standardizedRasterPaths.isEmpty()) {
-            throw new RuntimeException("Error: No standardized terrain raster files found in: " + standardizeFolder.getAbsolutePath());
+            throw new RuntimeException(
+                    "Error: No standardized terrain raster files found in: "
+                            + standardizeFolder.getAbsolutePath());
         }
 
         context.getStandardizedGeoTiffFiles().clear();
@@ -234,7 +315,9 @@ public class TerrainRasterPreprocessor {
     private void loadExistingResizedRasters() {
         File resizedRoot = new File(context.getResizedTiffTempPath());
         if (!resizedRoot.exists() || !resizedRoot.isDirectory()) {
-            throw new RuntimeException("Error: Resized GeoTiff temp path does not exist: " + resizedRoot.getAbsolutePath());
+            throw new RuntimeException(
+                    "Error: Resized GeoTiff temp path does not exist: "
+                            + resizedRoot.getAbsolutePath());
         }
 
         context.getDepthGeoTiffFilesMap().clear();
@@ -250,12 +333,17 @@ public class TerrainRasterPreprocessor {
         }
 
         if (!context.getDepthGeoTiffFilesMap().containsKey(minTileDepth)) {
-            throw new RuntimeException("Error: No resized GeoTiff files found for minimum depth " + minTileDepth + " in " + resizedRoot.getAbsolutePath());
+            throw new RuntimeException(
+                    "Error: No resized GeoTiff files found for minimum depth "
+                            + minTileDepth
+                            + " in "
+                            + resizedRoot.getAbsolutePath());
         }
     }
 
     private void addDepthGeoTiffFile(int depth, File geoTiffFile) {
-        List<File> geoTiffFiles = context.getDepthGeoTiffFilesMap().computeIfAbsent(depth, k -> new ArrayList<>());
+        List<File> geoTiffFiles =
+                context.getDepthGeoTiffFilesMap().computeIfAbsent(depth, k -> new ArrayList<>());
         String absolutePath = geoTiffFile.getAbsolutePath();
         for (File existingFile : geoTiffFiles) {
             context.checkCancelled();
@@ -269,7 +357,11 @@ public class TerrainRasterPreprocessor {
     private List<File> resolveExistingDepthGeoTiffFiles(File depthFolder) {
         List<String> resizedGeoTiffPaths = new ArrayList<>();
         if (depthFolder.exists() && depthFolder.isDirectory()) {
-            FileUtils.getFilePathsByExtension(depthFolder.getAbsolutePath(), TerrainRasterFormat.EXTENSION, resizedGeoTiffPaths, true);
+            FileUtils.getFilePathsByExtension(
+                    depthFolder.getAbsolutePath(),
+                    TerrainRasterFormat.EXTENSION,
+                    resizedGeoTiffPaths,
+                    true);
         }
 
         List<File> result = new ArrayList<>();
@@ -290,15 +382,21 @@ public class TerrainRasterPreprocessor {
         return result;
     }
 
-    private File resolveStandardizedSourceDirectory(File standardizeRoot, String sourceGeoTiffPath) {
-        File sourceDirectory = new File(standardizeRoot, RasterStandardizer.sourceDirectoryName(sourceGeoTiffPath));
+    private File resolveStandardizedSourceDirectory(
+            File standardizeRoot, String sourceGeoTiffPath) {
+        File sourceDirectory =
+                new File(
+                        standardizeRoot, RasterStandardizer.sourceDirectoryName(sourceGeoTiffPath));
         if (!sourceDirectory.exists() && !sourceDirectory.mkdirs()) {
-            throw new RuntimeException("Failed to create standardize source directory: " + sourceDirectory.getAbsolutePath());
+            throw new RuntimeException(
+                    "Failed to create standardize source directory: "
+                            + sourceDirectory.getAbsolutePath());
         }
         return sourceDirectory;
     }
 
-    private String resolveResizedGeoTiffFolderPath(String depth, String currentFolderPath, String sourceGeoTiffPath) {
+    private String resolveResizedGeoTiffFolderPath(
+            String depth, String currentFolderPath, String sourceGeoTiffPath) {
         StringBuilder relativePath = new StringBuilder();
         if (currentFolderPath != null && !currentFolderPath.isBlank()) {
             relativePath.append(currentFolderPath);
@@ -307,19 +405,30 @@ public class TerrainRasterPreprocessor {
             }
         }
         relativePath.append(RasterStandardizer.sourceDirectoryName(sourceGeoTiffPath));
-        return context.getResizedTiffTempPath() + File.separator + depth + File.separator + relativePath;
+        return context.getResizedTiffTempPath()
+                + File.separator
+                + depth
+                + File.separator
+                + relativePath;
     }
 
     private Vector2d getPixelSizeMeters(TerrainRasterData data) {
         double middleLatitude = Math.toRadians((data.minLatitude() + data.maxLatitude()) * 0.5);
-        double widthMeters = GlobeUtils.distanceBetweenLongitudesRad(middleLatitude,
-                Math.toRadians(data.minLongitude()), Math.toRadians(data.maxLongitude()));
-        double heightMeters = GlobeUtils.distanceBetweenLatitudesRad(
-                Math.toRadians(data.minLatitude()), Math.toRadians(data.maxLatitude()));
+        double widthMeters =
+                GlobeUtils.distanceBetweenLongitudesRad(
+                        middleLatitude,
+                        Math.toRadians(data.minLongitude()),
+                        Math.toRadians(data.maxLongitude()));
+        double heightMeters =
+                GlobeUtils.distanceBetweenLatitudesRad(
+                        Math.toRadians(data.minLatitude()), Math.toRadians(data.maxLatitude()));
         return new Vector2d(widthMeters / data.width(), heightMeters / data.height());
     }
 
-    private GridCoverage2D prepareCoverageForStandardization(String geoTiffFilePath, GridCoverage2D originalCoverage, double maxUsefulPixelSizeMeters) {
+    private GridCoverage2D prepareCoverageForStandardization(
+            String geoTiffFilePath,
+            GridCoverage2D originalCoverage,
+            double maxUsefulPixelSizeMeters) {
         if (maxUsefulPixelSizeMeters <= 0.0) {
             return originalCoverage;
         }
@@ -330,15 +439,30 @@ public class TerrainRasterPreprocessor {
                 return originalCoverage;
             }
 
-            if (pixelSizeMeters.x >= maxUsefulPixelSizeMeters && pixelSizeMeters.y >= maxUsefulPixelSizeMeters) {
+            if (pixelSizeMeters.x >= maxUsefulPixelSizeMeters
+                    && pixelSizeMeters.y >= maxUsefulPixelSizeMeters) {
                 return originalCoverage;
             }
 
-            log.info("[Pre][Standardization] Downsampling {} before split. pixelSize={}m -> {}m", geoTiffFilePath, pixelSizeMeters.x, maxUsefulPixelSizeMeters);
-            return getGeoTiffCoverageStore().getResizedCoverage2D(geoTiffFilePath, originalCoverage, maxUsefulPixelSizeMeters, maxUsefulPixelSizeMeters);
+            log.info(
+                    "[Pre][Standardization] Downsampling {} before split. pixelSize={}m -> {}m",
+                    geoTiffFilePath,
+                    pixelSizeMeters.x,
+                    maxUsefulPixelSizeMeters);
+            return getGeoTiffCoverageStore()
+                    .getResizedCoverage2D(
+                            geoTiffFilePath,
+                            originalCoverage,
+                            maxUsefulPixelSizeMeters,
+                            maxUsefulPixelSizeMeters);
         } catch (Exception e) {
-            if (e instanceof java.util.concurrent.CancellationException cancelled) throw cancelled;
-            log.warn("[Pre][Standardization] Failed to pre-downsample {}. Using original coverage.", geoTiffFilePath, e);
+            if (e instanceof java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
+            }
+            log.warn(
+                    "[Pre][Standardization] Failed to pre-downsample {}. Using original coverage.",
+                    geoTiffFilePath,
+                    e);
             return originalCoverage;
         }
     }
@@ -358,7 +482,8 @@ public class TerrainRasterPreprocessor {
             return 0.0;
         }
 
-        double desiredPixelSize = context.getDepthDesiredPixelSizeXinMetersMap().getOrDefault(maxDepth, 0.0);
+        double desiredPixelSize =
+                context.getDepthDesiredPixelSizeXinMetersMap().getOrDefault(maxDepth, 0.0);
         if (desiredPixelSize <= 0.0) {
             return 0.0;
         }

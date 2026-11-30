@@ -28,7 +28,9 @@ public class TileRange {
     public static long countUnion(List<TileRange> ranges) {
         var boundaries = new java.util.TreeSet<Integer>();
         for (TileRange range : ranges) {
-            if (range.maxTileX < range.minTileX || range.maxTileY < range.minTileY) continue;
+            if (range.maxTileX < range.minTileX || range.maxTileY < range.minTileY) {
+                continue;
+            }
             boundaries.add(range.minTileX);
             boundaries.add(Math.addExact(range.maxTileX, 1));
         }
@@ -37,15 +39,23 @@ public class TileRange {
         for (int right : boundaries) {
             if (previous != null) {
                 int left = previous;
-                var intervals = ranges.stream().filter(r -> r.minTileX <= left && r.maxTileX >= left
-                                && r.maxTileY >= r.minTileY)
-                        .sorted(java.util.Comparator.comparingInt(TileRange::getMinTileY)).toList();
+                var intervals =
+                        ranges.stream()
+                                .filter(
+                                        r ->
+                                                r.minTileX <= left
+                                                        && r.maxTileX >= left
+                                                        && r.maxTileY >= r.minTileY)
+                                .sorted(java.util.Comparator.comparingInt(TileRange::getMinTileY))
+                                .toList();
                 long rows = 0;
                 long end = Long.MIN_VALUE;
                 for (TileRange interval : intervals) {
                     long start = Math.max(interval.minTileY, end);
                     long next = (long) interval.maxTileY + 1;
-                    if (next > start) rows += next - start;
+                    if (next > start) {
+                        rows += next - start;
+                    }
                     end = Math.max(end, next);
                 }
                 total = Math.addExact(total, Math.multiplyExact((long) right - left, rows));
@@ -118,7 +128,6 @@ public class TileRange {
         expandedTilesRange.setMinTileY(expandedMinTileY);
         expandedTilesRange.setMaxTileY(expandedMaxTileY);
         return expandedTilesRange;
-
     }
 
     public TileRange expand1() {
@@ -139,7 +148,6 @@ public class TileRange {
         expandedTilesRange.setMinTileY(expandedMinTileY);
         expandedTilesRange.setMaxTileY(expandedMaxTileY);
         return expandedTilesRange;
-
     }
 
     public boolean contains(TileRange tileRange) {
@@ -285,17 +293,19 @@ public class TileRange {
             return TileRangeIntersectionType.NO_INTERSECTION;
         }
 
-        if (this.maxTileX + 1 == tileRange.getMinTileX() ||
-                tileRange.getMaxTileX() + 1 == this.minTileX) {
+        if (this.maxTileX + 1 == tileRange.getMinTileX()
+                || tileRange.getMaxTileX() + 1 == this.minTileX) {
 
-            if (this.minTileY == tileRange.getMinTileY() && this.maxTileY == tileRange.getMaxTileY()) {
+            if (this.minTileY == tileRange.getMinTileY()
+                    && this.maxTileY == tileRange.getMaxTileY()) {
                 return TileRangeIntersectionType.HORIZONTAL_FULL_TOUCHING;
             }
 
-        } else if (this.maxTileY + 1 == tileRange.getMinTileY() ||
-                tileRange.getMaxTileY() + 1 == this.minTileY) {
+        } else if (this.maxTileY + 1 == tileRange.getMinTileY()
+                || tileRange.getMaxTileY() + 1 == this.minTileY) {
 
-            if (this.minTileX == tileRange.getMinTileX() && this.maxTileX == tileRange.getMaxTileX()) {
+            if (this.minTileX == tileRange.getMinTileX()
+                    && this.maxTileX == tileRange.getMaxTileX()) {
                 return TileRangeIntersectionType.VERTICAL_FULL_TOUCHING;
             }
         }
@@ -343,7 +353,10 @@ public class TileRange {
 
     public void union(TileRange tileRange) {
         if (tileRange.getTileDepth() != this.tileDepth) {
-            log.warn("Can't union tile ranges with different depth: {} and {}", this.tileDepth, tileRange.getTileDepth());
+            log.warn(
+                    "Can't union tile ranges with different depth: {} and {}",
+                    this.tileDepth,
+                    tileRange.getTileDepth());
             return;
         }
 

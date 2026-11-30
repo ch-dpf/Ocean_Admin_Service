@@ -46,14 +46,24 @@ public class RedisStartupCheckRunner implements ApplicationRunner {
 
         long start = System.currentTimeMillis();
         try {
-            String pong = redisTemplate.execute((RedisCallback<String>) connection -> connection.ping());
+            String pong =
+                    redisTemplate.execute((RedisCallback<String>) connection -> connection.ping());
             if (!"PONG".equalsIgnoreCase(pong)) {
                 throw new IllegalStateException("Redis PING 返回异常: " + pong);
             }
             long elapsed = System.currentTimeMillis() - start;
-            log.info("Redis 启动检查通过: {}:{} db={} ping={} elapsed={}ms", redisHost, redisPort, redisDb, pong, elapsed);
+            log.info(
+                    "Redis 启动检查通过: {}:{} db={} ping={} elapsed={}ms",
+                    redisHost,
+                    redisPort,
+                    redisDb,
+                    pong,
+                    elapsed);
         } catch (Exception ex) {
-            String message = String.format("Redis 启动检查失败: %s:%d db=%d, error=%s", redisHost, redisPort, redisDb, ex.getMessage());
+            String message =
+                    String.format(
+                            "Redis 启动检查失败: %s:%d db=%d, error=%s",
+                            redisHost, redisPort, redisDb, ex.getMessage());
             if (strict) {
                 throw new IllegalStateException(message, ex);
             }
@@ -61,4 +71,3 @@ public class RedisStartupCheckRunner implements ApplicationRunner {
         }
     }
 }
-

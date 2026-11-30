@@ -31,11 +31,12 @@ public class SysUserService {
     private final SysLoginLogService loginLogService;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
-    public PageResult<List<SysUser>> queryUsers(String username, Integer status, Integer current, Integer size) {
+    public PageResult<List<SysUser>> queryUsers(
+            String username, Integer status, Integer current, Integer size) {
         Page<SysUser> page = new Page<>(current, size);
         LambdaQueryWrapper<SysUser> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(SysUser::getDeleted, 0);
-        
+
         if (username != null && !username.isEmpty()) {
             wrapper.like(SysUser::getUsername, username);
         }
@@ -43,9 +44,9 @@ public class SysUserService {
             wrapper.eq(SysUser::getStatus, status);
         }
         wrapper.orderByDesc(SysUser::getCreateTime);
-        
+
         Page<SysUser> result = userMapper.selectPage(page, wrapper);
-        
+
         PageResult<List<SysUser>> pageResult = new PageResult<>();
         pageResult.setCurrent(result.getCurrent());
         pageResult.setSize(result.getSize());
@@ -59,22 +60,29 @@ public class SysUserService {
     }
 
     public List<UserOnlineDeviceVO> listActiveSessions(Long userId) {
-        List<AuthUserSessionService.ActiveSession> activeSessions = authUserSessionService.listActiveSessions(userId);
+        List<AuthUserSessionService.ActiveSession> activeSessions =
+                authUserSessionService.listActiveSessions(userId);
         if (activeSessions.isEmpty()) {
             return List.of();
         }
 
-        List<String> sessionIds = activeSessions.stream()
-                .map(AuthUserSessionService.ActiveSession::getSessionId)
-                .filter(sessionId -> sessionId != null && !sessionId.isBlank())
-                .toList();
-        Map<String, SysLoginLog> latestLogMap = loginLogService.getLatestLoginLogsBySessionIds(sessionIds);
+        List<String> sessionIds =
+                activeSessions.stream()
+                        .map(AuthUserSessionService.ActiveSession::getSessionId)
+                        .filter(sessionId -> sessionId != null && !sessionId.isBlank())
+                        .toList();
+        Map<String, SysLoginLog> latestLogMap =
+                loginLogService.getLatestLoginLogsBySessionIds(sessionIds);
 
         return activeSessions.stream()
                 .map(item -> toOnlineDeviceVO(item, latestLogMap.get(item.getSessionId())))
-                .sorted(Comparator
-                        .comparing(UserOnlineDeviceVO::getLastActiveTime, Comparator.nullsLast(Comparator.reverseOrder()))
-                        .thenComparing(UserOnlineDeviceVO::getLoginTime, Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(
+                        Comparator.comparing(
+                                        UserOnlineDeviceVO::getLastActiveTime,
+                                        Comparator.nullsLast(Comparator.reverseOrder()))
+                                .thenComparing(
+                                        UserOnlineDeviceVO::getLoginTime,
+                                        Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
@@ -177,30 +185,36 @@ public class SysUserService {
             return;
         }
 
-        String inClause = userIds.stream().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse("0");
-        String sql = "SELECT ur.user_id, array_agg(r.role_code) AS role_codes " +
-                "FROM ocean_platform.sys_user_role ur " +
-                "INNER JOIN ocean_platform.sys_role r ON ur.role_id = r.id " +
-                "WHERE ur.user_id IN (" + inClause + ") AND r.deleted = 0 " +
-                "GROUP BY ur.user_id";
+        String inClause =
+                userIds.stream().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse("0");
+        String sql =
+                "SELECT ur.user_id, array_agg(r.role_code) AS role_codes "
+                        + "FROM ocean_platform.sys_user_role ur "
+                        + "INNER JOIN ocean_platform.sys_role r ON ur.role_id = r.id "
+                        + "WHERE ur.user_id IN ("
+                        + inClause
+                        + ") AND r.deleted = 0 "
+                        + "GROUP BY ur.user_id";
 
         Map<Long, List<String>> roleMap = new HashMap<>();
-        jdbcTemplate.query(sql, (ResultSet rs) -> {
-            Long userId = rs.getLong("user_id");
-            java.sql.Array roleCodesArray = rs.getArray("role_codes");
-            List<String> roleCodes = new ArrayList<>();
-            if (roleCodesArray != null) {
-                Object arr = roleCodesArray.getArray();
-                if (arr instanceof Object[] values) {
-                    for (Object value : values) {
-                        if (value != null) {
-                            roleCodes.add(String.valueOf(value));
+        jdbcTemplate.query(
+                sql,
+                (ResultSet rs) -> {
+                    Long userId = rs.getLong("user_id");
+                    java.sql.Array roleCodesArray = rs.getArray("role_codes");
+                    List<String> roleCodes = new ArrayList<>();
+                    if (roleCodesArray != null) {
+                        Object arr = roleCodesArray.getArray();
+                        if (arr instanceof Object[] values) {
+                            for (Object value : values) {
+                                if (value != null) {
+                                    roleCodes.add(String.valueOf(value));
+                                }
+                            }
                         }
                     }
-                }
-            }
-            roleMap.put(userId, roleCodes);
-        });
+                    roleMap.put(userId, roleCodes);
+                });
 
         for (SysUser user : users) {
             List<String> roleCodes = roleMap.getOrDefault(user.getId(), List.of("NORMAL_USER"));
@@ -218,33 +232,40 @@ public class SysUserService {
             return;
         }
 
-        String inClause = userIds.stream().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse("0");
-        String sql = "SELECT up.user_id, array_agg(p.platform_code) AS platform_codes " +
-                "FROM ocean_platform.sys_user_platform up " +
-                "INNER JOIN ocean_platform.sys_platform p ON up.platform_id = p.id " +
-                "WHERE up.user_id IN (" + inClause + ") AND p.deleted = 0 AND p.status = 1 " +
-                "GROUP BY up.user_id";
+        String inClause =
+                userIds.stream().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse("0");
+        String sql =
+                "SELECT up.user_id, array_agg(p.platform_code) AS platform_codes "
+                        + "FROM ocean_platform.sys_user_platform up "
+                        + "INNER JOIN ocean_platform.sys_platform p ON up.platform_id = p.id "
+                        + "WHERE up.user_id IN ("
+                        + inClause
+                        + ") AND p.deleted = 0 AND p.status = 1 "
+                        + "GROUP BY up.user_id";
 
         Map<Long, List<String>> platformMap = new HashMap<>();
-        jdbcTemplate.query(sql, (ResultSet rs) -> {
-            Long userId = rs.getLong("user_id");
-            java.sql.Array platformCodesArray = rs.getArray("platform_codes");
-            List<String> platformCodes = new ArrayList<>();
-            if (platformCodesArray != null) {
-                Object arr = platformCodesArray.getArray();
-                if (arr instanceof Object[] values) {
-                    for (Object value : values) {
-                        if (value != null) {
-                            platformCodes.add(String.valueOf(value));
+        jdbcTemplate.query(
+                sql,
+                (ResultSet rs) -> {
+                    Long userId = rs.getLong("user_id");
+                    java.sql.Array platformCodesArray = rs.getArray("platform_codes");
+                    List<String> platformCodes = new ArrayList<>();
+                    if (platformCodesArray != null) {
+                        Object arr = platformCodesArray.getArray();
+                        if (arr instanceof Object[] values) {
+                            for (Object value : values) {
+                                if (value != null) {
+                                    platformCodes.add(String.valueOf(value));
+                                }
+                            }
                         }
                     }
-                }
-            }
-            platformMap.put(userId, platformCodes);
-        });
+                    platformMap.put(userId, platformCodes);
+                });
 
         for (SysUser user : users) {
-            List<String> platformCodes = platformMap.getOrDefault(user.getId(), List.of("OCEAN_VISION"));
+            List<String> platformCodes =
+                    platformMap.getOrDefault(user.getId(), List.of("OCEAN_VISION"));
             user.setPlatformCodes(platformCodes);
         }
     }
@@ -262,7 +283,8 @@ public class SysUserService {
         }
     }
 
-    private UserOnlineDeviceVO toOnlineDeviceVO(AuthUserSessionService.ActiveSession session, SysLoginLog loginLog) {
+    private UserOnlineDeviceVO toOnlineDeviceVO(
+            AuthUserSessionService.ActiveSession session, SysLoginLog loginLog) {
         UserOnlineDeviceVO vo = new UserOnlineDeviceVO();
         vo.setSessionId(session.getSessionId());
         vo.setDeviceId(session.getDeviceId());
@@ -342,11 +364,13 @@ public class SysUserService {
 
         jdbcTemplate.update("DELETE FROM ocean_platform.sys_user_role WHERE user_id = ?", userId);
         for (String roleCode : roleCodes) {
-            Integer updated = jdbcTemplate.update(
-                    "INSERT INTO ocean_platform.sys_user_role (user_id, role_id, create_time) " +
-                            "SELECT ?, id, NOW() FROM ocean_platform.sys_role WHERE role_code = ? AND deleted = 0",
-                    userId, roleCode
-            );
+            Integer updated =
+                    jdbcTemplate.update(
+                            "INSERT INTO ocean_platform.sys_user_role (user_id, role_id,"
+                                + " create_time) SELECT ?, id, NOW() FROM ocean_platform.sys_role"
+                                + " WHERE role_code = ? AND deleted = 0",
+                            userId,
+                            roleCode);
             if (updated <= 0) {
                 throw new RuntimeException("角色不存在或不可用: " + roleCode);
             }
@@ -358,13 +382,17 @@ public class SysUserService {
             throw new RuntimeException("用户ID不能为空");
         }
 
-        jdbcTemplate.update("DELETE FROM ocean_platform.sys_user_platform WHERE user_id = ?", userId);
+        jdbcTemplate.update(
+                "DELETE FROM ocean_platform.sys_user_platform WHERE user_id = ?", userId);
         for (String platformCode : platformCodes) {
-            Integer updated = jdbcTemplate.update(
-                    "INSERT INTO ocean_platform.sys_user_platform (user_id, platform_id, create_time) " +
-                            "SELECT ?, id, NOW() FROM ocean_platform.sys_platform WHERE platform_code = ? AND deleted = 0 AND status = 1",
-                    userId, platformCode
-            );
+            Integer updated =
+                    jdbcTemplate.update(
+                            "INSERT INTO ocean_platform.sys_user_platform (user_id, platform_id,"
+                                + " create_time) SELECT ?, id, NOW() FROM"
+                                + " ocean_platform.sys_platform WHERE platform_code = ? AND deleted"
+                                + " = 0 AND status = 1",
+                            userId,
+                            platformCode);
             if (updated <= 0) {
                 throw new RuntimeException("平台不存在或不可用: " + platformCode);
             }
@@ -396,7 +424,9 @@ public class SysUserService {
             return;
         }
 
-        if (user.getValidFrom() != null && user.getValidTo() != null && user.getValidTo().isBefore(user.getValidFrom())) {
+        if (user.getValidFrom() != null
+                && user.getValidTo() != null
+                && user.getValidTo().isBefore(user.getValidFrom())) {
             throw new RuntimeException("有效期结束时间不能早于开始时间");
         }
     }

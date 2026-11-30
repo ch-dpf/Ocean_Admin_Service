@@ -32,12 +32,24 @@ public class EpsgService {
             query = query.substring(5).trim();
         }
         String searchText = query;
-        List<Summary> matches = catalog().stream()
-                .filter(item -> item.code().substring(5).contains(searchText)
-                        || item.name().toUpperCase(Locale.ROOT).contains(searchText))
-                .sorted(Comparator.comparing((Summary item) -> !item.code().equals("EPSG:" + searchText))
-                        .thenComparing(item -> !item.code().substring(5).startsWith(searchText)))
-                .toList();
+        List<Summary> matches =
+                catalog().stream()
+                        .filter(
+                                item ->
+                                        item.code().substring(5).contains(searchText)
+                                                || item.name()
+                                                        .toUpperCase(Locale.ROOT)
+                                                        .contains(searchText))
+                        .sorted(
+                                Comparator.comparing(
+                                                (Summary item) ->
+                                                        !item.code().equals("EPSG:" + searchText))
+                                        .thenComparing(
+                                                item ->
+                                                        !item.code()
+                                                                .substring(5)
+                                                                .startsWith(searchText)))
+                        .toList();
         long total = matches.size();
         // 先判断页码，避免极大页码乘以每页条数时溢出。
         if (current > (total + size - 1) / size) {
@@ -55,7 +67,9 @@ public class EpsgService {
         var coordinateSystem = crs.getCoordinateSystem();
         for (int index = 0; index < coordinateSystem.getDimension(); index++) {
             var unit = coordinateSystem.getAxis(index).getUnit();
-            if (unit != null) units.add(unit.toString());
+            if (unit != null) {
+                units.add(unit.toString());
+            }
         }
         String area = null;
         var domain = crs.getDomainOfValidity();
@@ -65,8 +79,12 @@ public class EpsgService {
         var geographicBounds = CRS.getGeographicBoundingBox(crs);
         List<Double> bounds = null;
         if (geographicBounds != null) {
-            bounds = List.of(geographicBounds.getWestBoundLongitude(), geographicBounds.getSouthBoundLatitude(),
-                    geographicBounds.getEastBoundLongitude(), geographicBounds.getNorthBoundLatitude());
+            bounds =
+                    List.of(
+                            geographicBounds.getWestBoundLongitude(),
+                            geographicBounds.getSouthBoundLatitude(),
+                            geographicBounds.getEastBoundLongitude(),
+                            geographicBounds.getNorthBoundLatitude());
         }
         String wkt = null;
         try {
@@ -74,7 +92,14 @@ public class EpsgService {
         } catch (UnsupportedOperationException ignored) {
             // 少数定义无法表示为 WKT；仍可按其 EPSG 编码使用。
         }
-        return new Detail(normalized, crs.getName().getCode(), coordinateType(crs), List.copyOf(units), area, bounds, wkt);
+        return new Detail(
+                normalized,
+                crs.getName().getCode(),
+                coordinateType(crs),
+                List.copyOf(units),
+                area,
+                bounds,
+                wkt);
     }
 
     /** 保存配置时仅解析指定编码，避免为单个编码校验加载整个搜索目录。 */
@@ -84,7 +109,9 @@ public class EpsgService {
 
     /** 栅格输出仅接受二维地理或投影坐标系。 */
     String rasterOutputCode(String code) {
-        if (code == null || code.isBlank()) throw new IllegalArgumentException("请选择栅格输出坐标系");
+        if (code == null || code.isBlank()) {
+            throw new IllegalArgumentException("请选择栅格输出坐标系");
+        }
         String normalized = normalizeCode(code);
         CoordinateReferenceSystem crs = resolve(normalized);
         if (!(crs instanceof GeographicCRS || crs instanceof ProjectedCRS)
@@ -106,7 +133,9 @@ public class EpsgService {
 
     private String normalizeCode(String code) {
         String normalized = code == null ? "" : code.trim().toUpperCase(Locale.ROOT);
-        if (normalized.startsWith("EPSG:")) normalized = normalized.substring(5);
+        if (normalized.startsWith("EPSG:")) {
+            normalized = normalized.substring(5);
+        }
         if (!normalized.matches("[1-9][0-9]{0,8}")) {
             throw new IllegalArgumentException("请输入有效的EPSG编码");
         }
@@ -115,12 +144,14 @@ public class EpsgService {
 
     private CRSAuthorityFactory factory() {
         // 与读取和制图链路使用的经度、纬度顺序保持一致，不设置数据库目录。
-        return ReferencingFactoryFinder.getCRSAuthorityFactory("EPSG",
-                new Hints(Hints.FORCE_LONGITUDE_FIRST_AXIS_ORDER, true));
+        return ReferencingFactoryFinder.getCRSAuthorityFactory(
+                "EPSG", new Hints(Hints.FORCE_LONGITUDE_FIRST_AXIS_ORDER, true));
     }
 
     private synchronized List<Summary> catalog() {
-        if (catalog != null) return catalog;
+        if (catalog != null) {
+            return catalog;
+        }
         try {
             CRSAuthorityFactory factory = factory();
             List<Summary> entries = new ArrayList<>();
@@ -128,11 +159,17 @@ public class EpsgService {
                 String normalized = normalizeCode(code);
                 var description = factory.getDescriptionText(code);
                 String name = normalized;
-                if (description != null) name = description.toString(Locale.ENGLISH);
+                if (description != null) {
+                    name = description.toString(Locale.ENGLISH);
+                }
                 entries.add(new Summary(normalized, name));
             }
-            entries.sort(Comparator.comparingInt((Summary item) -> Integer.parseInt(item.code().substring(5))));
-            if (entries.isEmpty()) throw new IllegalStateException("本地EPSG目录为空，请检查GeoTools数据源");
+            entries.sort(
+                    Comparator.comparingInt(
+                            (Summary item) -> Integer.parseInt(item.code().substring(5))));
+            if (entries.isEmpty()) {
+                throw new IllegalStateException("本地EPSG目录为空，请检查GeoTools数据源");
+            }
             // 完整构建成功后才发布缓存，失败时允许下一次查询重新加载。
             catalog = List.copyOf(entries);
             return catalog;
@@ -142,18 +179,36 @@ public class EpsgService {
     }
 
     private String coordinateType(CoordinateReferenceSystem crs) {
-        if (crs instanceof ProjectedCRS) return "投影坐标系";
-        if (crs instanceof GeographicCRS) return "地理坐标系";
-        if (crs instanceof GeocentricCRS) return "地心坐标系";
-        if (crs instanceof VerticalCRS) return "垂直坐标系";
-        if (crs instanceof CompoundCRS) return "复合坐标系";
-        if (crs instanceof EngineeringCRS) return "工程坐标系";
+        if (crs instanceof ProjectedCRS) {
+            return "投影坐标系";
+        }
+        if (crs instanceof GeographicCRS) {
+            return "地理坐标系";
+        }
+        if (crs instanceof GeocentricCRS) {
+            return "地心坐标系";
+        }
+        if (crs instanceof VerticalCRS) {
+            return "垂直坐标系";
+        }
+        if (crs instanceof CompoundCRS) {
+            return "复合坐标系";
+        }
+        if (crs instanceof EngineeringCRS) {
+            return "工程坐标系";
+        }
         return "其他坐标系";
     }
 
-    public record Summary(String code, String name) { }
+    public record Summary(String code, String name) {}
 
     /** 范围依次为西、南、东、北边界，单位为度；缺失的元数据返回空值。 */
-    public record Detail(String code, String name, String type, List<String> units,
-                         String area, List<Double> bounds, String wkt) { }
+    public record Detail(
+            String code,
+            String name,
+            String type,
+            List<String> units,
+            String area,
+            List<Double> bounds,
+            String wkt) {}
 }

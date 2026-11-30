@@ -19,12 +19,15 @@ public class VectorRenderPlanner {
     private final ObjectMapper json;
 
     public JsonNode policy(GisVectorDataSetStyle snapshot) {
-        if (snapshot.getSchemaVersion() != 3)
+        if (snapshot.getSchemaVersion() != 3) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.CONFLICT, "该数据集未使用新版分类协议，请保留原数据并重新导入新数据集");
+        }
         var policy = json.readTree(snapshot.getDefinitionJson()).path("tilePolicy");
-        if (policy.path("zoomReferenceSize").asInt() != 256)
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, "数据集层级规则尚未升级");
+        if (policy.path("zoomReferenceSize").asInt() != 256) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "数据集层级规则尚未升级");
+        }
         return policy;
     }
 
@@ -37,15 +40,32 @@ public class VectorRenderPlanner {
         contract.put("encodingImplementation", 5);
         // 要素修改使用空间变更记录修订局部瓦片，不能让整个数据集的地址失效。
         String version = digest(snapshot.getDataSetId() + ":" + json.writeValueAsString(contract));
-        return new GisVectorVO.MapDefinition(snapshot.getDataSetId().toString(), version, snapshot.getDataRevision(), "0",
-                policy.path("minZoom").asInt(), policy.path("nativeMaxZoom").asInt(), policy.path("displayMaxZoom").asInt(),
-                policy.path("tileSize").asInt(), "/api/gis/vector/datasets/" + snapshot.getDataSetId()
-                    + "/tiles/" + version + "/{z}/{x}/{y}.mvt", null);
+        return new GisVectorVO.MapDefinition(
+                snapshot.getDataSetId().toString(),
+                version,
+                snapshot.getDataRevision(),
+                "0",
+                policy.path("minZoom").asInt(),
+                policy.path("nativeMaxZoom").asInt(),
+                policy.path("displayMaxZoom").asInt(),
+                policy.path("tileSize").asInt(),
+                "/api/gis/vector/datasets/"
+                        + snapshot.getDataSetId()
+                        + "/tiles/"
+                        + version
+                        + "/{z}/{x}/{y}.mvt",
+                null);
     }
 
     public static String digest(byte[] value) {
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value)); }
-        catch (NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
-    private static String digest(String value) { return digest(value.getBytes(StandardCharsets.UTF_8)); }
+
+    private static String digest(String value) {
+        return digest(value.getBytes(StandardCharsets.UTF_8));
+    }
 }

@@ -23,28 +23,59 @@ import java.util.function.Consumer;
 
 /** 直接流式读取 GeoJSON，OGR 转换所得的 GeoJSON 也使用相同的校验。 */
 public final class GeoJsonIngestionReader implements VectorIngestionReader {
-    @Override public GisFileFormat format() { return GisFileFormat.GEOJSON; }
+    @Override
+    public GisFileFormat format() {
+        return GisFileFormat.GEOJSON;
+    }
 
-    @Override public boolean readsGeoJsonDirectly() { return true; }
+    @Override
+    public boolean readsGeoJsonDirectly() {
+        return true;
+    }
 
-    @Override public ReadOptions readOptions(JsonNode options, String explicitSourceCrs) {
+    @Override
+    public ReadOptions readOptions(JsonNode options, String explicitSourceCrs) {
         return new ReadOptions(explicitSourceCrs);
     }
 
-    public static void readMetadata(Path path, GisFileSpatialMetadata metadata, Runnable heartbeat,
-            Consumer<ProgressStage> progress, GeoJsonFeatureReader geoJsonReader, ObjectMapper objectMapper) throws Exception {
+    public static void readMetadata(
+            Path path,
+            GisFileSpatialMetadata metadata,
+            Runnable heartbeat,
+            Consumer<ProgressStage> progress,
+            GeoJsonFeatureReader geoJsonReader,
+            ObjectMapper objectMapper)
+            throws Exception {
         VectorDescription description = new VectorDescription();
         long totalBytes = Files.size(path);
-        progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "检查 GeoJSON 结构和要素", 0, totalBytes, ProgressUnit.BYTE));
+        progress.accept(
+                ProgressStage.determinate(
+                        "GEOJSON_PARSING", "检查 GeoJSON 结构和要素", 0, totalBytes, ProgressUnit.BYTE));
         try (JsonParser parser = GeoJsonFeatureReader.openImport(path)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) throw new ReadException("INVALID_GEOJSON", "GeoJSON 根节点必须为对象");
-            readGeoJsonObject(parser, description, () -> {
-                heartbeat.run();
-                long offset = parser.currentLocation().getByteOffset();
-                if (offset >= 0) progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "检查 GeoJSON 结构和要素",
-                        Math.min(offset, totalBytes - 1), totalBytes, ProgressUnit.BYTE));
-            }, 0, geoJsonReader);
-            if (parser.nextToken() != null) throw new ReadException("INVALID_GEOJSON", "GeoJSON 根节点之后存在额外内容");
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                throw new ReadException("INVALID_GEOJSON", "GeoJSON 根节点必须为对象");
+            }
+            readGeoJsonObject(
+                    parser,
+                    description,
+                    () -> {
+                        heartbeat.run();
+                        long offset = parser.currentLocation().getByteOffset();
+                        if (offset >= 0) {
+                            progress.accept(
+                                    ProgressStage.determinate(
+                                            "GEOJSON_PARSING",
+                                            "检查 GeoJSON 结构和要素",
+                                            Math.min(offset, totalBytes - 1),
+                                            totalBytes,
+                                            ProgressUnit.BYTE));
+                        }
+                    },
+                    0,
+                    geoJsonReader);
+            if (parser.nextToken() != null) {
+                throw new ReadException("INVALID_GEOJSON", "GeoJSON 根节点之后存在额外内容");
+            }
         }
         metadata.setDataKind("VECTOR");
         metadata.setExtentKind("VECTOR_ENVELOPE");
@@ -55,30 +86,51 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("featureCount", description.features);
         extra.put("geometryTypes", description.types);
-        if (description.declaredCrs != null) extra.put("declaredCrs", description.declaredCrs);
+        if (description.declaredCrs != null) {
+            extra.put("declaredCrs", description.declaredCrs);
+        }
         metadata.setExtraMetadata(objectMapper.writeValueAsString(extra));
-        progress.accept(ProgressStage.determinate("GEOJSON_PARSING", "GeoJSON 结构和要素检查完成", totalBytes, totalBytes, ProgressUnit.BYTE));
+        progress.accept(
+                ProgressStage.determinate(
+                        "GEOJSON_PARSING",
+                        "GeoJSON 结构和要素检查完成",
+                        totalBytes,
+                        totalBytes,
+                        ProgressUnit.BYTE));
     }
 
     /** 流式读取几何坐标，跳过属性，不把整个大型 GeoJSON 加载进内存。 */
-    private static void readGeoJsonObject(JsonParser parser, VectorDescription description, Runnable heartbeat,
-            int depth, GeoJsonFeatureReader geoJsonReader) throws Exception {
-        if (depth > 64) throw new ReadException("INVALID_GEOJSON", "GeoJSON 嵌套层级过深");
+    private static void readGeoJsonObject(
+            JsonParser parser,
+            VectorDescription description,
+            Runnable heartbeat,
+            int depth,
+            GeoJsonFeatureReader geoJsonReader)
+            throws Exception {
+        if (depth > 64) {
+            throw new ReadException("INVALID_GEOJSON", "GeoJSON 嵌套层级过深");
+        }
         heartbeat.run();
         String type = null;
         Set<String> members = new HashSet<>();
         while (parser.nextToken() != JsonToken.END_OBJECT) {
-            if (parser.currentToken() != JsonToken.PROPERTY_NAME) throw new ReadException("INVALID_GEOJSON", "GeoJSON 对象结构无效");
+            if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
+                throw new ReadException("INVALID_GEOJSON", "GeoJSON 对象结构无效");
+            }
             String name = parser.currentName();
             JsonToken value = parser.nextToken();
             switch (name) {
                 case "type" -> {
-                    if (value != JsonToken.VALUE_STRING) throw new ReadException("INVALID_GEOJSON", "GeoJSON type 必须为字符串");
+                    if (value != JsonToken.VALUE_STRING) {
+                        throw new ReadException("INVALID_GEOJSON", "GeoJSON type 必须为字符串");
+                    }
                     type = parser.getString();
                 }
                 case "crs" -> {
                     try {
-                        if (depth == 0 && description.declaredCrs != null) throw new IllegalArgumentException("文件顶层 crs 不能重复");
+                        if (depth == 0 && description.declaredCrs != null) {
+                            throw new IllegalArgumentException("文件顶层 crs 不能重复");
+                        }
                         description.declaredCrs = geoJsonReader.readSourceCrs(parser, depth);
                     } catch (IllegalArgumentException ex) {
                         throw new ReadException("UNSUPPORTED_CRS", ex.getMessage());
@@ -86,43 +138,71 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
                 }
                 case "features", "geometries" -> {
                     members.add(name);
-                    if (value != JsonToken.START_ARRAY) throw new ReadException("INVALID_GEOJSON", name + " 必须为数组");
+                    if (value != JsonToken.START_ARRAY) {
+                        throw new ReadException("INVALID_GEOJSON", name + " 必须为数组");
+                    }
                     while (parser.nextToken() != JsonToken.END_ARRAY) {
-                        if (parser.currentToken() != JsonToken.START_OBJECT) throw new ReadException("INVALID_GEOJSON", "GeoJSON 数组成员必须为对象");
+                        if (parser.currentToken() != JsonToken.START_OBJECT) {
+                            throw new ReadException("INVALID_GEOJSON", "GeoJSON 数组成员必须为对象");
+                        }
                         readGeoJsonObject(parser, description, heartbeat, depth + 1, geoJsonReader);
                     }
                 }
                 case "geometry" -> {
                     members.add(name);
-                    if (value == JsonToken.START_OBJECT) readGeoJsonObject(parser, description, heartbeat, depth + 1, geoJsonReader);
-                    else if (value != JsonToken.VALUE_NULL) throw new ReadException("INVALID_GEOJSON", "geometry 必须为对象或 null");
+                    if (value == JsonToken.START_OBJECT) {
+                        readGeoJsonObject(parser, description, heartbeat, depth + 1, geoJsonReader);
+                    } else if (value != JsonToken.VALUE_NULL) {
+                        throw new ReadException("INVALID_GEOJSON", "geometry 必须为对象或 null");
+                    }
                 }
                 case "coordinates" -> {
                     members.add(name);
-                    if (value != JsonToken.START_ARRAY) throw new ReadException("INVALID_GEOJSON", "coordinates 必须为数组");
+                    if (value != JsonToken.START_ARRAY) {
+                        throw new ReadException("INVALID_GEOJSON", "coordinates 必须为数组");
+                    }
                     validateCoordinates(parser, heartbeat, 0);
                 }
                 default -> parser.skipChildren();
             }
         }
-        if (type == null) throw new ReadException("INVALID_GEOJSON", "GeoJSON 缺少 type");
+        if (type == null) {
+            throw new ReadException("INVALID_GEOJSON", "GeoJSON 缺少 type");
+        }
         switch (type) {
             case "FeatureCollection" -> requireMember(members, "features");
-            case "Feature" -> { requireMember(members, "geometry"); description.features++; }
-            case "GeometryCollection" -> { requireMember(members, "geometries"); description.types.add(type); }
-            case "Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon" -> {
-                requireMember(members, "coordinates"); description.types.add(type);
+            case "Feature" -> {
+                requireMember(members, "geometry");
+                description.features++;
+            }
+            case "GeometryCollection" -> {
+                requireMember(members, "geometries");
+                description.types.add(type);
+            }
+            case "Point",
+                    "MultiPoint",
+                    "LineString",
+                    "MultiLineString",
+                    "Polygon",
+                    "MultiPolygon" -> {
+                requireMember(members, "coordinates");
+                description.types.add(type);
             }
             default -> throw new ReadException("INVALID_GEOJSON", "未知 GeoJSON 类型: " + type);
         }
     }
 
     private static void requireMember(Set<String> members, String member) {
-        if (members.size() != 1 || !members.contains(member)) throw new ReadException("INVALID_GEOJSON", "GeoJSON 几何成员与 type 不匹配");
+        if (members.size() != 1 || !members.contains(member)) {
+            throw new ReadException("INVALID_GEOJSON", "GeoJSON 几何成员与 type 不匹配");
+        }
     }
 
-    private static void validateCoordinates(JsonParser parser, Runnable heartbeat, int depth) throws Exception {
-        if (depth > 8) throw new ReadException("INVALID_GEOJSON", "坐标数组嵌套过深");
+    private static void validateCoordinates(JsonParser parser, Runnable heartbeat, int depth)
+            throws Exception {
+        if (depth > 8) {
+            throw new ReadException("INVALID_GEOJSON", "坐标数组嵌套过深");
+        }
         heartbeat.run();
         int count = 0;
         double longitude = 0;
@@ -130,18 +210,32 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
         boolean nested = false;
         while (parser.nextToken() != JsonToken.END_ARRAY) {
             if (parser.currentToken() == JsonToken.START_ARRAY) {
-                if (count > 0) throw new ReadException("INVALID_GEOJSON", "坐标数组结构不一致");
+                if (count > 0) {
+                    throw new ReadException("INVALID_GEOJSON", "坐标数组结构不一致");
+                }
                 nested = true;
                 validateCoordinates(parser, heartbeat, depth + 1);
-            } else if (parser.currentToken() != null && parser.currentToken().isNumeric() && !nested) {
+            } else if (parser.currentToken() != null
+                    && parser.currentToken().isNumeric()
+                    && !nested) {
                 double coordinate = parser.getDoubleValue();
-                if (!Double.isFinite(coordinate)) throw new ReadException("INVALID_GEOJSON", "坐标必须为有限数值");
-                if (count == 0) longitude = coordinate;
-                if (count == 1) latitude = coordinate;
+                if (!Double.isFinite(coordinate)) {
+                    throw new ReadException("INVALID_GEOJSON", "坐标必须为有限数值");
+                }
+                if (count == 0) {
+                    longitude = coordinate;
+                }
+                if (count == 1) {
+                    latitude = coordinate;
+                }
                 count++;
-            } else throw new ReadException("INVALID_GEOJSON", "坐标数组必须只包含坐标或子数组");
+            } else {
+                throw new ReadException("INVALID_GEOJSON", "坐标数组必须只包含坐标或子数组");
+            }
         }
-        if (count == 0) return;
+        if (count == 0) {
+            return;
+        }
         if (count < 2 || longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {
             throw new ReadException("INVALID_GEOJSON", "GeoJSON 坐标必须为合法的经度/纬度");
         }
@@ -161,6 +255,8 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
             this.code = code;
         }
 
-        public String code() { return code; }
+        public String code() {
+            return code;
+        }
     }
 }

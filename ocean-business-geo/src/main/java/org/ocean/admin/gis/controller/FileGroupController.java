@@ -26,7 +26,8 @@ public class FileGroupController {
 
     @GetMapping("/page")
     @Operation(summary = "分页查询逻辑文件组，默认不展示重复输入追溯记录")
-    public ResponseResult<PageResult<List<GisFileGroupVO.Group>>> page(@ModelAttribute GisFileGroupVO.Query query) {
+    public ResponseResult<PageResult<List<GisFileGroupVO.Group>>> page(
+            @ModelAttribute GisFileGroupVO.Query query) {
         return ResponseResult.success(service.page(query));
     }
 
@@ -39,7 +40,8 @@ public class FileGroupController {
     @PutMapping("/{id}/options")
     @Operation(summary = "设置源坐标系及CSV坐标字段")
     @OperationLog(module = "GIS_FILE_GROUP", type = OperationType.UPDATE, description = "设置文件组读取配置")
-    public ResponseResult<String> options(@PathVariable Long id, @Valid @RequestBody GisFileGroupVO.Options options) {
+    public ResponseResult<String> options(
+            @PathVariable Long id, @Valid @RequestBody GisFileGroupVO.Options options) {
         service.updateOptions(id, options);
         return ResponseResult.success("配置已保存");
     }
@@ -62,7 +64,8 @@ public class FileGroupController {
 
     @GetMapping("/formats")
     @Operation(summary = "查询入口格式及必需配套文件规则")
-    public ResponseResult<List<GisFileGroupVO.FormatCapability>> formats(@RequestParam(required = false) Long categoryId) {
+    public ResponseResult<List<GisFileGroupVO.FormatCapability>> formats(
+            @RequestParam(required = false) Long categoryId) {
         return ResponseResult.success(formats.listCapabilities(categoryId));
     }
 }

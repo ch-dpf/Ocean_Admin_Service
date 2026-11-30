@@ -55,7 +55,7 @@ public class GeoTiffCoverageStore {
     private static final boolean ENABLE_RASTER_LRU_CACHE = false;
     private static final int MAX_CACHED_GRID_COVERAGES = 2;
     private static final long MAX_SINGLE_RASTER_CACHE_BYTES = 96L * 1024L * 1024L;
-    private static final double RASTER_CACHE_HEAP_RATIO = 0.15d;
+    private static final double RASTER_CACHE_HEAP_RATIO = 0.15D;
     private final String PROJECTION_CRS = "EPSG:3857";
     private final TerrainTilingContext context;
     private final double defaultNoDataValue;
@@ -67,7 +67,7 @@ public class GeoTiffCoverageStore {
     private Map<String, Vector2i> mapPathGridCoverage2dSize = new HashMap<>();
     private Map<String, String> mapGeoTiffToGeoTiff4326 = new HashMap<>();
     private List<String> pathList = new ArrayList<>();
-    private Map<String, RasterCacheEntry> mapPathRasterCache = new LinkedHashMap<>(16, 0.75f, true);
+    private Map<String, RasterCacheEntry> mapPathRasterCache = new LinkedHashMap<>(16, 0.75F, true);
     private long maxRasterCacheBytes;
     private long currentRasterCacheBytes = 0L;
 
@@ -75,7 +75,9 @@ public class GeoTiffCoverageStore {
         if (!ENABLE_RASTER_LRU_CACHE) {
             log.info("[Raster][LRU] Raster cache disabled.");
         } else {
-            log.info("[Raster][LRU] Raster cache budget set to {} MB (maxHeap={} MB, ratio={}, maxSingle={} MB)",
+            log.info(
+                    "[Raster][LRU] Raster cache budget set to {} MB (maxHeap={} MB, ratio={},"
+                        + " maxSingle={} MB)",
                     maxRasterCacheBytes / (1024 * 1024),
                     Runtime.getRuntime().maxMemory() / (1024 * 1024),
                     RASTER_CACHE_HEAP_RATIO,
@@ -114,8 +116,16 @@ public class GeoTiffCoverageStore {
             reader = new GeoTiffReader(input);
             coverage = reader.read();
         } catch (Exception e) {
-            if (reader != null) reader.dispose();
-            if (input != null) try { input.close(); } catch (IOException closeFailure) { e.addSuppressed(closeFailure); }
+            if (reader != null) {
+                reader.dispose();
+            }
+            if (input != null) {
+                try {
+                    input.close();
+                } catch (IOException closeFailure) {
+                    e.addSuppressed(closeFailure);
+                }
+            }
             log.error("Failed to read GeoTIFF file: {}", geoTiffFilePath, e);
             throw new RuntimeException("Failed to read GeoTIFF file: " + geoTiffFilePath, e);
         }
@@ -138,7 +148,6 @@ public class GeoTiffCoverageStore {
     public Vector2i getGridCoverage2DSize(String geoTiffFilePath) {
         if (!mapPathGridCoverage2dSize.containsKey(geoTiffFilePath)) {
             GridCoverage2D coverage = loadGeoTiffGridCoverage2D(geoTiffFilePath);
-
         }
         return mapPathGridCoverage2dSize.get(geoTiffFilePath);
     }
@@ -166,19 +175,27 @@ public class GeoTiffCoverageStore {
         return raster;
     }
 
-    public void deleteObjects() { clear(); }
+    public void deleteObjects() {
+        clear();
+    }
 
     public void clear() {
         RuntimeException failure = null;
         for (String path : List.copyOf(pathList)) {
-            try { releaseCoverage(path); }
-            catch (RuntimeException ex) {
-                if (failure == null) failure = ex;
-                else failure.addSuppressed(ex);
+            try {
+                releaseCoverage(path);
+            } catch (RuntimeException ex) {
+                if (failure == null) {
+                    failure = ex;
+                } else {
+                    failure.addSuppressed(ex);
+                }
             }
         }
         clearRasterCache();
-        if (failure != null) throw failure;
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     /** 先释放图像和读取器，再关闭由本实例创建的底层文件流。 */
@@ -189,17 +206,32 @@ public class GeoTiffCoverageStore {
         mapPathGridCoverage2dSize.remove(path);
         pathList.remove(path);
         try {
-            if (coverage != null) coverage.dispose(true);
+            if (coverage != null) {
+                coverage.dispose(true);
+            }
         } finally {
-            try { if (reader != null) reader.dispose(); }
-            finally {
-                if (input != null) try { input.close(); }
-                catch (IOException ex) { throw new java.io.UncheckedIOException(ex); }
+            try {
+                if (reader != null) {
+                    reader.dispose();
+                }
+            } finally {
+                if (input != null) {
+                    try {
+                        input.close();
+                    } catch (IOException ex) {
+                        throw new java.io.UncheckedIOException(ex);
+                    }
+                }
             }
         }
     }
 
-    public GridCoverage2D getResizedCoverage2D(String geoTiffFilePath, GridCoverage2D originalCoverage, double desiredPixelSizeXinMeters, double desiredPixelSizeYinMeters) throws FactoryException {
+    public GridCoverage2D getResizedCoverage2D(
+            String geoTiffFilePath,
+            GridCoverage2D originalCoverage,
+            double desiredPixelSizeXinMeters,
+            double desiredPixelSizeYinMeters)
+            throws FactoryException {
         GridCoverage2D resizedCoverage = null;
 
         GridGeometry originalGridGeometry = originalCoverage.getGridGeometry();
@@ -208,7 +240,8 @@ public class GeoTiffCoverageStore {
         int gridSpanX = originalGridGeometry.getGridRange().getSpan(0);
         int gridSpanY = originalGridGeometry.getGridRange().getSpan(1);
         double[] envelopeSpanMeters = new double[2];
-        GaiaGeoTiffUtils.getEnvelopeSpanInMetersOfGridCoverage2D(originalCoverage, envelopeSpanMeters);
+        GaiaGeoTiffUtils.getEnvelopeSpanInMetersOfGridCoverage2D(
+                originalCoverage, envelopeSpanMeters);
         double envelopeSpanX = envelopeSpanMeters[0];
         double envelopeSpanY = envelopeSpanMeters[1];
 
@@ -219,7 +252,13 @@ public class GeoTiffCoverageStore {
         int desiredImageWidth = Math.max((int) desiredPixelsCountX, minXSize);
         int desiredImageHeight = Math.max((int) desiredPixelsCountY, minYSize);
 
-        resizedCoverage = readSubsampledCoverage(geoTiffFilePath, originalCoverage, envelopeOriginal, desiredImageWidth, desiredImageHeight);
+        resizedCoverage =
+                readSubsampledCoverage(
+                        geoTiffFilePath,
+                        originalCoverage,
+                        envelopeOriginal,
+                        desiredImageWidth,
+                        desiredImageHeight);
         if (resizedCoverage != null) {
             GridGeometry resizedGridGeometry = resizedCoverage.getGridGeometry();
             int resizedSpanX = resizedGridGeometry.getGridRange().getSpan(0);
@@ -228,7 +267,8 @@ public class GeoTiffCoverageStore {
                 double scaleX = (double) desiredImageWidth / (double) resizedSpanX;
                 double scaleY = (double) desiredImageHeight / (double) resizedSpanY;
                 Operations ops = new Operations(null);
-                GridCoverage2D exactSizedCoverage = (GridCoverage2D) ops.scale(resizedCoverage, scaleX, scaleY, 0, 0);
+                GridCoverage2D exactSizedCoverage =
+                        (GridCoverage2D) ops.scale(resizedCoverage, scaleX, scaleY, 0, 0);
                 resizedCoverage.dispose(true);
                 resizedCoverage = exactSizedCoverage;
             }
@@ -246,7 +286,8 @@ public class GeoTiffCoverageStore {
         return resizedCoverage;
     }
 
-    public void saveGridCoverage2D(GridCoverage2D coverage, String outputFilePath) throws IOException {
+    public void saveGridCoverage2D(GridCoverage2D coverage, String outputFilePath)
+            throws IOException {
 
         File outputFile = new File(outputFilePath);
         PreparedCoverage preparedCoverage = prepareCoverageForWrite(coverage);
@@ -257,7 +298,8 @@ public class GeoTiffCoverageStore {
                 return;
             }
             try (FileOutputStream outputStream = new FileOutputStream(outputFile);
-                 BufferedOutputStream bufferedOutputStream = new BufferedOutputStream(outputStream)) {
+                    BufferedOutputStream bufferedOutputStream =
+                            new BufferedOutputStream(outputStream)) {
                 GeoTiffWriter writer = new GeoTiffWriter(bufferedOutputStream);
                 try {
                     writer.write(materializedCoverage, createWriteParameters(materializedCoverage));
@@ -277,11 +319,15 @@ public class GeoTiffCoverageStore {
         RenderedImage renderedImage = coverage.getRenderedImage();
         double noDataValue = resolveNoDataValue(coverage);
         if (renderedImage instanceof WritableRenderedImage) {
-            return new PreparedCoverage(coverage, false, isAllNoData(renderedImage.getData(), noDataValue));
+            return new PreparedCoverage(
+                    coverage, false, isAllNoData(renderedImage.getData(), noDataValue));
         }
 
-        RasterCopyResult copyResult = copyZeroBasedRasterAndCheckNoData(renderedImage.getData(), noDataValue);
-        GridCoverage2D materializedCoverage = createCoveragePreservingNoData(coverage, copyResult.raster(), coverage.getEnvelope());
+        RasterCopyResult copyResult =
+                copyZeroBasedRasterAndCheckNoData(renderedImage.getData(), noDataValue);
+        GridCoverage2D materializedCoverage =
+                createCoveragePreservingNoData(
+                        coverage, copyResult.raster(), coverage.getEnvelope());
         return new PreparedCoverage(materializedCoverage, true, copyResult.allNoData());
     }
 
@@ -307,13 +353,20 @@ public class GeoTiffCoverageStore {
 
         GeoTiffFormat format = new GeoTiffFormat();
         ParameterValueGroup params = format.getWriteParameters();
-        params.parameter(AbstractGridFormat.GEOTOOLS_WRITE_PARAMS.getName().toString()).setValue(writeParams);
+        params.parameter(AbstractGridFormat.GEOTOOLS_WRITE_PARAMS.getName().toString())
+                .setValue(writeParams);
         return params.values().toArray(new GeneralParameterValue[0]);
     }
 
-    private GridCoverage2D readSubsampledCoverage(String geoTiffFilePath, GridCoverage2D originalCoverage, ReferencedEnvelope envelope, int width, int height) {
+    private GridCoverage2D readSubsampledCoverage(
+            String geoTiffFilePath,
+            GridCoverage2D originalCoverage,
+            ReferencedEnvelope envelope,
+            int width,
+            int height) {
         File geoTiffFile = new File(geoTiffFilePath);
-        try (ImageInputStream inputStream = new javax.imageio.stream.FileImageInputStream(geoTiffFile)) {
+        try (ImageInputStream inputStream =
+                new javax.imageio.stream.FileImageInputStream(geoTiffFile)) {
             if (inputStream == null) {
                 return null;
             }
@@ -328,8 +381,10 @@ public class GeoTiffCoverageStore {
                 imageReader.setInput(inputStream, true, true);
                 int sourceWidth = imageReader.getWidth(0);
                 int sourceHeight = imageReader.getHeight(0);
-                int subsamplingX = Math.max(1, (int) Math.floor((double) sourceWidth / (double) width));
-                int subsamplingY = Math.max(1, (int) Math.floor((double) sourceHeight / (double) height));
+                int subsamplingX =
+                        Math.max(1, (int) Math.floor((double) sourceWidth / (double) width));
+                int subsamplingY =
+                        Math.max(1, (int) Math.floor((double) sourceHeight / (double) height));
 
                 if (subsamplingX == 1 && subsamplingY == 1) {
                     return null;
@@ -338,14 +393,14 @@ public class GeoTiffCoverageStore {
                 ImageReadParam readParam = imageReader.getDefaultReadParam();
                 readParam.setSourceSubsampling(subsamplingX, subsamplingY, 0, 0);
                 RenderedImage subsampledImage = imageReader.read(0, readParam);
-                return new GridCoverageFactory().create(
-                        geoTiffFile.getName(),
-                        subsampledImage,
-                        envelope,
-                        null,
-                        null,
-                        createNoDataProperties(originalCoverage)
-                );
+                return new GridCoverageFactory()
+                        .create(
+                                geoTiffFile.getName(),
+                                subsampledImage,
+                                envelope,
+                                null,
+                                null,
+                                createNoDataProperties(originalCoverage));
             } finally {
                 imageReader.dispose();
             }
@@ -382,30 +437,33 @@ public class GeoTiffCoverageStore {
         return noDataContainer != null ? noDataContainer.getAsSingleValue() : defaultNoDataValue;
     }
 
-    private GridCoverage2D createCoveragePreservingNoData(GridCoverage2D sourceCoverage, WritableRaster raster, org.geotools.api.geometry.Bounds envelope) {
+    private GridCoverage2D createCoveragePreservingNoData(
+            GridCoverage2D sourceCoverage,
+            WritableRaster raster,
+            org.geotools.api.geometry.Bounds envelope) {
         if (CoverageUtilities.getNoDataProperty(sourceCoverage) == null) {
             return new GridCoverageFactory().create(sourceCoverage.getName(), raster, envelope);
         }
 
-        TiledImage image = new TiledImage(
-                raster.getMinX(),
-                raster.getMinY(),
-                raster.getWidth(),
-                raster.getHeight(),
-                raster.getMinX(),
-                raster.getMinY(),
-                raster.getSampleModel(),
-                createColorModel(raster.getSampleModel())
-        );
+        TiledImage image =
+                new TiledImage(
+                        raster.getMinX(),
+                        raster.getMinY(),
+                        raster.getWidth(),
+                        raster.getHeight(),
+                        raster.getMinX(),
+                        raster.getMinY(),
+                        raster.getSampleModel(),
+                        createColorModel(raster.getSampleModel()));
         image.setData(raster);
-        return new GridCoverageFactory().create(
-                sourceCoverage.getName(),
-                image,
-                envelope,
-                null,
-                null,
-                createNoDataProperties(sourceCoverage)
-        );
+        return new GridCoverageFactory()
+                .create(
+                        sourceCoverage.getName(),
+                        image,
+                        envelope,
+                        null,
+                        null,
+                        createNoDataProperties(sourceCoverage));
     }
 
     private Map<String, Object> createNoDataProperties(GridCoverage2D sourceCoverage) {
@@ -431,8 +489,7 @@ public class GeoTiffCoverageStore {
                     false,
                     false,
                     Transparency.OPAQUE,
-                    sampleModel.getDataType()
-            );
+                    sampleModel.getDataType());
         }
 
         if (numBands == 3 || numBands == 4) {
@@ -443,16 +500,19 @@ public class GeoTiffCoverageStore {
                     hasAlpha,
                     false,
                     hasAlpha ? Transparency.TRANSLUCENT : Transparency.OPAQUE,
-                    sampleModel.getDataType()
-            );
+                    sampleModel.getDataType());
         }
 
-        throw new IllegalArgumentException("Unsupported sample model for GeoTIFF color model: bands=" + numBands);
+        throw new IllegalArgumentException(
+                "Unsupported sample model for GeoTIFF color model: bands=" + numBands);
     }
 
-    private RasterCopyResult copyZeroBasedRasterAndCheckNoData(Raster sourceRaster, double noDataValue) {
+    private RasterCopyResult copyZeroBasedRasterAndCheckNoData(
+            Raster sourceRaster, double noDataValue) {
         Raster translatedRaster = sourceRaster.createTranslatedChild(0, 0);
-        WritableRaster materializedRaster = translatedRaster.createCompatibleWritableRaster(translatedRaster.getWidth(), translatedRaster.getHeight());
+        WritableRaster materializedRaster =
+                translatedRaster.createCompatibleWritableRaster(
+                        translatedRaster.getWidth(), translatedRaster.getHeight());
         boolean allNoData = true;
         int width = translatedRaster.getWidth();
         int height = translatedRaster.getHeight();
@@ -474,7 +534,9 @@ public class GeoTiffCoverageStore {
 
     private WritableRaster createZeroBasedWritableRaster(Raster sourceRaster) {
         Raster translatedRaster = sourceRaster.createTranslatedChild(0, 0);
-        WritableRaster materializedRaster = translatedRaster.createCompatibleWritableRaster(translatedRaster.getWidth(), translatedRaster.getHeight());
+        WritableRaster materializedRaster =
+                translatedRaster.createCompatibleWritableRaster(
+                        translatedRaster.getWidth(), translatedRaster.getHeight());
         materializedRaster.setRect(translatedRaster);
         return materializedRaster;
     }
@@ -490,14 +552,16 @@ public class GeoTiffCoverageStore {
         }
 
         if (rasterBytes > MAX_SINGLE_RASTER_CACHE_BYTES) {
-            log.info("[Raster][LRU] Skip caching large raster: {} (~{} MB > {} MB)",
+            log.info(
+                    "[Raster][LRU] Skip caching large raster: {} (~{} MB > {} MB)",
                     geoTiffFilePath,
                     rasterBytes / (1024 * 1024),
                     MAX_SINGLE_RASTER_CACHE_BYTES / (1024 * 1024));
             return;
         }
 
-        while (!mapPathRasterCache.isEmpty() && currentRasterCacheBytes + rasterBytes > maxRasterCacheBytes) {
+        while (!mapPathRasterCache.isEmpty()
+                && currentRasterCacheBytes + rasterBytes > maxRasterCacheBytes) {
             String eldestPath = mapPathRasterCache.keySet().iterator().next();
             RasterCacheEntry removed = mapPathRasterCache.remove(eldestPath);
             if (removed != null) {
@@ -508,7 +572,8 @@ public class GeoTiffCoverageStore {
 
         mapPathRasterCache.put(geoTiffFilePath, new RasterCacheEntry(raster, rasterBytes));
         currentRasterCacheBytes += rasterBytes;
-        log.debug("[Raster][LRU] Cached raster: {} (~{} MB, cache usage {} MB)",
+        log.debug(
+                "[Raster][LRU] Cached raster: {} (~{} MB, cache usage {} MB)",
                 geoTiffFilePath,
                 rasterBytes / (1024 * 1024),
                 currentRasterCacheBytes / (1024 * 1024));
@@ -519,14 +584,21 @@ public class GeoTiffCoverageStore {
             return 0L;
         }
         int dataType = raster.getSampleModel().getDataType();
-        int bytesPerSample = switch (dataType) {
-            case java.awt.image.DataBuffer.TYPE_BYTE -> 1;
-            case java.awt.image.DataBuffer.TYPE_SHORT, java.awt.image.DataBuffer.TYPE_USHORT -> 2;
-            case java.awt.image.DataBuffer.TYPE_INT, java.awt.image.DataBuffer.TYPE_FLOAT -> 4;
-            case java.awt.image.DataBuffer.TYPE_DOUBLE -> 8;
-            default -> 4;
-        };
-        return (long) raster.getWidth() * raster.getHeight() * raster.getNumBands() * bytesPerSample;
+        int bytesPerSample =
+                switch (dataType) {
+                    case java.awt.image.DataBuffer.TYPE_BYTE -> 1;
+                    case java.awt.image.DataBuffer.TYPE_SHORT,
+                            java.awt.image.DataBuffer.TYPE_USHORT ->
+                            2;
+                    case java.awt.image.DataBuffer.TYPE_INT, java.awt.image.DataBuffer.TYPE_FLOAT ->
+                            4;
+                    case java.awt.image.DataBuffer.TYPE_DOUBLE -> 8;
+                    default -> 4;
+                };
+        return (long) raster.getWidth()
+                * raster.getHeight()
+                * raster.getNumBands()
+                * bytesPerSample;
     }
 
     private void clearRasterCache() {
@@ -539,7 +611,8 @@ public class GeoTiffCoverageStore {
         currentRasterCacheBytes = 0L;
     }
 
-    private record PreparedCoverage(GridCoverage2D coverage, boolean disposeAfterUse, boolean allNoData) {}
+    private record PreparedCoverage(
+            GridCoverage2D coverage, boolean disposeAfterUse, boolean allNoData) {}
 
     private record RasterCopyResult(WritableRaster raster, boolean allNoData) {}
 

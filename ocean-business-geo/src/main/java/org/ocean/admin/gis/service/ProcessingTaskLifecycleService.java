@@ -18,11 +18,19 @@ public class ProcessingTaskLifecycleService {
     private final ProcessingTaskRecordService taskService;
     private final RealtimeProgressService progressService;
 
-    public void dispatch(Long taskId, String taskNo, String taskName, int totalCount,
-            String progressType, Runnable workerDispatch, String failureMessage) {
+    public void dispatch(
+            Long taskId,
+            String taskNo,
+            String taskName,
+            int totalCount,
+            String progressType,
+            Runnable workerDispatch,
+            String failureMessage) {
         Handle handle = null;
         try {
-            handle = progressService.create(taskNo, null, taskName, totalCount, progressType, ProgressUnit.INPUT);
+            handle =
+                    progressService.create(
+                            taskNo, null, taskName, totalCount, progressType, ProgressUnit.INPUT);
             workerDispatch.run();
         } catch (Exception ex) {
             fail(taskId, handle, failureMessage, ex);
@@ -30,11 +38,15 @@ public class ProcessingTaskLifecycleService {
         }
     }
 
-    public Handle handle(String taskNo) { return progressService.handle(taskNo); }
+    public Handle handle(String taskNo) {
+        return progressService.handle(taskNo);
+    }
 
     public void start(Long taskId, Handle handle, String message) {
         taskService.markRunning(taskId);
-        progressService.update(handle, ProgressUpdate.stageChanged(ProgressStage.indeterminate("PROCESSING", message)));
+        progressService.update(
+                handle,
+                ProgressUpdate.stageChanged(ProgressStage.indeterminate("PROCESSING", message)));
     }
 
     public void reportProgress(Handle handle, ProgressStage stage) {
@@ -42,14 +54,19 @@ public class ProcessingTaskLifecycleService {
     }
 
     public void recordResult(Long taskId, Handle handle, boolean success) {
-        if (success) taskService.incrementCompleted(taskId);
-        else taskService.incrementFailed(taskId);
+        if (success) {
+            taskService.incrementCompleted(taskId);
+        } else {
+            taskService.incrementFailed(taskId);
+        }
         GisProcessingTask task = taskService.getRequired(taskId);
-        progressService.update(handle, ProgressUpdate.resultChanged(task.getCompletedCount(), task.getFailedCount()));
+        progressService.update(
+                handle,
+                ProgressUpdate.resultChanged(task.getCompletedCount(), task.getFailedCount()));
     }
 
-    public GisProcessingTask finish(Long taskId, Handle handle,
-            Function<GisProcessingTask, String> resultMessage) {
+    public GisProcessingTask finish(
+            Long taskId, Handle handle, Function<GisProcessingTask, String> resultMessage) {
         GisProcessingTask finished = taskService.finish(taskId);
         progressService.finish(handle, finished.getTaskStatus(), resultMessage.apply(finished));
         return finished;
@@ -57,10 +74,23 @@ public class ProcessingTaskLifecycleService {
 
     public void fail(Long taskId, Handle handle, String message, Exception ex) {
         taskService.markFailed(taskId, ex.getMessage());
-        if (handle == null) return;
+        if (handle == null) {
+            return;
+        }
         GisProcessingTask task = taskService.getRequired(taskId);
-        progressService.update(handle, ProgressUpdate.summaryChanged(new ProgressSummary(task.getTotalCount(),
-                task.getCompletedCount(), task.getFailedCount(), ProgressUnit.INPUT)));
-        progressService.finish(handle, task.getTaskStatus(), message + ProcessingTaskRecordService.failureHint(task.getTaskStatus().name(), task.getErrorMessage()));
+        progressService.update(
+                handle,
+                ProgressUpdate.summaryChanged(
+                        new ProgressSummary(
+                                task.getTotalCount(),
+                                task.getCompletedCount(),
+                                task.getFailedCount(),
+                                ProgressUnit.INPUT)));
+        progressService.finish(
+                handle,
+                task.getTaskStatus(),
+                message
+                        + ProcessingTaskRecordService.failureHint(
+                                task.getTaskStatus().name(), task.getErrorMessage()));
     }
 }

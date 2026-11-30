@@ -116,23 +116,34 @@ public class TerrainElevationData {
 
     public void setGeotiffFilePath(String geotiffFilePath) {
         this.geotiffFilePath = geotiffFilePath;
-        this.terrainRasterFile = geotiffFilePath != null
-                && geotiffFilePath.toLowerCase(Locale.ROOT).endsWith(TerrainRasterFormat.EXTENSION);
+        this.terrainRasterFile =
+                geotiffFilePath != null
+                        && geotiffFilePath
+                                .toLowerCase(Locale.ROOT)
+                                .endsWith(TerrainRasterFormat.EXTENSION);
     }
 
     public void deleteCoverage() {
         try {
-            if (coverage != null) coverage.dispose(true);
+            if (coverage != null) {
+                coverage.dispose(true);
+            }
         } finally {
             coverage = null;
             try {
-                if (geoTiffReader != null) geoTiffReader.dispose();
+                if (geoTiffReader != null) {
+                    geoTiffReader.dispose();
+                }
             } finally {
                 geoTiffReader = null;
                 if (geoTiffInput != null) {
-                    try { geoTiffInput.close(); }
-                    catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
-                    finally { geoTiffInput = null; }
+                    try {
+                        geoTiffInput.close();
+                    } catch (java.io.IOException ex) {
+                        throw new java.io.UncheckedIOException(ex);
+                    } finally {
+                        geoTiffInput = null;
+                    }
                 }
             }
         }
@@ -235,8 +246,14 @@ public class TerrainElevationData {
             return;
         }
 
-        double imageWidth = terrainRasterData != null ? terrainRasterData.width() : this.renderedImage.getWidth();
-        double imageHeight = terrainRasterData != null ? terrainRasterData.height() : this.renderedImage.getHeight();
+        double imageWidth =
+                terrainRasterData != null
+                        ? terrainRasterData.width()
+                        : this.renderedImage.getWidth();
+        double imageHeight =
+                terrainRasterData != null
+                        ? terrainRasterData.height()
+                        : this.renderedImage.getHeight();
         double longitudeRange = this.geographicExtension.getLongitudeRangeDegree();
         double latitudeRange = this.geographicExtension.getLatitudeRangeDegree();
         double pixelSizeX = longitudeRange / imageWidth;
@@ -246,12 +263,17 @@ public class TerrainElevationData {
 
     public double getGridValue(int x, int y) {
         if (isTerrainRasterFile()) {
-            if (!ensureRasterInitialized() || x < 0 || y < 0 || x >= terrainRasterData.width() || y >= terrainRasterData.height()) {
+            if (!ensureRasterInitialized()
+                    || x < 0
+                    || y < 0
+                    || x >= terrainRasterData.width()
+                    || y >= terrainRasterData.height()) {
                 return context.getNoDataValue();
             }
             float value = terrainRasterData.getElevation(x, y);
             return Float.isNaN(value) || Float.compare(value, terrainRasterData.noDataValue()) == 0
-                    ? context.getNoDataValue() : value;
+                    ? context.getNoDataValue()
+                    : value;
         }
         double value = 0.0;
         if (!ensureTileForPixel(x, y)) {
@@ -290,7 +312,10 @@ public class TerrainElevationData {
     public double getElevation(double lonDeg, double latDeg, boolean[] intersects) {
         ensureGeographicScaleInitialized();
 
-        if (lonDeg < minLongitudeDeg || lonDeg > maxLongitudeDeg || latDeg < minLatitudeDeg || latDeg > maxLatitudeDeg) {
+        if (lonDeg < minLongitudeDeg
+                || lonDeg > maxLongitudeDeg
+                || latDeg < minLatitudeDeg
+                || latDeg > maxLatitudeDeg) {
             intersects[0] = false;
             return 0.0;
         }
@@ -300,9 +325,13 @@ public class TerrainElevationData {
                 intersects[0] = false;
                 return context.getNoDataValue();
             }
-            gridCoverage2DSize = new Vector2i(terrainRasterData.width(), terrainRasterData.height());
+            gridCoverage2DSize =
+                    new Vector2i(terrainRasterData.width(), terrainRasterData.height());
         } else if (gridCoverage2DSize == null) {
-            gridCoverage2DSize = this.terrainElevDataManager.getGaiaGeoTiffManager().getGridCoverage2DSize(this.geotiffFilePath);
+            gridCoverage2DSize =
+                    this.terrainElevDataManager
+                            .getGaiaGeoTiffManager()
+                            .getGridCoverage2DSize(this.geotiffFilePath);
         }
         Vector2i size = gridCoverage2DSize;
 
@@ -319,9 +348,14 @@ public class TerrainElevationData {
         intersects[0] = true;
         double resultAltitude;
         if (context.getInterpolationType() == InterpolationType.BILINEAR) {
-            resultAltitude = calcBilinearInterpolation(unitaryX, unitaryY, geoTiffRasterWidth, geoTiffRasterHeight);
+            resultAltitude =
+                    calcBilinearInterpolation(
+                            unitaryX, unitaryY, geoTiffRasterWidth, geoTiffRasterHeight);
         } else {
-            resultAltitude = calcNearestInterpolation((int) Math.floor(unitaryX * geoTiffRasterWidth), (int) Math.floor(unitaryY * geoTiffRasterHeight));
+            resultAltitude =
+                    calcNearestInterpolation(
+                            (int) Math.floor(unitaryX * geoTiffRasterWidth),
+                            (int) Math.floor(unitaryY * geoTiffRasterHeight));
         }
 
         double noDataValue = context.getNoDataValue();
@@ -343,16 +377,36 @@ public class TerrainElevationData {
     /** 按源栅格像素中心采样高程图；缺测保持 NaN，避免生成零米平台。 */
     public double getHeightmapElevation(double longitude, double latitude) {
         ensureGeographicScaleInitialized();
-        if (longitude < minLongitudeDeg || longitude > maxLongitudeDeg
-                || latitude < minLatitudeDeg || latitude > maxLatitudeDeg) return Double.NaN;
-        if (!ensureRasterInitialized()) return Double.NaN;
-        int width = terrainRasterData != null ? terrainRasterData.width() : renderedImage.getWidth();
-        int height = terrainRasterData != null ? terrainRasterData.height() : renderedImage.getHeight();
-        double x = Math.clamp((longitude - minLongitudeDeg) * inverseLongitudeRange * width - 0.5, 0, width - 1);
-        double y = Math.clamp((maxLatitudeDeg - latitude) * inverseLatitudeRange * height - 0.5, 0, height - 1);
+        if (longitude < minLongitudeDeg
+                || longitude > maxLongitudeDeg
+                || latitude < minLatitudeDeg
+                || latitude > maxLatitudeDeg) {
+            return Double.NaN;
+        }
+        if (!ensureRasterInitialized()) {
+            return Double.NaN;
+        }
+        int width =
+                terrainRasterData != null ? terrainRasterData.width() : renderedImage.getWidth();
+        int height =
+                terrainRasterData != null ? terrainRasterData.height() : renderedImage.getHeight();
+        double x =
+                Math.clamp(
+                        (longitude - minLongitudeDeg) * inverseLongitudeRange * width - 0.5,
+                        0,
+                        width - 1);
+        double y =
+                Math.clamp(
+                        (maxLatitudeDeg - latitude) * inverseLatitudeRange * height - 0.5,
+                        0,
+                        height - 1);
         double nearest = getGridValue((int) Math.round(x), (int) Math.round(y));
-        if (!Double.isFinite(nearest) || nearest == context.getNoDataValue()) return Double.NaN;
-        if (context.getInterpolationType() == InterpolationType.NEAREST) return nearest;
+        if (!Double.isFinite(nearest) || nearest == context.getNoDataValue()) {
+            return Double.NaN;
+        }
+        if (context.getInterpolationType() == InterpolationType.NEAREST) {
+            return nearest;
+        }
 
         int left = (int) Math.floor(x);
         int top = (int) Math.floor(y);
@@ -360,10 +414,14 @@ public class TerrainElevationData {
         double weightSum = 0;
         for (int dy = 0; dy <= 1; dy++) {
             for (int dx = 0; dx <= 1; dx++) {
-                double value = getGridValue(Math.min(left + dx, width - 1), Math.min(top + dy, height - 1));
-                if (!Double.isFinite(value) || value == context.getNoDataValue()) continue;
-                double weight = (dx == 0 ? 1 - (x - left) : x - left)
-                        * (dy == 0 ? 1 - (y - top) : y - top);
+                double value =
+                        getGridValue(
+                                Math.min(left + dx, width - 1), Math.min(top + dy, height - 1));
+                if (!Double.isFinite(value) || value == context.getNoDataValue()) {
+                    continue;
+                }
+                double weight =
+                        (dx == 0 ? 1 - (x - left) : x - left) * (dy == 0 ? 1 - (y - top) : y - top);
                 sum += value * weight;
                 weightSum += weight;
             }
@@ -378,7 +436,8 @@ public class TerrainElevationData {
         return this.getGridValue(column, row);
     }
 
-    private double calcBilinearInterpolation(double x, double y, int geoTiffWidth, int geoTiffHeight) {
+    private double calcBilinearInterpolation(
+            double x, double y, int geoTiffWidth, int geoTiffHeight) {
         double clampedX = Math.max(0.0, Math.min(x, Math.nextDown(1.0)));
         double clampedY = Math.max(0.0, Math.min(y, Math.nextDown(1.0)));
 
@@ -424,7 +483,11 @@ public class TerrainElevationData {
         }
 
         double noDataValue = context.getNoDataValue();
-        boolean hasNoData = (value00 == noDataValue) || (value01 == noDataValue) || (value10 == noDataValue) || (value11 == noDataValue);
+        boolean hasNoData =
+                (value00 == noDataValue)
+                        || (value01 == noDataValue)
+                        || (value10 == noDataValue)
+                        || (value11 == noDataValue);
         if (hasNoData) {
             if (value00 == noDataValue) {
                 return noDataValue;
@@ -465,7 +528,9 @@ public class TerrainElevationData {
                 coverageNoDataValue = terrainRasterData.noDataValue();
                 return true;
             } catch (Exception e) {
-                if (e instanceof java.util.concurrent.CancellationException cancelled) throw cancelled;
+                if (e instanceof java.util.concurrent.CancellationException cancelled) {
+                    throw cancelled;
+                }
                 throw new IllegalStateException("无法读取标准化高程栅格: " + geotiffFilePath, e);
             }
         }
@@ -478,12 +543,17 @@ public class TerrainElevationData {
 
         if (this.coverage == null) {
             try {
-                this.geoTiffInput = new javax.imageio.stream.FileImageInputStream(new File(this.geotiffFilePath));
+                this.geoTiffInput =
+                        new javax.imageio.stream.FileImageInputStream(
+                                new File(this.geotiffFilePath));
                 this.geoTiffReader = new GeoTiffReader(geoTiffInput);
                 this.coverage = this.geoTiffReader.read();
             } catch (Exception e) {
-                try { deleteCoverage(); }
-                catch (RuntimeException cleanup) { e.addSuppressed(cleanup); }
+                try {
+                    deleteCoverage();
+                } catch (RuntimeException cleanup) {
+                    e.addSuppressed(cleanup);
+                }
                 throw new IllegalStateException("无法读取高程栅格: " + geotiffFilePath, e);
             }
         }
@@ -506,7 +576,14 @@ public class TerrainElevationData {
 
         if (!rasterInitializationLogged) {
             rasterInitializationLogged = true;
-            log.debug("[Raster][SampleInit] Prepared rendered image for {} (image={}x{}, tile={}x{}, materialized={})", geotiffFilePath, this.renderedImage.getWidth(), this.renderedImage.getHeight(), this.renderedImage.getTileWidth(), this.renderedImage.getTileHeight(),
+            log.debug(
+                    "[Raster][SampleInit] Prepared rendered image for {} (image={}x{}, tile={}x{},"
+                        + " materialized={})",
+                    geotiffFilePath,
+                    this.renderedImage.getWidth(),
+                    this.renderedImage.getHeight(),
+                    this.renderedImage.getTileWidth(),
+                    this.renderedImage.getTileHeight(),
                     this.materializedRasterData != null);
         }
         return true;
@@ -521,7 +598,10 @@ public class TerrainElevationData {
         int height = this.renderedImage.getHeight();
         long sampleCount = (long) width * height;
         long estimatedBytes = sampleCount * Float.BYTES;
-        if (width <= 0 || height <= 0 || sampleCount > Integer.MAX_VALUE || estimatedBytes > MAX_MATERIALIZED_RASTER_BYTES) {
+        if (width <= 0
+                || height <= 0
+                || sampleCount > Integer.MAX_VALUE
+                || estimatedBytes > MAX_MATERIALIZED_RASTER_BYTES) {
             return;
         }
 
@@ -530,7 +610,12 @@ public class TerrainElevationData {
         long availableMemory = runtime.maxMemory() - usedMemory;
         long requiredHeadroom = estimatedBytes * 3L;
         if (availableMemory < requiredHeadroom) {
-            log.debug("[Raster][SampleInit] Skip materializing {} (estimated={} MB, available={} MB).", geotiffFilePath, estimatedBytes / (1024 * 1024), availableMemory / (1024 * 1024));
+            log.debug(
+                    "[Raster][SampleInit] Skip materializing {} (estimated={} MB, available={}"
+                        + " MB).",
+                    geotiffFilePath,
+                    estimatedBytes / (1024 * 1024),
+                    availableMemory / (1024 * 1024));
             return;
         }
 
@@ -577,7 +662,11 @@ public class TerrainElevationData {
             return false;
         }
 
-        if (this.raster != null && x >= rasterMinX && y >= rasterMinY && x < rasterMinX + rasterWidth && y < rasterMinY + rasterHeight) {
+        if (this.raster != null
+                && x >= rasterMinX
+                && y >= rasterMinY
+                && x < rasterMinX + rasterWidth
+                && y < rasterMinY + rasterHeight) {
             return true;
         }
 
@@ -585,8 +674,10 @@ public class TerrainElevationData {
         int tileY = Math.floorDiv(y - imageTileGridYOffset, imageTileHeight);
         long tileKey = toTileKey(tileX, tileY);
 
-        Raster cachedRaster = tileKey == this.currentTileKey ? this.raster : getCachedTileRaster(tileKey);
-        this.raster = cachedRaster != null ? cachedRaster : this.renderedImage.getTile(tileX, tileY);
+        Raster cachedRaster =
+                tileKey == this.currentTileKey ? this.raster : getCachedTileRaster(tileKey);
+        this.raster =
+                cachedRaster != null ? cachedRaster : this.renderedImage.getTile(tileX, tileY);
         if (this.raster == null) {
             return false;
         }
@@ -604,7 +695,9 @@ public class TerrainElevationData {
 
     private Raster getCachedTileRaster(long tileKey) {
         int index = tileCacheIndex(tileKey);
-        return this.tileRasterCacheKeys[index] == tileKey ? this.tileRasterCacheValues[index] : null;
+        return this.tileRasterCacheKeys[index] == tileKey
+                ? this.tileRasterCacheValues[index]
+                : null;
     }
 
     private void putCachedTileRaster(long tileKey, Raster tileRaster) {
@@ -693,7 +786,10 @@ public class TerrainElevationData {
             return readMaterializedGridValue(x, y);
         }
 
-        if (x < rasterMinX || y < rasterMinY || x >= rasterMinX + rasterWidth || y >= rasterMinY + rasterHeight) {
+        if (x < rasterMinX
+                || y < rasterMinY
+                || x >= rasterMinX + rasterWidth
+                || y >= rasterMinY + rasterHeight) {
             return context.getNoDataValue();
         }
 
@@ -708,7 +804,11 @@ public class TerrainElevationData {
     }
 
     private boolean isPixelInCurrentRaster(int x, int y) {
-        return this.raster != null && x >= rasterMinX && y >= rasterMinY && x < rasterMinX + rasterWidth && y < rasterMinY + rasterHeight;
+        return this.raster != null
+                && x >= rasterMinX
+                && y >= rasterMinY
+                && x < rasterMinX + rasterWidth
+                && y < rasterMinY + rasterHeight;
     }
 
     private double readGridValueFast(int x, int y) {
@@ -734,11 +834,16 @@ public class TerrainElevationData {
     }
 
     private double readMaterializedGridValue(int x, int y) {
-        if (x < materializedRasterMinX || y < materializedRasterMinY || x >= materializedRasterMinX + materializedRasterWidth || y >= materializedRasterMinY + materializedRasterHeight) {
+        if (x < materializedRasterMinX
+                || y < materializedRasterMinY
+                || x >= materializedRasterMinX + materializedRasterWidth
+                || y >= materializedRasterMinY + materializedRasterHeight) {
             return context.getNoDataValue();
         }
 
-        int offset = (y - materializedRasterMinY) * materializedRasterWidth + (x - materializedRasterMinX);
+        int offset =
+                (y - materializedRasterMinY) * materializedRasterWidth
+                        + (x - materializedRasterMinX);
         return materializedRasterData[offset];
     }
 
@@ -749,7 +854,8 @@ public class TerrainElevationData {
 
         int sampleX = x - rasterSampleModelTranslateX;
         int sampleY = y - rasterSampleModelTranslateY;
-        int offset = rasterBaseOffset + sampleY * rasterScanlineStride + sampleX * rasterPixelStride;
+        int offset =
+                rasterBaseOffset + sampleY * rasterScanlineStride + sampleX * rasterPixelStride;
         return switch (rasterDataKind) {
             case RASTER_KIND_FLOAT -> rasterFloatData[offset];
             case RASTER_KIND_DOUBLE -> rasterDoubleData[offset];
@@ -779,7 +885,9 @@ public class TerrainElevationData {
 
     public long estimateRasterBytes() {
         if (this.terrainRasterData != null) {
-            return (long) this.terrainRasterData.width() * this.terrainRasterData.height() * Float.BYTES;
+            return (long) this.terrainRasterData.width()
+                    * this.terrainRasterData.height()
+                    * Float.BYTES;
         }
         if (this.materializedRasterData != null) {
             return (long) this.materializedRasterData.length * Float.BYTES;
@@ -808,7 +916,10 @@ public class TerrainElevationData {
             if (cachedTileRaster == null) {
                 continue;
             }
-            totalBytes += (long) cachedTileRaster.getWidth() * cachedTileRaster.getHeight() * estimateBytesPerSample(cachedTileRaster);
+            totalBytes +=
+                    (long) cachedTileRaster.getWidth()
+                            * cachedTileRaster.getHeight()
+                            * estimateBytesPerSample(cachedTileRaster);
         }
         return totalBytes;
     }

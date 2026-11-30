@@ -13,7 +13,11 @@ import java.util.Arrays;
 
 public final class TerrainRasterReader {
     private final com.gaia3d.terrain.tile.generation.TerrainTilingContext context;
-    public TerrainRasterReader(com.gaia3d.terrain.tile.generation.TerrainTilingContext context) { this.context = context; }
+
+    public TerrainRasterReader(com.gaia3d.terrain.tile.generation.TerrainTilingContext context) {
+        this.context = context;
+    }
+
     private static final int FLOATS_PER_CHUNK = 8192;
 
     public TerrainRasterData read(Path path) throws IOException {
@@ -22,9 +26,17 @@ public final class TerrainRasterReader {
         int sampleCount = Math.toIntExact((long) metadata.width() * metadata.height());
         float[] elevations = readPayload(path, sampleCount);
 
-        return TerrainRasterData.takeOwnership(metadata.width(), metadata.height(), metadata.originalWidth(), metadata.originalHeight(),
-                metadata.minLongitude(), metadata.minLatitude(), metadata.maxLongitude(), metadata.maxLatitude(),
-                metadata.noDataValue(), elevations);
+        return TerrainRasterData.takeOwnership(
+                metadata.width(),
+                metadata.height(),
+                metadata.originalWidth(),
+                metadata.originalHeight(),
+                metadata.minLongitude(),
+                metadata.minLatitude(),
+                metadata.maxLongitude(),
+                metadata.maxLatitude(),
+                metadata.noDataValue(),
+                elevations);
     }
 
     public TerrainRasterMetadata readMetadata(Path path) throws IOException {
@@ -64,20 +76,36 @@ public final class TerrainRasterReader {
 
         long sampleCount = (long) width * (long) height;
         if (width <= 0 || height <= 0 || sampleCount > Integer.MAX_VALUE) {
-            throw new IOException("Invalid terrain raster dimensions: width=" + width + ", height=" + height);
+            throw new IOException(
+                    "Invalid terrain raster dimensions: width=" + width + ", height=" + height);
         }
 
-        long expectedSize = TerrainRasterFormat.HEADER_SIZE_BYTES + Math.multiplyExact(sampleCount, (long) TerrainRasterFormat.FLOAT_BYTES);
+        long expectedSize =
+                TerrainRasterFormat.HEADER_SIZE_BYTES
+                        + Math.multiplyExact(sampleCount, (long) TerrainRasterFormat.FLOAT_BYTES);
         if (fileSize != expectedSize) {
-            throw new IOException("Invalid terrain raster file size: expected=" + expectedSize + ", actual=" + fileSize);
+            throw new IOException(
+                    "Invalid terrain raster file size: expected="
+                            + expectedSize
+                            + ", actual="
+                            + fileSize);
         }
 
-        return new TerrainRasterMetadata(width, height, originalWidth, originalHeight,
-                minLongitude, minLatitude, maxLongitude, maxLatitude, noDataValue);
+        return new TerrainRasterMetadata(
+                width,
+                height,
+                originalWidth,
+                originalHeight,
+                minLongitude,
+                minLatitude,
+                maxLongitude,
+                maxLatitude,
+                noDataValue);
     }
 
     private byte[] readHeader(Path path) throws IOException {
-        try (BufferedInputStream inputStream = new BufferedInputStream(Files.newInputStream(path))) {
+        try (BufferedInputStream inputStream =
+                new BufferedInputStream(Files.newInputStream(path))) {
             byte[] headerBytes = inputStream.readNBytes(TerrainRasterFormat.HEADER_SIZE_BYTES);
             if (headerBytes.length != TerrainRasterFormat.HEADER_SIZE_BYTES) {
                 throw new IOException("Terrain raster header is truncated: " + path);
@@ -90,7 +118,8 @@ public final class TerrainRasterReader {
         float[] elevations = new float[sampleCount];
         byte[] chunkBytes = new byte[FLOATS_PER_CHUNK * TerrainRasterFormat.FLOAT_BYTES];
 
-        try (BufferedInputStream inputStream = new BufferedInputStream(Files.newInputStream(path))) {
+        try (BufferedInputStream inputStream =
+                new BufferedInputStream(Files.newInputStream(path))) {
             try {
                 inputStream.skipNBytes(TerrainRasterFormat.HEADER_SIZE_BYTES);
             } catch (IOException exception) {
@@ -108,7 +137,9 @@ public final class TerrainRasterReader {
                     throw new IOException("Terrain raster payload is truncated: " + path);
                 }
 
-                ByteBuffer payload = ByteBuffer.wrap(chunkBytes, 0, bytesRead).order(TerrainRasterFormat.BYTE_ORDER);
+                ByteBuffer payload =
+                        ByteBuffer.wrap(chunkBytes, 0, bytesRead)
+                                .order(TerrainRasterFormat.BYTE_ORDER);
                 for (int i = 0; i < floatsToRead; i++) {
                     elevations[offset++] = payload.getFloat();
                 }

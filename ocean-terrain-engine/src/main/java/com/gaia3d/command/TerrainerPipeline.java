@@ -12,7 +12,10 @@ import java.io.IOException;
 /** 编排公共预处理和格式生成，不持有进程级配置。 */
 public final class TerrainerPipeline {
     private final TerrainTilingContext context;
-    public TerrainerPipeline(TerrainTilingContext context) { this.context = context; }
+
+    public TerrainerPipeline(TerrainTilingContext context) {
+        this.context = context;
+    }
 
     public void execute() throws IOException, FactoryException, TransformException {
         context.phase("analyzing", "正在分析地形数据与瓦片范围");
@@ -24,8 +27,10 @@ public final class TerrainerPipeline {
         TerrainRasterPreprocessor preprocessor = new TerrainRasterPreprocessor(context);
         preprocessor.standardizeInputRasters();
         preprocessor.prepareDepthRasters(context.getInputPath(), null);
-        try (TerrainTileGenerator generator = "HEIGHTMAP_PNG16".equals(context.getRequest().options().outputFormat())
-                ? new HeightmapTilesetGenerator(context) : new TerrainTilesetGenerator(context)) {
+        try (TerrainTileGenerator generator =
+                "HEIGHTMAP_PNG16".equals(context.getRequest().options().outputFormat())
+                        ? new HeightmapTilesetGenerator(context)
+                        : new TerrainTilesetGenerator(context)) {
             generator.generate();
         }
     }

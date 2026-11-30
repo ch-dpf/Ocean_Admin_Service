@@ -15,7 +15,8 @@ public class TerrainHalfEdgeUtils {
         }
     }
 
-    public static void concatenate3HalfEdgesLoop(TerrainHalfEdge hedge1, TerrainHalfEdge hedge2, TerrainHalfEdge hedge3) {
+    public static void concatenate3HalfEdgesLoop(
+            TerrainHalfEdge hedge1, TerrainHalfEdge hedge2, TerrainHalfEdge hedge3) {
         hedge1.setNext(hedge2);
         hedge2.setNext(hedge3);
         hedge3.setNext(hedge1);

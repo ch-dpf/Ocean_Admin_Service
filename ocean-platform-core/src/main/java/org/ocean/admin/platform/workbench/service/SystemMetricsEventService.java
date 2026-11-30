@@ -23,8 +23,9 @@ public class SystemMetricsEventService {
     private final RealtimeEventPublisher publisher;
     private ScheduledExecutorService scheduler;
 
-    public SystemMetricsEventService(MonitorService monitorService,
-                                    @Qualifier("systemMetricsSsePublisher") RealtimeEventPublisher publisher) {
+    public SystemMetricsEventService(
+            MonitorService monitorService,
+            @Qualifier("systemMetricsSsePublisher") RealtimeEventPublisher publisher) {
         this.monitorService = monitorService;
         this.publisher = publisher;
     }
@@ -36,11 +37,13 @@ public class SystemMetricsEventService {
      */
     @PostConstruct
     public void init() {
-        scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "system-metrics-events");
-            thread.setDaemon(true);
-            return thread;
-        });
+        scheduler =
+                Executors.newSingleThreadScheduledExecutor(
+                        runnable -> {
+                            Thread thread = new Thread(runnable, "system-metrics-events");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
         scheduler.scheduleWithFixedDelay(this::publishSnapshot, 0, 2, TimeUnit.SECONDS);
     }
 
@@ -48,10 +51,17 @@ public class SystemMetricsEventService {
      * 发布系统指标快照
      */
     public void publishSnapshot() {
-        if (!publisher.hasSubscribers(EVENT_TYPE)) return;
+        if (!publisher.hasSubscribers(EVENT_TYPE)) {
+            return;
+        }
         try {
-            publisher.publish(EventMessage.create(EVENT_TYPE, "ocean.platform", "system/metrics",
-                    null, monitorService.getRealtimeMetrics()));
+            publisher.publish(
+                    EventMessage.create(
+                            EVENT_TYPE,
+                            "ocean.platform",
+                            "system/metrics",
+                            null,
+                            monitorService.getRealtimeMetrics()));
         } catch (RuntimeException ex) {
             log.warn("系统指标事件发布失败", ex);
         }
@@ -62,6 +72,8 @@ public class SystemMetricsEventService {
      */
     @PreDestroy
     public void destroy() {
-        if (scheduler != null) scheduler.shutdownNow();
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+        }
     }
 }

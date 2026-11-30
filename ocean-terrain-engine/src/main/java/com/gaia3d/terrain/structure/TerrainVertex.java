@@ -38,7 +38,9 @@ public class TerrainVertex {
             return false;
         }
 
-        return Math.abs(this.getPosition().x - vertex.getPosition().x) < error && Math.abs(this.getPosition().y - vertex.getPosition().y) < error && Math.abs(this.getPosition().z - vertex.getPosition().z) < error;
+        return Math.abs(this.getPosition().x - vertex.getPosition().x) < error
+                && Math.abs(this.getPosition().y - vertex.getPosition().y) < error
+                && Math.abs(this.getPosition().z - vertex.getPosition().z) < error;
     }
 
     public boolean isCoincidentVertexXY(TerrainVertex vertex, double error) {
@@ -46,7 +48,8 @@ public class TerrainVertex {
             return false;
         }
 
-        return Math.abs(this.getPosition().x - vertex.getPosition().x) < error && Math.abs(this.getPosition().y - vertex.getPosition().y) < error;
+        return Math.abs(this.getPosition().x - vertex.getPosition().x) < error
+                && Math.abs(this.getPosition().y - vertex.getPosition().y) < error;
     }
 
     public void avoidOutingHalfEdge(TerrainHalfEdge avoidOutingHalfEdge) {
@@ -81,7 +84,9 @@ public class TerrainVertex {
         this.normal.set(0, 0, 0);
 
         if (this.outingHEdge == null) {
-            log.warn("Cannot calculate normal for vertex {} - no outingHEdge. Using default normal.", this.id);
+            log.warn(
+                    "Cannot calculate normal for vertex {} - no outingHEdge. Using default normal.",
+                    this.id);
             this.normal.set(0, 0, 1);
             return;
         }
@@ -154,7 +159,10 @@ public class TerrainVertex {
             }
 
             if (containsIdentity(outingHalfEdges, nextHalfEdge)) {
-                log.warn("This vertex has duplicated outing halfEdges. id : {}, halfEdge id : {}", this.id, nextHalfEdge.getId());
+                log.warn(
+                        "This vertex has duplicated outing halfEdges. id : {}, halfEdge id : {}",
+                        this.id,
+                        nextHalfEdge.getId());
                 break;
             } else {
                 outingHalfEdges.add(nextHalfEdge);
@@ -169,9 +177,11 @@ public class TerrainVertex {
             }
 
             if (counter >= maxIterations) {
-                log.warn("Vertex {} has exceeded maximum iteration limit ({}) for outgoing half-edges. " +
-                                "Mesh topology may be corrupted. Breaking loop.",
-                        this.id, maxIterations);
+                log.warn(
+                        "Vertex {} has exceeded maximum iteration limit ({}) for outgoing"
+                            + " half-edges. Mesh topology may be corrupted. Breaking loop.",
+                        this.id,
+                        maxIterations);
                 finished = true;
                 break;
             }
@@ -183,12 +193,14 @@ public class TerrainVertex {
             finished = false;
             while (!finished) {
                 TerrainHalfEdge prevHalfEdge = currHalfEdge.getPrev();
-                if (prevHalfEdge == null || prevHalfEdge.getObjectStatus() == TerrainObjectStatus.DELETED) {
+                if (prevHalfEdge == null
+                        || prevHalfEdge.getObjectStatus() == TerrainObjectStatus.DELETED) {
                     finished = true;
                     break;
                 }
                 TerrainHalfEdge twinHalfEdge = prevHalfEdge.getTwin();
-                if (twinHalfEdge == null || twinHalfEdge.getObjectStatus() == TerrainObjectStatus.DELETED) {
+                if (twinHalfEdge == null
+                        || twinHalfEdge.getObjectStatus() == TerrainObjectStatus.DELETED) {
                     finished = true;
                     break;
                 }
@@ -214,14 +226,14 @@ public class TerrainVertex {
     public TopologyValidationResult validateTopology(int maxExpectedEdges) {
         if (this.outingHEdge == null) {
             log.warn("Vertex {} has no outingHEdge during validation", this.id);
-            return new TopologyValidationResult(false, 0, false,
-                    TopologyValidationResult.LoopClosureType.CORRUPTED, false);
+            return new TopologyValidationResult(
+                    false, 0, false, TopologyValidationResult.LoopClosureType.CORRUPTED, false);
         }
 
         if (this.outingHEdge.getObjectStatus() == TerrainObjectStatus.DELETED) {
             log.warn("Vertex {} has DELETED outingHEdge during validation", this.id);
-            return new TopologyValidationResult(false, 0, false,
-                    TopologyValidationResult.LoopClosureType.CORRUPTED, false);
+            return new TopologyValidationResult(
+                    false, 0, false, TopologyValidationResult.LoopClosureType.CORRUPTED, false);
         }
 
         TerrainHalfEdge firstHalfEdge = this.outingHEdge;
@@ -254,8 +266,11 @@ public class TerrainVertex {
             currHalfEdge = nextHalfEdge;
 
             if (edgeCount >= maxIterations) {
-                log.warn("Vertex {} exceeded max iterations ({}) during validation - likely corrupted topology",
-                        this.id, maxIterations);
+                log.warn(
+                        "Vertex {} exceeded max iterations ({}) during validation - likely"
+                            + " corrupted topology",
+                        this.id,
+                        maxIterations);
                 hitIterationLimit = true;
                 finished = true;
                 break;
@@ -274,8 +289,8 @@ public class TerrainVertex {
         boolean hasMultipleLoops = hitIterationLimit;
         boolean isValid = !hitIterationLimit && edgeCount <= maxExpectedEdges;
 
-        return new TopologyValidationResult(isValid, edgeCount, hasMultipleLoops,
-                closureType, hitIterationLimit);
+        return new TopologyValidationResult(
+                isValid, edgeCount, hasMultipleLoops, closureType, hitIterationLimit);
     }
 
     public void saveDataOutputStream(BigEndianDataOutputStream dataOutputStream) {
@@ -305,12 +320,17 @@ public class TerrainVertex {
         this.outingHEdgeId = dataInputStream.readInt();
     }
 
-        public record TopologyValidationResult(boolean isValid, int edgeCount, boolean hasMultipleLoops, LoopClosureType loopClosureType, boolean hitIterationLimit) {
+    public record TopologyValidationResult(
+            boolean isValid,
+            int edgeCount,
+            boolean hasMultipleLoops,
+            LoopClosureType loopClosureType,
+            boolean hitIterationLimit) {
 
         public enum LoopClosureType {
-                INTERIOR,
-                BOUNDARY,
-                CORRUPTED
-            }
+            INTERIOR,
+            BOUNDARY,
+            CORRUPTED
         }
+    }
 }

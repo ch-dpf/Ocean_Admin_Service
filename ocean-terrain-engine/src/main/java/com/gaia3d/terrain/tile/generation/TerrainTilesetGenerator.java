@@ -43,7 +43,8 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
 
     private final Map<Integer, List<File>> depthGeoTiffFilesMap;
     private final Map<Integer, Double> depthDesiredPixelSizeXinMetersMap;
-    private final Map<Integer, Double> depthMaxDiffBetweenGeoTiffSampleAndTrianglePlaneMap = new HashMap<>();
+    private final Map<Integer, Double> depthMaxDiffBetweenGeoTiffSampleAndTrianglePlaneMap =
+            new HashMap<>();
     private final List<GeographicTerrainTile> geographicTerrainTileList = new ArrayList<>();
 
     private final TerrainRasterPreprocessor rasterPreprocessor;
@@ -121,20 +122,27 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
     }
 
     /** 公共预处理完成后执行当前格式的生成流程。 */
-    @Override public void generate() throws IOException, FactoryException, TransformException {
+    @Override
+    public void generate() throws IOException, FactoryException, TransformException {
         this.terrainElevationModeler = new TerrainElevationModeler(context);
         terrainElevationModeler.setTerrainTilesetGenerator(this);
         terrainElevationModeler.setTerrainElevationDataFiles(resolveRasterFilesForDepth(0));
         terrainElevationModeler.generateTerrainQuadTree(0);
-        if (context.isContinue()) continueAvailableTileMeshes();
-        else generateAvailableTileMeshes();
+        if (context.isContinue()) {
+            continueAvailableTileMeshes();
+        } else {
+            generateAvailableTileMeshes();
+        }
         context.checkCancelled();
         if (context.getRequest().options().generateLayerJson()) {
             terrainLayer.saveFinalJson(java.nio.file.Path.of(context.getOutputPath()), context);
         }
     }
 
-    @Override public void close() { deleteObjects(); }
+    @Override
+    public void close() {
+        deleteObjects();
+    }
 
     private void beginMeshWork(int minimumDepth, int maximumDepth) {
         long blocks = 0;
@@ -205,12 +213,14 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
         return terrainTileStore.existTempFiles(depth);
     }
 
-    public void continueAvailableTileMeshes() throws IOException, TransformException, FactoryException {
+    public void continueAvailableTileMeshes()
+            throws IOException, TransformException, FactoryException {
         String outputDirectory = context.getOutputPath();
         int existentMaxDepth = determineExistentTileSetMaxDepth(outputDirectory);
         log.info("existent max depth: {}", existentMaxDepth);
 
-        GeographicExtension geographicExtension = this.terrainElevationModeler.getRootGeographicExtension();
+        GeographicExtension geographicExtension =
+                this.terrainElevationModeler.getRootGeographicExtension();
 
         double minLon = geographicExtension.getMinLongitudeDeg();
         double maxLon = geographicExtension.getMaxLongitudeDeg();
@@ -260,32 +270,50 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
                 makeChildrenTempFiles(depth - 1);
             }
 
-            this.triangleRefinementMaxIterations = GeographicTerrainTileUtils.getRefinementIterations(depth);
+            this.triangleRefinementMaxIterations =
+                    GeographicTerrainTileUtils.getRefinementIterations(depth);
             this.terrainElevationModeler.deleteObjects();
             this.terrainElevationModeler = new TerrainElevationModeler(context);
             this.terrainElevationModeler.setTerrainTilesetGenerator(this);
-            this.terrainElevationModeler.setTerrainElevationDataFiles(resolveRasterFilesForDepth(depth));
+            this.terrainElevationModeler.setTerrainElevationDataFiles(
+                    resolveRasterFilesForDepth(depth));
             this.terrainElevationModeler.generateTerrainQuadTree(depth);
             int mosaicSize = context.getMosaicSize();
 
-            List<TileRange> availableTileRangesAtDepth = this.availableTileSet.getAvailableTileRangesAtDepth(depth);
+            List<TileRange> availableTileRangesAtDepth =
+                    this.availableTileSet.getAvailableTileRangesAtDepth(depth);
             List<TileRange> subDividedTilesRanges = new ArrayList<>();
 
             for (TileRange availableTileRange : availableTileRangesAtDepth) {
-                GeographicTerrainTileUtils.subDivideTileRange(availableTileRange, mosaicSize, mosaicSize, subDividedTilesRanges);
+                GeographicTerrainTileUtils.subDivideTileRange(
+                        availableTileRange, mosaicSize, mosaicSize, subDividedTilesRanges);
             }
 
-            log.info("[Tile][{}/{}] Start generating tile meshes - Divided Tiles Size: {}", depth, maxTileDepth, subDividedTilesRanges.size());
+            log.info(
+                    "[Tile][{}/{}] Start generating tile meshes - Divided Tiles Size: {}",
+                    depth,
+                    maxTileDepth,
+                    subDividedTilesRanges.size());
             AtomicInteger counter = new AtomicInteger(0);
 
             int total = subDividedTilesRanges.size();
             for (TileRange subDividedTilesRange : subDividedTilesRanges) {
                 int progress = counter.incrementAndGet();
-                log.info("[Tile][{}/{}][{}/{}] generate wgs84 raster all tiles...", depth, maxTileDepth, progress, total);
+                log.info(
+                        "[Tile][{}/{}][{}/{}] generate wgs84 raster all tiles...",
+                        depth,
+                        maxTileDepth,
+                        progress,
+                        total);
                 TileRange expandedTilesRange = subDividedTilesRange.expand1();
                 this.terrainElevationModeler.prepareTileRastersForRange(expandedTilesRange, this);
 
-                log.info("[Tile][{}/{}][{}/{}] process tiling...", depth, maxTileDepth, progress, total);
+                log.info(
+                        "[Tile][{}/{}][{}/{}] process tiling...",
+                        depth,
+                        maxTileDepth,
+                        progress,
+                        total);
                 TileMatrix tileMatrix = new TileMatrix(subDividedTilesRange, this);
 
                 boolean isFirstGeneration = (depth == 0);
@@ -303,25 +331,42 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
             this.terrainElevationModeler.deleteCoverage();
 
             long endTime = System.currentTimeMillis();
-            log.info("[Tile][{}/{}] - End making tile meshes : Duration: {}", depth, maxTileDepth, DecimalUtils.millisecondToDisplayTime(endTime - startTime));
+            log.info(
+                    "[Tile][{}/{}] - End making tile meshes : Duration: {}",
+                    depth,
+                    maxTileDepth,
+                    DecimalUtils.millisecondToDisplayTime(endTime - startTime));
 
-            String javaHeapSize = System.getProperty("java.vm.name") + " " + Runtime.getRuntime().maxMemory() / 1024 / 1024 + "MB";
+            String javaHeapSize =
+                    System.getProperty("java.vm.name")
+                            + " "
+                            + Runtime.getRuntime().maxMemory() / 1024 / 1024
+                            + "MB";
 
             String maxMem = DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().maxMemory());
 
-            String totalMem = DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().totalMemory());
+            String totalMem =
+                    DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().totalMemory());
 
             String freeMem = DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().freeMemory());
 
-            String usedMem = DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
-            log.debug("[Tile][{}/{}] Java Heap Size: {} - MaxMem: {}MB / TotalMem: {}MB / FreeMem: {}MB / UsedMem: {}MB ({}%)", depth, maxTileDepth, javaHeapSize, maxMem, totalMem, freeMem, usedMem);
+            String usedMem =
+                    DecimalUtils.byteCountToDisplaySize(
+                            Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
+            log.debug(
+                    "[Tile][{}/{}] Java Heap Size: {} - MaxMem: {}MB / TotalMem: {}MB / FreeMem:"
+                        + " {}MB / UsedMem: {}MB ({}%)",
+                    depth, maxTileDepth, javaHeapSize, maxMem, totalMem, freeMem, usedMem);
             log.info("----------------------------------------");
         }
-        terrainLayer.saveJsonFileCustom(context.getOutputPath(), "layer.json", this.availableTileSet);
+        terrainLayer.saveJsonFileCustom(
+                context.getOutputPath(), "layer.json", this.availableTileSet);
     }
 
-    public void generateAvailableTileMeshes() throws IOException, TransformException, FactoryException {
-        GeographicExtension geographicExtension = this.terrainElevationModeler.getRootGeographicExtension();
+    public void generateAvailableTileMeshes()
+            throws IOException, TransformException, FactoryException {
+        GeographicExtension geographicExtension =
+                this.terrainElevationModeler.getRootGeographicExtension();
 
         double minLon = geographicExtension.getMinLongitudeDeg();
         double maxLon = geographicExtension.getMaxLongitudeDeg();
@@ -363,32 +408,50 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
             context.checkCancelled();
             long startTime = System.currentTimeMillis();
 
-            this.triangleRefinementMaxIterations = GeographicTerrainTileUtils.getRefinementIterations(depth);
+            this.triangleRefinementMaxIterations =
+                    GeographicTerrainTileUtils.getRefinementIterations(depth);
             this.terrainElevationModeler.deleteObjects();
             this.terrainElevationModeler = new TerrainElevationModeler(context);
             this.terrainElevationModeler.setTerrainTilesetGenerator(this);
-            this.terrainElevationModeler.setTerrainElevationDataFiles(resolveRasterFilesForDepth(depth));
+            this.terrainElevationModeler.setTerrainElevationDataFiles(
+                    resolveRasterFilesForDepth(depth));
             this.terrainElevationModeler.generateTerrainQuadTree(depth);
             int mosaicSize = context.getMosaicSize();
 
-            List<TileRange> availableTileRangesAtDepth = this.availableTileSet.getAvailableTileRangesAtDepth(depth);
+            List<TileRange> availableTileRangesAtDepth =
+                    this.availableTileSet.getAvailableTileRangesAtDepth(depth);
             List<TileRange> subDividedTilesRanges = new ArrayList<>();
 
             for (TileRange availableTileRange : availableTileRangesAtDepth) {
-                GeographicTerrainTileUtils.subDivideTileRange(availableTileRange, mosaicSize, mosaicSize, subDividedTilesRanges);
+                GeographicTerrainTileUtils.subDivideTileRange(
+                        availableTileRange, mosaicSize, mosaicSize, subDividedTilesRanges);
             }
 
-            log.info("[Tile][{}/{}] Start generating tile meshes - Divided Tiles Size: {}", depth, maxTileDepth, subDividedTilesRanges.size());
+            log.info(
+                    "[Tile][{}/{}] Start generating tile meshes - Divided Tiles Size: {}",
+                    depth,
+                    maxTileDepth,
+                    subDividedTilesRanges.size());
             AtomicInteger counter = new AtomicInteger(0);
 
             int total = subDividedTilesRanges.size();
             for (TileRange subDividedTilesRange : subDividedTilesRanges) {
                 int progress = counter.incrementAndGet();
-                log.info("[Tile][{}/{}][{}/{}] generate raster tiles...", depth, maxTileDepth, progress, total);
+                log.info(
+                        "[Tile][{}/{}][{}/{}] generate raster tiles...",
+                        depth,
+                        maxTileDepth,
+                        progress,
+                        total);
                 TileRange expandedTilesRange = subDividedTilesRange.expand1();
                 this.terrainElevationModeler.prepareTileRastersForRange(expandedTilesRange, this);
 
-                log.info("[Tile][{}/{}][{}/{}] process quantized mesh tiling...", depth, maxTileDepth, progress, total);
+                log.info(
+                        "[Tile][{}/{}][{}/{}] process quantized mesh tiling...",
+                        depth,
+                        maxTileDepth,
+                        progress,
+                        total);
                 TileMatrix tileMatrix = new TileMatrix(subDividedTilesRange, this);
 
                 boolean isFirstGeneration = (depth == minTileDepth);
@@ -401,8 +464,9 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
 
                     TileRange tilesToDeleteRange = subDividedTilesRange.clone();
 
-                    if (tilesToDeleteRange.getMaxTileX() - tilesToDeleteRange.getMinTileX() > 6 &&
-                            tilesToDeleteRange.getMaxTileY() - tilesToDeleteRange.getMinTileY() > 6) {
+                    if (tilesToDeleteRange.getMaxTileX() - tilesToDeleteRange.getMinTileX() > 6
+                            && tilesToDeleteRange.getMaxTileY() - tilesToDeleteRange.getMinTileY()
+                                    > 6) {
                         tilesToDeleteRange = tilesToDeleteRange.expand(-1);
                         deleteTempFilesByTileRange(tilesToDeleteRange);
                     }
@@ -418,22 +482,38 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
             }
 
             long endTime = System.currentTimeMillis();
-            log.info("[Tile][{}/{}] - End making tile meshes : Duration: {}", depth, maxTileDepth, DecimalUtils.millisecondToDisplayTime(endTime - startTime));
+            log.info(
+                    "[Tile][{}/{}] - End making tile meshes : Duration: {}",
+                    depth,
+                    maxTileDepth,
+                    DecimalUtils.millisecondToDisplayTime(endTime - startTime));
 
-            String javaHeapSize = System.getProperty("java.vm.name") + " " + Runtime.getRuntime().maxMemory() / 1024 / 1024 + "MB";
+            String javaHeapSize =
+                    System.getProperty("java.vm.name")
+                            + " "
+                            + Runtime.getRuntime().maxMemory() / 1024 / 1024
+                            + "MB";
             String maxMem = DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().maxMemory());
-            String totalMem = DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().totalMemory());
+            String totalMem =
+                    DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().totalMemory());
             String freeMem = DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().freeMemory());
-            String usedMem = DecimalUtils.byteCountToDisplaySize(Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
-            log.debug("[Tile][{}/{}] Java Heap Size: {} - MaxMem: {}MB / TotalMem: {}MB / FreeMem: {}MB / UsedMem: {}MB ({}%)", depth, maxTileDepth, javaHeapSize, maxMem, totalMem, freeMem, usedMem);
+            String usedMem =
+                    DecimalUtils.byteCountToDisplaySize(
+                            Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
+            log.debug(
+                    "[Tile][{}/{}] Java Heap Size: {} - MaxMem: {}MB / TotalMem: {}MB / FreeMem:"
+                        + " {}MB / UsedMem: {}MB ({}%)",
+                    depth, maxTileDepth, javaHeapSize, maxMem, totalMem, freeMem, usedMem);
             log.info("----------------------------------------");
         }
-        terrainLayer.saveJsonFileCustom(context.getOutputPath(), "layer.json", this.availableTileSet);
+        terrainLayer.saveJsonFileCustom(
+                context.getOutputPath(), "layer.json", this.availableTileSet);
     }
 
     private void saveLayerJsonBeforeTileGeneration() {
         log.info("[Pre][layer.json] Save layer.json before terrain tile generation.");
-        terrainLayer.saveJsonFileCustom(context.getOutputPath(), "layer.json", this.availableTileSet);
+        terrainLayer.saveJsonFileCustom(
+                context.getOutputPath(), "layer.json", this.availableTileSet);
     }
 
     private void deleteTempFilesByDepth(int depth) {
@@ -464,7 +544,9 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
         if (depthMaxDiffBetweenGeoTiffSampleAndTrianglePlaneMap.containsKey(depth)) {
             return depthMaxDiffBetweenGeoTiffSampleAndTrianglePlaneMap.get(depth);
         } else {
-            double maxDiff = GeographicTerrainTileUtils.getMaxDiffBetweenGeoTiffSampleAndTrianglePlane(depth);
+            double maxDiff =
+                    GeographicTerrainTileUtils.getMaxDiffBetweenGeoTiffSampleAndTrianglePlane(
+                            depth);
             depthMaxDiffBetweenGeoTiffSampleAndTrianglePlaneMap.put(depth, maxDiff);
             return depthMaxDiffBetweenGeoTiffSampleAndTrianglePlaneMap.get(depth);
         }
@@ -482,11 +564,13 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
         return terrainTileStore.getQuantizedMeshTilePath(tileIndices);
     }
 
-    public GeographicTerrainTile loadOrCreateGeographicTerrainTile(TileIndices tileIndices) throws IOException, TransformException {
+    public GeographicTerrainTile loadOrCreateGeographicTerrainTile(TileIndices tileIndices)
+            throws IOException, TransformException {
         return terrainTileStore.loadOrCreateGeographicTerrainTile(tileIndices);
     }
 
-    public GeographicTerrainTile loadGeographicTerrainTile(TileIndices tileIndices) throws IOException {
+    public GeographicTerrainTile loadGeographicTerrainTile(TileIndices tileIndices)
+            throws IOException {
         return terrainTileStore.loadGeographicTerrainTile(tileIndices);
     }
 
@@ -497,5 +581,4 @@ public class TerrainTilesetGenerator implements TerrainTileGenerator {
     public boolean originIsLeftUp() {
         return this.originIsLeftUp;
     }
-
 }

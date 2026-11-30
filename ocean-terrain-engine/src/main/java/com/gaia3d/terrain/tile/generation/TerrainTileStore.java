@@ -53,10 +53,13 @@ public class TerrainTileStore {
         for (String quantizedMeshFolderName : quantizedMeshFolderNames) {
             context.checkCancelled();
             int x = Integer.parseInt(quantizedMeshFolderName);
-            String quantizedMeshFolderPath = quantizedMeshPath + File.separator + quantizedMeshFolderName;
+            String quantizedMeshFolderPath =
+                    quantizedMeshPath + File.separator + quantizedMeshFolderName;
             File quantizedMeshSubFolder = new File(quantizedMeshFolderPath);
             if (!quantizedMeshSubFolder.exists()) {
-                log.error("Quantized mesh subfolder does not exist: {}", quantizedMeshSubFolder.getAbsolutePath());
+                log.error(
+                        "Quantized mesh subfolder does not exist: {}",
+                        quantizedMeshSubFolder.getAbsolutePath());
                 continue;
             }
 
@@ -64,8 +67,12 @@ public class TerrainTileStore {
             List<String> quantizedMeshFileNames = new ArrayList<>();
             FileUtils.getFileNames(quantizedMeshFolderPath, ".terrain", quantizedMeshFileNames);
             for (String quantizedMeshFileName : quantizedMeshFileNames) {
-                int y = Integer.parseInt(quantizedMeshFileName.substring(0, quantizedMeshFileName.indexOf(".")));
-                String quantizedMeshFilePath = quantizedMeshFolderPath + File.separator + quantizedMeshFileName;
+                int y =
+                        Integer.parseInt(
+                                quantizedMeshFileName.substring(
+                                        0, quantizedMeshFileName.indexOf(".")));
+                String quantizedMeshFilePath =
+                        quantizedMeshFolderPath + File.separator + quantizedMeshFileName;
                 File quantizedMeshFile = new File(quantizedMeshFilePath);
                 if (!quantizedMeshFile.exists()) {
                     log.error("Quantized mesh file does not exist: {}", quantizedMeshFilePath);
@@ -73,21 +80,33 @@ public class TerrainTileStore {
                 }
 
                 String tempFileName = "L" + depth + "_" + tempXFolderName + "_Y" + y + ".til";
-                String tempFilePath = depthTempPath + File.separator + tempXFolderName + File.separator + tempFileName;
+                String tempFilePath =
+                        depthTempPath
+                                + File.separator
+                                + tempXFolderName
+                                + File.separator
+                                + tempFileName;
                 if (new File(tempFilePath).exists()) {
                     log.debug("Temp file already exists: {}", tempFilePath);
                     continue;
                 }
 
-                try (LittleEndianDataInputStream inputStream = new LittleEndianDataInputStream(new BufferedInputStream(new FileInputStream(quantizedMeshFilePath)))) {
+                try (LittleEndianDataInputStream inputStream =
+                        new LittleEndianDataInputStream(
+                                new BufferedInputStream(
+                                        new FileInputStream(quantizedMeshFilePath)))) {
                     QuantizedMesh quantizedMesh = new QuantizedMesh();
                     quantizedMesh.loadDataInputStream(inputStream);
 
                     tileIndices.set(x, y, depth);
-                    GeographicTerrainTile geographicTerrainTile = quantizedMeshManager.getGeographicTerrainTileFromQuantizedMesh(quantizedMesh, tileIndices, generator);
+                    GeographicTerrainTile geographicTerrainTile =
+                            quantizedMeshManager.getGeographicTerrainTileFromQuantizedMesh(
+                                    quantizedMesh, tileIndices, generator);
                     geographicTerrainTile.saveFile(geographicTerrainTile.getMesh(), tempFilePath);
                 } catch (Exception e) {
-                    if (e instanceof java.util.concurrent.CancellationException cancelled) throw cancelled;
+                    if (e instanceof java.util.concurrent.CancellationException cancelled) {
+                        throw cancelled;
+                    }
                     throw new IllegalStateException("无法恢复已有地形瓦片: " + quantizedMeshFilePath, e);
                 }
             }
@@ -115,7 +134,13 @@ public class TerrainTileStore {
         for (int tileX = tileRange.getMinTileX(); tileX <= tileRange.getMaxTileX(); tileX++) {
             context.checkCancelled();
             for (int tileY = tileRange.getMinTileY(); tileY <= tileRange.getMaxTileY(); tileY++) {
-                String qMeshFullPath = quantizedMeshPath + File.separator + tileX + File.separator + tileY + ".terrain";
+                String qMeshFullPath =
+                        quantizedMeshPath
+                                + File.separator
+                                + tileX
+                                + File.separator
+                                + tileY
+                                + ".terrain";
                 if (!new File(qMeshFullPath).exists()) {
                     log.info("Quantized mesh file does not exist: {}", qMeshFullPath);
                     continue;
@@ -123,23 +148,35 @@ public class TerrainTileStore {
 
                 String tempXFolderName = "X" + tileX;
                 String tempFileName = "L" + depth + "_" + tempXFolderName + "_Y" + tileY + ".til";
-                String tempFilePath = depthTempPath + File.separator + tempXFolderName + File.separator + tempFileName;
+                String tempFilePath =
+                        depthTempPath
+                                + File.separator
+                                + tempXFolderName
+                                + File.separator
+                                + tempFileName;
                 if (new File(tempFilePath).exists()) {
                     log.debug("Temp file already exists: {}", tempFilePath);
                     continue;
                 }
 
-                try (LittleEndianDataInputStream inputStream = new LittleEndianDataInputStream(new BufferedInputStream(new FileInputStream(qMeshFullPath)))) {
+                try (LittleEndianDataInputStream inputStream =
+                        new LittleEndianDataInputStream(
+                                new BufferedInputStream(new FileInputStream(qMeshFullPath)))) {
                     QuantizedMesh quantizedMesh = new QuantizedMesh();
                     quantizedMesh.loadDataInputStream(inputStream);
 
                     tileIndices.set(tileX, tileY, depth);
-                    GeographicTerrainTile geographicTerrainTile = quantizedMeshManager.getGeographicTerrainTileFromQuantizedMesh(quantizedMesh, tileIndices, generator);
+                    GeographicTerrainTile geographicTerrainTile =
+                            quantizedMeshManager.getGeographicTerrainTileFromQuantizedMesh(
+                                    quantizedMesh, tileIndices, generator);
                     geographicTerrainTile.saveFile(geographicTerrainTile.getMesh(), tempFilePath);
-                    TerrainMeshUtils.save4ChildrenMeshes(geographicTerrainTile.getMesh(), generator, context);
+                    TerrainMeshUtils.save4ChildrenMeshes(
+                            geographicTerrainTile.getMesh(), generator, context);
                     geographicTerrainTile.deleteObjects();
                 } catch (Exception e) {
-                    if (e instanceof java.util.concurrent.CancellationException cancelled) throw cancelled;
+                    if (e instanceof java.util.concurrent.CancellationException cancelled) {
+                        throw cancelled;
+                    }
                     throw new IllegalStateException("无法恢复已有地形瓦片: " + qMeshFullPath, e);
                 }
             }
@@ -174,7 +211,8 @@ public class TerrainTileStore {
 
             File childrenXTempFolder = new File(childrenTempPath + File.separator + xFolderName);
             if (!childrenXTempFolder.exists() && childrenXTempFolder.mkdirs()) {
-                log.debug("Created children temp folder: {}", childrenXTempFolder.getAbsolutePath());
+                log.debug(
+                        "Created children temp folder: {}", childrenXTempFolder.getAbsolutePath());
             }
 
             List<String> tileFileNames = new ArrayList<>();
@@ -192,15 +230,19 @@ public class TerrainTileStore {
                 try {
                     TileIndices tileIndices = new TileIndices();
                     tileIndices.set(x, y, depth);
-                    GeographicTerrainTile geographicTerrainTile = loadGeographicTerrainTile(tileIndices);
+                    GeographicTerrainTile geographicTerrainTile =
+                            loadGeographicTerrainTile(tileIndices);
                     if (geographicTerrainTile == null) {
                         log.error("GeographicTerrainTile is null: {}", tileFilePath);
                         continue;
                     }
 
-                    TerrainMeshUtils.save4ChildrenMeshes(geographicTerrainTile.getMesh(), generator, context);
+                    TerrainMeshUtils.save4ChildrenMeshes(
+                            geographicTerrainTile.getMesh(), generator, context);
                 } catch (Exception e) {
-                    if (e instanceof java.util.concurrent.CancellationException cancelled) throw cancelled;
+                    if (e instanceof java.util.concurrent.CancellationException cancelled) {
+                        throw cancelled;
+                    }
                     throw new IllegalStateException("无法恢复临时地形瓦片: " + tileFilePath, e);
                 }
             }
@@ -261,7 +303,16 @@ public class TerrainTileStore {
             }
 
             for (int y = tileRange.getMinTileY(); y <= tileRange.getMaxTileY(); y++) {
-                String tempFilePath = xFolderPath + File.separator + "L" + depth + "_" + xFolderName + "_Y" + y + ".til";
+                String tempFilePath =
+                        xFolderPath
+                                + File.separator
+                                + "L"
+                                + depth
+                                + "_"
+                                + xFolderName
+                                + "_Y"
+                                + y
+                                + ".til";
                 File tempFile = new File(tempFilePath);
                 if (tempFile.exists() && tempFile.delete()) {
                     log.debug("Deleted temp file: {}", tempFilePath);
@@ -283,19 +334,29 @@ public class TerrainTileStore {
 
     public String getTilePath(TileIndices tileIndices) {
         String tileTempDirectory = context.getTileTempPath();
-        String neighborFilePath = GeographicTerrainTileUtils.getTileFilePath(tileIndices.getX(), tileIndices.getY(), tileIndices.getL());
+        String neighborFilePath =
+                GeographicTerrainTileUtils.getTileFilePath(
+                        tileIndices.getX(), tileIndices.getY(), tileIndices.getL());
         return tileTempDirectory + File.separator + neighborFilePath;
     }
 
     public String getQuantizedMeshTileFolderPath(TileIndices tileIndices) {
-        return context.getOutputPath() + File.separator + tileIndices.getL() + File.separator + tileIndices.getX();
+        return context.getOutputPath()
+                + File.separator
+                + tileIndices.getL()
+                + File.separator
+                + tileIndices.getX();
     }
 
     public String getQuantizedMeshTilePath(TileIndices tileIndices) {
-        return getQuantizedMeshTileFolderPath(tileIndices) + File.separator + tileIndices.getY() + ".terrain";
+        return getQuantizedMeshTileFolderPath(tileIndices)
+                + File.separator
+                + tileIndices.getY()
+                + ".terrain";
     }
 
-    public GeographicTerrainTile loadOrCreateGeographicTerrainTile(TileIndices tileIndices) throws IOException, TransformException {
+    public GeographicTerrainTile loadOrCreateGeographicTerrainTile(TileIndices tileIndices)
+            throws IOException, TransformException {
         if (!tileIndices.isValid()) {
             return null;
         }
@@ -303,12 +364,21 @@ public class TerrainTileStore {
         String tilePath = getTilePath(tileIndices);
         GeographicTerrainTile tile = new GeographicTerrainTile(null, generator);
         tile.setTileIndices(tileIndices);
-        tile.setGeographicExtension(GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
-                tileIndices.getL(), tileIndices.getX(), tileIndices.getY(), null,
-                generator.getImaginaryType(), generator.originIsLeftUp()));
+        tile.setGeographicExtension(
+                GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
+                        tileIndices.getL(),
+                        tileIndices.getX(),
+                        tileIndices.getY(),
+                        null,
+                        generator.getImaginaryType(),
+                        generator.originIsLeftUp()));
 
         if (!FileUtils.isFileExists(tilePath)) {
-            log.debug("Creating tile: CREATE - * - CREATE : {}, {}, {}", tileIndices.getX(), tileIndices.getY(), tileIndices.getL());
+            log.debug(
+                    "Creating tile: CREATE - * - CREATE : {}, {}, {}",
+                    tileIndices.getX(),
+                    tileIndices.getY(),
+                    tileIndices.getL());
             tile.createInitialMesh();
             if (tile.getMesh() == null) {
                 log.error("Error: tile.mesh == null");
@@ -317,23 +387,37 @@ public class TerrainTileStore {
             return tile;
         }
 
-        log.debug("Loading tile: LOAD - * - LOAD : {}, {}, {}", tileIndices.getX(), tileIndices.getY(), tileIndices.getL());
+        log.debug(
+                "Loading tile: LOAD - * - LOAD : {}, {}, {}",
+                tileIndices.getX(),
+                tileIndices.getY(),
+                tileIndices.getL());
         tile.loadFile(tilePath);
         return tile;
     }
 
-    public GeographicTerrainTile loadGeographicTerrainTile(TileIndices tileIndices) throws IOException {
+    public GeographicTerrainTile loadGeographicTerrainTile(TileIndices tileIndices)
+            throws IOException {
         String tilePath = getTilePath(tileIndices);
         if (!FileUtils.isFileExists(tilePath)) {
             return null;
         }
 
-        log.debug("Loading tile: LOAD - * - LOAD : {}, {}, {}", tileIndices.getX(), tileIndices.getY(), tileIndices.getL());
+        log.debug(
+                "Loading tile: LOAD - * - LOAD : {}, {}, {}",
+                tileIndices.getX(),
+                tileIndices.getY(),
+                tileIndices.getL());
         GeographicTerrainTile tile = new GeographicTerrainTile(null, generator);
         tile.setTileIndices(tileIndices);
-        tile.setGeographicExtension(GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
-                tileIndices.getL(), tileIndices.getX(), tileIndices.getY(), null,
-                generator.getImaginaryType(), generator.originIsLeftUp()));
+        tile.setGeographicExtension(
+                GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
+                        tileIndices.getL(),
+                        tileIndices.getX(),
+                        tileIndices.getY(),
+                        null,
+                        generator.getImaginaryType(),
+                        generator.originIsLeftUp()));
         tile.loadFile(tilePath);
         return tile;
     }

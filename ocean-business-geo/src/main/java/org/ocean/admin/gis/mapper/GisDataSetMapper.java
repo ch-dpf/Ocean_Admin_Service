@@ -16,6 +16,11 @@ import java.util.List;
  */
 @Mapper
 public interface GisDataSetMapper extends BaseMapper<GisDataSet> {
+    /**
+     * 统计各分类下的有效数据集数量。
+     *
+     * @return 符合查询条件的记录列表
+     */
     @Select("""
             SELECT category_id, COUNT(*) AS data_set_count
             FROM ocean_gis.gis_data_set
@@ -27,12 +32,32 @@ public interface GisDataSetMapper extends BaseMapper<GisDataSet> {
     /** 分类分组统计的数据库查询投影。 */
     record CategoryCount(Long categoryId, long dataSetCount) { }
 
+    /**
+     * 查询并锁定未删除的数据集。
+     *
+     * @param id 记录编号
+     * @return 符合条件的记录，未找到时返回 null
+     */
     @Select("SELECT * FROM ocean_gis.gis_data_set WHERE id = #{id} AND deleted = 0 FOR UPDATE")
     GisDataSet selectActiveByIdForUpdate(@Param("id") Long id);
 
+    /**
+     * 物理删除指定的数据集记录。
+     *
+     * @param id 记录编号
+     * @return 受影响的记录数
+     */
     @Delete("DELETE FROM ocean_gis.gis_data_set WHERE id = #{id} AND deleted = 0")
     int physicallyDeleteById(@Param("id") Long id);
 
+    /**
+     * 按增量调整数据集的文件数量与总字节数。
+     *
+     * @param id 记录编号
+     * @param countDelta 文件数量增量
+     * @param sizeDelta 文件字节数增量
+     * @return 受影响的记录数
+     */
     @Update("""
             UPDATE ocean_gis.gis_data_set
             SET file_count = file_count + #{countDelta},

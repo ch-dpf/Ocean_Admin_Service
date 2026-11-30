@@ -23,7 +23,7 @@ public class VectorResourceController {
     private final VectorResourceService resources;
 
     @DeleteMapping("/resources/{id}")
-    @Operation(summary="删除无工作图层或发布引用的矢量存储版本")
+    @Operation(summary = "删除无工作图层或发布引用的矢量存储版本")
     public ResponseResult<?> retireResource(@PathVariable Long id) {
         resources.retire(id);
         return ResponseResult.success("资源已进入清理流程");
@@ -31,8 +31,12 @@ public class VectorResourceController {
 
     @GetMapping("/source-layers/{id}/features")
     @Operation(summary = "分页浏览只读原始要素，坐标保持源坐标系")
-    public ResponseResult<?> sourceFeatures(@PathVariable Long id, @RequestParam(defaultValue = "0") long after,
-            @RequestParam(defaultValue = "100") int limit, @RequestParam(required = false) Long featureId) throws IOException {
+    public ResponseResult<?> sourceFeatures(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "0") long after,
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam(required = false) Long featureId)
+            throws IOException {
         return ResponseResult.success(resources.sourceFeatures(id, after, limit, featureId));
     }
 
@@ -40,15 +44,19 @@ public class VectorResourceController {
     @Operation(summary = "查看原始快照、工作存储及发布版本")
     public ResponseEntity<?> resources(@PathVariable Long dataSetId) {
         var state = dataSetStyles.require(dataSetId, false);
-        return ResponseEntity.ok().eTag("\"storage-" + dataSetId + "-" + state.getDataRevision() + "\"")
+        return ResponseEntity.ok()
+                .eTag("\"storage-" + dataSetId + "-" + state.getDataRevision() + "\"")
                 .body(ResponseResult.success(resources.list(dataSetId)));
     }
 
     @PostMapping("/datasets/{dataSetId}/storage")
     @Operation(summary = "显式转换工作数据存储：GPKG或POSTGIS；仅工作版本可编辑")
     @OperationLog(module = "GIS_VECTOR", type = OperationType.UPDATE, description = "转换矢量工作存储")
-    public ResponseResult<?> convertStorage(@PathVariable Long dataSetId, @RequestParam String target,
-            @RequestHeader(value = "If-Match", required = false) String ifMatch) throws IOException {
+    public ResponseResult<?> convertStorage(
+            @PathVariable Long dataSetId,
+            @RequestParam String target,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch)
+            throws IOException {
         return ResponseResult.success(resources.convert(dataSetId, target, ifMatch));
     }
 }

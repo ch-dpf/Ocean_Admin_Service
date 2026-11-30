@@ -33,8 +33,9 @@ public class WfsService {
     private static final String VERSION = "2.0.0";
     private static final int MAX_FEATURES = 10000;
     private static final int MAX_FEATURE_BYTES = 8 * 1024 * 1024;
-    private static final double[] WORLD_BOUNDS =
-            {-180d, -85.05112877980659d, 180d, 85.05112877980659d};
+    private static final double[] WORLD_BOUNDS = {
+        -180D, -85.05112877980659D, 180D, 85.05112877980659D
+    };
     private static final String CRS84_URN = "urn:ogc:def:crs:OGC:1.3:CRS84";
     private static final String WGS84_URN = "urn:ogc:def:crs:EPSG::4326";
     private static final String MERCATOR_URN = "urn:ogc:def:crs:EPSG::3857";
@@ -46,8 +47,11 @@ public class WfsService {
     private final PublicationRecordService recordService;
     private final ObjectMapper objectMapper;
 
-    public WfsService(PublicationCatalog catalog, GeoPackageStore store,
-            PublicationRecordService recordService, ObjectMapper objectMapper) {
+    public WfsService(
+            PublicationCatalog catalog,
+            GeoPackageStore store,
+            PublicationRecordService recordService,
+            ObjectMapper objectMapper) {
         this.catalog = catalog;
         this.store = store;
         this.recordService = recordService;
@@ -61,20 +65,22 @@ public class WfsService {
         String operation = required(parameters.get("request"), "REQUEST");
         return switch (operation.toUpperCase(Locale.ROOT)) {
             case "GETCAPABILITIES" -> document(capabilitiesXml());
-            case "DESCRIBEFEATURETYPE" -> document(WfsXmlWriter.describeFeatureType(
-                    layersOf(types(parameters, "TYPENAMES"))));
+            case "DESCRIBEFEATURETYPE" ->
+                    document(
+                            WfsXmlWriter.describeFeatureType(
+                                    layersOf(types(parameters, "TYPENAMES"))));
             case "GETFEATURE", "GETPROPERTYVALUE" -> getFeature(parameters);
             case "LISTSTOREDQUERIES", "DESCRIBESTOREDQUERIES" ->
                     document(WfsXmlWriter.emptyStoredQueries(operation));
-            default -> throw new WmtsService.OgcException("OperationNotSupported", "REQUEST",
-                    "WFS 仅支持只读操作: " + operation);
+            default ->
+                    throw new WmtsService.OgcException(
+                            "OperationNotSupported", "REQUEST", "WFS 仅支持只读操作: " + operation);
         };
     }
 
     /** 生成 GetCapabilities 文档。 */
     public String capabilitiesXml() {
-        return WfsXmlWriter.capabilities(
-                recordService.buildPublicUrl("/gis/wfs"), List.of());
+        return WfsXmlWriter.capabilities(recordService.buildPublicUrl("/gis/wfs"), List.of());
     }
 
     /** 生成 OWS ExceptionReport 文档。 */
@@ -85,16 +91,15 @@ public class WfsService {
 
     /** 按范围、类型和条数输出 GeoJSON FeatureCollection。 */
     private WfsReply getFeature(Map<String, String> parameters) {
-        List<PublicationLayer.VectorLayer> layers =
-                layersOf(types(parameters, "TYPENAMES"));
+        List<PublicationLayer.VectorLayer> layers = layersOf(types(parameters, "TYPENAMES"));
         String outputFormat = requireOutputFormat(parameters.get("outputformat"));
         Crs crs = parseCrs(parameters.get("srsname"));
         double[] bbox = parseBbox(parameters.get("bbox"));
         int count = parseCount(parameters.get("count"));
         int startIndex = parseStartIndex(parameters.get("startindex"));
         if (startIndex + count > MAX_FEATURES) {
-            throw new WmtsService.OgcException("InvalidParameterValue", "COUNT",
-                    "COUNT 与 STARTINDEX 之和不能超过 " + MAX_FEATURES);
+            throw new WmtsService.OgcException(
+                    "InvalidParameterValue", "COUNT", "COUNT 与 STARTINDEX 之和不能超过 " + MAX_FEATURES);
         }
         ObjectNode root = objectMapper.createObjectNode();
         root.put("type", "FeatureCollection");
@@ -113,18 +118,21 @@ public class WfsService {
         root.put("totalFeatures", features.size());
         root.put("numberReturned", features.size());
         root.put("timeStamp", java.time.Instant.now().toString());
-        return new WfsReply(root.toString().getBytes(StandardCharsets.UTF_8),
-                outputFormat + ";charset=UTF-8");
+        return new WfsReply(
+                root.toString().getBytes(StandardCharsets.UTF_8), outputFormat + ";charset=UTF-8");
     }
 
-    private void appendFeatures(ArrayNode output,
-            PublicationLayer.VectorLayer layer, double[] bbox,
-            Crs crs, int startIndex, int count) {
+    private void appendFeatures(
+            ArrayNode output,
+            PublicationLayer.VectorLayer layer,
+            double[] bbox,
+            Crs crs,
+            int startIndex,
+            int count) {
         Map<Long, String> layerNames = new LinkedHashMap<>();
         for (JsonNode frozen : layer.layers()) {
             long layerId = frozen.path("id").asLong();
-            layerNames.put(layerId,
-                    frozen.path("layerName").asText(Long.toString(layerId)));
+            layerNames.put(layerId, frozen.path("layerName").asText(Long.toString(layerId)));
         }
         int skipped = 0;
         for (JsonNode feature : query(layer, bbox, startIndex + count)) {
@@ -150,23 +158,25 @@ public class WfsService {
     }
 
     /** 使用同一个冻结 GPKG 窗口查询，多个文件组的图层一次读取。 */
-    private JsonNode query(PublicationLayer.VectorLayer layer,
-            double[] wgs84Bounds, int limit) {
+    private JsonNode query(PublicationLayer.VectorLayer layer, double[] wgs84Bounds, int limit) {
         List<Long> layerIds = new ArrayList<>();
         for (JsonNode frozen : layer.layers()) {
             layerIds.add(frozen.path("id").asLong());
         }
         try {
-            return store.queryWindow(layer.resource().getStorageKey(), layerIds,
-                    wgs84Bounds, MAX_FEATURE_BYTES, limit);
+            return store.queryWindow(
+                    layer.resource().getStorageKey(),
+                    layerIds,
+                    wgs84Bounds,
+                    MAX_FEATURE_BYTES,
+                    limit);
         } catch (IOException | RuntimeException ex) {
-            throw new WmtsService.OgcException("NoApplicableCode", null,
-                    "读取矢量发布版本失败: " + ex.getMessage());
+            throw new WmtsService.OgcException(
+                    "NoApplicableCode", null, "读取矢量发布版本失败: " + ex.getMessage());
         }
     }
 
-    private List<PublicationLayer.VectorLayer> layersOf(
-            List<String> typeNames) {
+    private List<PublicationLayer.VectorLayer> layersOf(List<String> typeNames) {
         if (typeNames.isEmpty()) {
             return List.of();
         }
@@ -174,8 +184,8 @@ public class WfsService {
         for (String typeName : typeNames) {
             PublicationLayer.VectorLayer layer = catalog.loadVector(typeName, null);
             if (layer == null) {
-                throw new WmtsService.OgcException("InvalidParameterValue", "TYPENAMES",
-                        "要素类型不存在或已停用: " + typeName);
+                throw new WmtsService.OgcException(
+                        "InvalidParameterValue", "TYPENAMES", "要素类型不存在或已停用: " + typeName);
             }
             layers.add(layer);
         }
@@ -205,32 +215,38 @@ public class WfsService {
         }
         String[] parts = value.split(",");
         if (parts.length != 4 && parts.length != 5) {
-            throw new WmtsService.OgcException("InvalidParameterValue", "BBOX",
-                    "BBOX 须为4个坐标值或4个坐标值加 CRS: " + value);
+            throw new WmtsService.OgcException(
+                    "InvalidParameterValue", "BBOX", "BBOX 须为4个坐标值或4个坐标值加 CRS: " + value);
         }
         double[] numbers = new double[4];
         for (int index = 0; index < 4; index++) {
             try {
                 numbers[index] = Double.parseDouble(parts[index].trim());
             } catch (NumberFormatException ex) {
-                throw new WmtsService.OgcException("InvalidParameterValue", "BBOX",
-                        "BBOX 包含非法数值: " + parts[index]);
+                throw new WmtsService.OgcException(
+                        "InvalidParameterValue", "BBOX", "BBOX 包含非法数值: " + parts[index]);
             }
         }
         Crs crs = parts.length == 5 ? parseCrs(parts[4].trim()) : Crs.CRS84;
-        double[] bounds = switch (crs) {
-            case CRS84 -> numbers;
-            case EPSG_4326 -> new double[]{numbers[1], numbers[0], numbers[3], numbers[2]};
-            case EPSG_3857 -> new double[]{inverseX(numbers[0]), inverseY(numbers[1]),
-                    inverseX(numbers[2]), inverseY(numbers[3])};
-        };
+        double[] bounds =
+                switch (crs) {
+                    case CRS84 -> numbers;
+                    case EPSG_4326 -> new double[] {numbers[1], numbers[0], numbers[3], numbers[2]};
+                    case EPSG_3857 ->
+                            new double[] {
+                                inverseX(numbers[0]),
+                                inverseY(numbers[1]),
+                                inverseX(numbers[2]),
+                                inverseY(numbers[3])
+                            };
+                };
         if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) {
-            throw new WmtsService.OgcException("InvalidParameterValue", "BBOX",
-                    "BBOX 范围无效");
+            throw new WmtsService.OgcException("InvalidParameterValue", "BBOX", "BBOX 范围无效");
         }
-        return new double[]{
-                Math.max(-180, bounds[0]), Math.max(-MAX_LAT, bounds[1]),
-                Math.min(180, bounds[2]), Math.min(MAX_LAT, bounds[3])};
+        return new double[] {
+            Math.max(-180, bounds[0]), Math.max(-MAX_LAT, bounds[1]),
+            Math.min(180, bounds[2]), Math.min(MAX_LAT, bounds[3])
+        };
     }
 
     private Crs parseCrs(String value) {
@@ -238,15 +254,15 @@ public class WfsService {
         if (CRS84_URN.equalsIgnoreCase(normalized) || "CRS:84".equalsIgnoreCase(normalized)) {
             return Crs.CRS84;
         }
-        if ("EPSG:4326".equalsIgnoreCase(normalized)
-                || WGS84_URN.equalsIgnoreCase(normalized)) {
+        if ("EPSG:4326".equalsIgnoreCase(normalized) || WGS84_URN.equalsIgnoreCase(normalized)) {
             return Crs.EPSG_4326;
         }
-        if ("EPSG:3857".equalsIgnoreCase(normalized)
-                || MERCATOR_URN.equalsIgnoreCase(normalized)) {
+        if ("EPSG:3857".equalsIgnoreCase(normalized) || MERCATOR_URN.equalsIgnoreCase(normalized)) {
             return Crs.EPSG_3857;
         }
-        throw new WmtsService.OgcException("InvalidParameterValue", "SRSNAME",
+        throw new WmtsService.OgcException(
+                "InvalidParameterValue",
+                "SRSNAME",
                 "SRSNAME 仅支持 CRS84、EPSG:4326 或 EPSG:3857: " + normalized);
     }
 
@@ -294,8 +310,7 @@ public class WfsService {
                     }
                 }
             }
-            default -> {
-            }
+            default -> {}
         }
     }
 
@@ -312,10 +327,12 @@ public class WfsService {
     }
 
     private String requireOutputFormat(String value) {
-        String normalized = value == null || value.isBlank()
-                ? GEOJSON : value.trim().toLowerCase(Locale.ROOT);
+        String normalized =
+                value == null || value.isBlank() ? GEOJSON : value.trim().toLowerCase(Locale.ROOT);
         if (!List.of(GEOJSON, JSON, TEXT_JSON).contains(normalized)) {
-            throw new WmtsService.OgcException("InvalidParameterValue", "OUTPUTFORMAT",
+            throw new WmtsService.OgcException(
+                    "InvalidParameterValue",
+                    "OUTPUTFORMAT",
                     "OUTPUTFORMAT 仅支持 application/geo+json、application/json 或 text/json");
         }
         return normalized;
@@ -327,8 +344,8 @@ public class WfsService {
         }
         int count = parseInteger(value, "COUNT");
         if (count < 1) {
-            throw new WmtsService.OgcException("InvalidParameterValue", "COUNT",
-                    "COUNT 必须为正整数: " + value);
+            throw new WmtsService.OgcException(
+                    "InvalidParameterValue", "COUNT", "COUNT 必须为正整数: " + value);
         }
         return Math.min(count, MAX_FEATURES);
     }
@@ -339,7 +356,9 @@ public class WfsService {
         }
         int index = parseInteger(value, "STARTINDEX");
         if (index < 0 || index >= MAX_FEATURES) {
-            throw new WmtsService.OgcException("InvalidParameterValue", "STARTINDEX",
+            throw new WmtsService.OgcException(
+                    "InvalidParameterValue",
+                    "STARTINDEX",
                     "STARTINDEX 必须在 0 到 " + (MAX_FEATURES - 1) + " 之间: " + value);
         }
         return index;
@@ -349,29 +368,30 @@ public class WfsService {
         try {
             return Integer.parseInt(value.trim());
         } catch (NumberFormatException ex) {
-            throw new WmtsService.OgcException("InvalidParameterValue", locator,
-                    locator + " 必须为非负整数: " + value);
+            throw new WmtsService.OgcException(
+                    "InvalidParameterValue", locator, locator + " 必须为非负整数: " + value);
         }
     }
 
     private void requireService(Map<String, String> parameters) {
         String service = parameters.get("service");
-        if (service != null && !service.isBlank()
+        if (service != null
+                && !service.isBlank()
                 && !SERVICE_TYPE.equalsIgnoreCase(service.trim())) {
-            throw new WmtsService.OgcException("InvalidParameterValue", "SERVICE",
-                    "SERVICE 仅支持 WFS");
+            throw new WmtsService.OgcException(
+                    "InvalidParameterValue", "SERVICE", "SERVICE 仅支持 WFS");
         }
         String version = parameters.get("version");
         if (version != null && !version.isBlank() && !VERSION.equals(version.trim())) {
-            throw new WmtsService.OgcException("InvalidParameterValue", "VERSION",
-                    "VERSION 仅支持 2.0.0");
+            throw new WmtsService.OgcException(
+                    "InvalidParameterValue", "VERSION", "VERSION 仅支持 2.0.0");
         }
     }
 
     private String required(String value, String locator) {
         if (value == null || value.isBlank()) {
-            throw new WmtsService.OgcException("MissingParameterValue", locator,
-                    "缺少 " + locator + " 参数");
+            throw new WmtsService.OgcException(
+                    "MissingParameterValue", locator, "缺少 " + locator + " 参数");
         }
         return value.trim();
     }
@@ -379,32 +399,32 @@ public class WfsService {
     private Map<String, String> lowerCaseKeys(Map<String, String> requestParameters) {
         Map<String, String> parameters = new LinkedHashMap<>();
         if (requestParameters != null) {
-            requestParameters.forEach((key, value) -> {
-                if (key != null && value != null) {
-                    parameters.put(key.toLowerCase(Locale.ROOT), value);
-                }
-            });
+            requestParameters.forEach(
+                    (key, value) -> {
+                        if (key != null && value != null) {
+                            parameters.put(key.toLowerCase(Locale.ROOT), value);
+                        }
+                    });
         }
         return parameters;
     }
 
     private WfsReply document(String xml) {
-        return new WfsReply(xml.getBytes(StandardCharsets.UTF_8),
-                "application/xml;charset=UTF-8");
+        return new WfsReply(xml.getBytes(StandardCharsets.UTF_8), "application/xml;charset=UTF-8");
     }
 
     private static double projectX(double longitude) {
-        return longitude * MERCATOR_R / 180d;
+        return longitude * MERCATOR_R / 180D;
     }
 
     private static double projectY(double latitude) {
         double clamped = Math.max(-MAX_LAT, Math.min(MAX_LAT, latitude));
         double radians = Math.toRadians(clamped);
-        return Math.log(Math.tan(Math.PI / 4d + radians / 2d)) * MERCATOR_R / Math.PI;
+        return Math.log(Math.tan(Math.PI / 4D + radians / 2D)) * MERCATOR_R / Math.PI;
     }
 
     private static double inverseX(double x) {
-        return x * 180d / MERCATOR_R;
+        return x * 180D / MERCATOR_R;
     }
 
     private static double inverseY(double y) {
@@ -429,6 +449,5 @@ public class WfsService {
     }
 
     /** WFS 响应：能力文档、XSD 与 GeoJSON 统一以字节返回。 */
-    public record WfsReply(byte[] body, String mediaType) {
-    }
+    public record WfsReply(byte[] body, String mediaType) {}
 }

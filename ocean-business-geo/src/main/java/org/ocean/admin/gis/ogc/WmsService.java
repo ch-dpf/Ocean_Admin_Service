@@ -30,8 +30,8 @@ import java.util.Map;
 public class WmsService {
 
     static final String BASEMAP_LAYER = "world_2000m";
-    private static final Path BASEMAP_FILE = Path.of("deploy", "resources", "basemap",
-            "world.200408.3x21600x10800_geo.tif");
+    private static final Path BASEMAP_FILE =
+            Path.of("deploy", "resources", "basemap", "world.200408.3x21600x10800_geo.tif");
 
     private static final String SERVICE_TYPE = "WMS";
     private static final String VERSION = "1.3.0";
@@ -50,7 +50,8 @@ public class WmsService {
     private final WmsPixelSampler pixelSampler;
     private final WmsInfoWriter infoWriter;
 
-    public WmsService(PublicationCatalog catalog,
+    public WmsService(
+            PublicationCatalog catalog,
             PublicationRecordService recordService,
             WmsSourceResolver sourceResolver,
             WmsRasterRenderer rasterRenderer,
@@ -75,8 +76,9 @@ public class WmsService {
             case "GETCAPABILITIES" -> document(capabilitiesXml());
             case "GETMAP" -> renderMap(parseMapRequest(parameters));
             case "GETFEATUREINFO" -> queryInfo(parseInfoRequest(parameters));
-            default -> throw new OgcException("OperationNotSupported", "REQUEST",
-                    "不支持的操作: " + operation);
+            default ->
+                    throw new OgcException(
+                            "OperationNotSupported", "REQUEST", "不支持的操作: " + operation);
         };
     }
 
@@ -84,7 +86,8 @@ public class WmsService {
     public String capabilitiesXml() {
         return WmsXmlWriter.capabilities(
                 recordService.buildPublicUrl("/gis/wms"),
-                catalog.listRaster(OgcProtocol.WMS), catalog.listVector(OgcProtocol.WMS));
+                catalog.listRaster(OgcProtocol.WMS),
+                catalog.listVector(OgcProtocol.WMS));
     }
 
     /** 生成 WMS 异常报告文档。 */
@@ -98,15 +101,16 @@ public class WmsService {
         List<String> layers = splitList(required(parameters.get("layers"), "LAYERS"));
         List<String> styles = splitList(parameters.get("styles"));
         String crs = requireCrs(parameters);
-        double[] bbox = parseBbox(required(parameters.get("bbox"), "BBOX"), crs, version(parameters));
+        double[] bbox =
+                parseBbox(required(parameters.get("bbox"), "BBOX"), crs, version(parameters));
         int width = parseInt(required(parameters.get("width"), "WIDTH"), "WIDTH");
         int height = parseInt(required(parameters.get("height"), "HEIGHT"), "HEIGHT");
         String format = requireFormat(parameters.get("format"));
         boolean transparent = "TRUE".equalsIgnoreCase(trimToNull(parameters.get("transparent")));
         Color bgcolor = parseColor(parameters.get("bgcolor"));
         try {
-            return new WmsMapRequest(layers, styles, crs, bbox, width, height,
-                    format, transparent, bgcolor);
+            return new WmsMapRequest(
+                    layers, styles, crs, bbox, width, height, format, transparent, bgcolor);
         } catch (IllegalArgumentException ex) {
             throw new OgcException("InvalidParameterValue", null, ex.getMessage());
         }
@@ -119,23 +123,30 @@ public class WmsService {
      * {@code INFO_FORMAT} 缺省为 {@code text/plain}。</p>
      */
     private InfoRequest parseInfoRequest(Map<String, String> parameters) {
-        List<String> queryLayers = splitList(
-                required(parameters.get("query_layers"), "QUERY_LAYERS"));
+        List<String> queryLayers =
+                splitList(required(parameters.get("query_layers"), "QUERY_LAYERS"));
         String crs = requireCrs(parameters);
-        double[] bbox = parseBbox(required(parameters.get("bbox"), "BBOX"), crs, version(parameters));
+        double[] bbox =
+                parseBbox(required(parameters.get("bbox"), "BBOX"), crs, version(parameters));
         int width = parseInt(required(parameters.get("width"), "WIDTH"), "WIDTH");
         int height = parseInt(required(parameters.get("height"), "HEIGHT"), "HEIGHT");
         boolean legacy = LEGACY_VERSION.equals(version(parameters));
-        int column = parseIndex(required(parameters.get(legacy ? "x" : "i"),
-                legacy ? "X" : "I"), legacy ? "X" : "I", width - 1);
-        int row = parseIndex(required(parameters.get(legacy ? "y" : "j"),
-                legacy ? "Y" : "J"), legacy ? "Y" : "J", height - 1);
+        int column =
+                parseIndex(
+                        required(parameters.get(legacy ? "x" : "i"), legacy ? "X" : "I"),
+                        legacy ? "X" : "I",
+                        width - 1);
+        int row =
+                parseIndex(
+                        required(parameters.get(legacy ? "y" : "j"), legacy ? "Y" : "J"),
+                        legacy ? "Y" : "J",
+                        height - 1);
         int buffer = parseBuffer(parameters.get("buffer"));
         String infoFormat = requireInfoFormat(parameters.get("info_format"));
         // FEATURE_COUNT 由 GeoServer 用于限制返回要素数量；栅格每个查询点固定返回一条，读取后忽略
         parseFeatureCount(parameters.get("feature_count"));
-        return new InfoRequest(queryLayers, crs, bbox, width, height,
-                column, row, buffer, infoFormat);
+        return new InfoRequest(
+                queryLayers, crs, bbox, width, height, column, row, buffer, infoFormat);
     }
 
     /**
@@ -162,24 +173,31 @@ public class WmsService {
                 // WFS 提供矢量要素属性查询；WMS 的矢量图层不做像元采样
                 continue;
             }
-            PublicationLayer.RasterLayer published = requirePublishedLayer(
-                    layerCode, "QUERY_LAYERS");
+            PublicationLayer.RasterLayer published =
+                    requirePublishedLayer(layerCode, "QUERY_LAYERS");
             LayerSources layer = resolveSources(layerCode, "QUERY_LAYERS");
-            WmsPixelSampler.BandSample sample = layer.sources().isEmpty() ? null
-                    : pixelSampler.sample(layer.sources(), queryCrs, worldX, worldY, request.buffer());
+            WmsPixelSampler.BandSample sample =
+                    layer.sources().isEmpty()
+                            ? null
+                            : pixelSampler.sample(
+                                    layer.sources(), queryCrs, worldX, worldY, request.buffer());
             if (sample != null) {
                 features.add(toFeatureInfo(published.serviceCode(), sample));
             }
         }
         String mediaType = INFO_JSON.equals(request.infoFormat()) ? INFO_JSON : INFO_TEXT;
-        String body = INFO_JSON.equals(mediaType)
-                ? infoWriter.geojson(features) : infoWriter.text(features);
+        String body =
+                INFO_JSON.equals(mediaType)
+                        ? infoWriter.geojson(features)
+                        : infoWriter.text(features);
         // 响应头声明字符集，避免中文属性在客户端按 ISO-8859-1 解码
-        return new WmsReply(body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+        return new WmsReply(
+                body.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 mediaType + ";charset=UTF-8");
     }
 
-    private WmsInfoWriter.FeatureInfo toFeatureInfo(String typeName, WmsPixelSampler.BandSample sample) {
+    private WmsInfoWriter.FeatureInfo toFeatureInfo(
+            String typeName, WmsPixelSampler.BandSample sample) {
         Map<String, Object> properties = new LinkedHashMap<>();
         for (int band = 0; band < sample.bandNames().length; band++) {
             properties.put(sample.bandNames()[band], sample.values()[band]);
@@ -191,8 +209,9 @@ public class WmsService {
     private WmsReply renderMap(WmsMapRequest request) {
         BufferedImage merged = null;
         try {
-            merged = new BufferedImage(request.width(), request.height(),
-                    BufferedImage.TYPE_INT_ARGB);
+            merged =
+                    new BufferedImage(
+                            request.width(), request.height(), BufferedImage.TYPE_INT_ARGB);
             java.awt.Graphics2D graphics = merged.createGraphics();
             try {
                 if (!request.transparent()) {
@@ -217,22 +236,29 @@ public class WmsService {
                             log.warn("[OGC][WMS] 图层 {} 没有可用的源数据，已跳过", layerCode);
                             continue;
                         }
-                        BufferedImage layerImage = rasterRenderer.render(
-                                sources.sources(), boundsOf(raster, request), request);
+                        BufferedImage layerImage =
+                                rasterRenderer.render(
+                                        sources.sources(), boundsOf(raster, request), request);
                         graphics.drawImage(layerImage, 0, 0, null);
                         layerImage.flush();
                         continue;
                     }
                     String style = styleAt(request.styles(), index, layerCode);
-                    PublicationLayer.VectorLayer vector =
-                            catalog.loadVector(layerCode, style);
+                    PublicationLayer.VectorLayer vector = catalog.loadVector(layerCode, style);
                     if (vector == null) {
-                        throw new OgcException("LayerNotDefined", "LAYERS",
-                                "图层不存在或已停用: " + layerCode);
+                        throw new OgcException(
+                                "LayerNotDefined", "LAYERS", "图层不存在或已停用: " + layerCode);
                     }
-                    vectorRenderer.draw(graphics, new VectorMapRenderer.RenderWindow(
-                            request.bbox(), requireVectorCrs(request.crs()),
-                            request.width(), request.height(), zoomOf(request)), vector, style);
+                    vectorRenderer.draw(
+                            graphics,
+                            new VectorMapRenderer.RenderWindow(
+                                    request.bbox(),
+                                    requireVectorCrs(request.crs()),
+                                    request.width(),
+                                    request.height(),
+                                    zoomOf(request)),
+                            vector,
+                            style);
                 }
             } finally {
                 graphics.dispose();
@@ -269,17 +295,15 @@ public class WmsService {
     }
 
     /** 把已发布影像图层的 WGS84 范围变换到请求坐标系，供源 GeoTIFF 窗口读取。 */
-    private ReferencedEnvelope boundsOf(PublicationLayer.RasterLayer layer,
-            WmsMapRequest request) {
+    private ReferencedEnvelope boundsOf(PublicationLayer.RasterLayer layer, WmsMapRequest request) {
         try {
             CoordinateReferenceSystem targetCrs = decodeCrs(request.crs());
             double[] b = layer.wgs84Bounds();
-            ReferencedEnvelope wgs84 = new ReferencedEnvelope(
-                    b[0], b[2], b[1], b[3], CRS.decode(WGS84, true));
+            ReferencedEnvelope wgs84 =
+                    new ReferencedEnvelope(b[0], b[2], b[1], b[3], CRS.decode(WGS84, true));
             return wgs84.transform(targetCrs, true);
         } catch (Exception ex) {
-            throw new OgcException("InvalidCRS", "CRS",
-                    "无法转换图层坐标系: " + request.crs());
+            throw new OgcException("InvalidCRS", "CRS", "无法转换图层坐标系: " + request.crs());
         }
     }
 
@@ -297,8 +321,8 @@ public class WmsService {
         }
         PublicationLayer.VectorLayer layer = catalog.loadVector(layerCode, style);
         if (layer == null) {
-            throw new OgcException("StyleNotDefined", "STYLES",
-                    "图层 " + layerCode + " 不支持样式: " + style);
+            throw new OgcException(
+                    "StyleNotDefined", "STYLES", "图层 " + layerCode + " 不支持样式: " + style);
         }
         return style;
     }
@@ -311,28 +335,28 @@ public class WmsService {
         if ("EPSG:3857".equalsIgnoreCase(crs) || "EPSG:4326".equalsIgnoreCase(crs)) {
             return crs;
         }
-        throw new OgcException("InvalidCRS", "CRS",
-                "矢量图层仅支持 EPSG:3857、EPSG:4326 或 CRS:84: " + crs);
+        throw new OgcException("InvalidCRS", "CRS", "矢量图层仅支持 EPSG:3857、EPSG:4326 或 CRS:84: " + crs);
     }
 
     /** 按请求范围在 3857 下换算标准 Web 层级，用于矢量样式规则与 zoomStops。 */
     private double zoomOf(WmsMapRequest request) {
         double span = request.bbox()[2] - request.bbox()[0];
         if (!"EPSG:3857".equalsIgnoreCase(request.crs())) {
-            span *= 20037508.342789244 / 180d;
+            span *= 20037508.342789244 / 180D;
         }
-        return Math.max(0, Math.min(TileMatrixSetDefinition.MAX_ZOOM,
-                Math.log(2 * 20037508.342789244 / (span / request.width() * 256))
-                        / Math.log(2)));
+        return Math.max(
+                0,
+                Math.min(
+                        TileMatrixSetDefinition.MAX_ZOOM,
+                        Math.log(2 * 20037508.342789244 / (span / request.width() * 256))
+                                / Math.log(2)));
     }
 
     /** 校验图层已发布且元数据可读，返回对外元数据。 */
-    private PublicationLayer.RasterLayer requirePublishedLayer(
-            String layerCode, String locator) {
+    private PublicationLayer.RasterLayer requirePublishedLayer(String layerCode, String locator) {
         PublicationLayer.RasterLayer published = catalog.loadRaster(layerCode, OgcProtocol.WMS);
         if (published == null) {
-            throw new OgcException("LayerNotDefined", locator,
-                    "图层不存在或已停用: " + layerCode);
+            throw new OgcException("LayerNotDefined", locator, "图层不存在或已停用: " + layerCode);
         }
         return published;
     }
@@ -342,13 +366,11 @@ public class WmsService {
         try {
             var tileSet = catalog.publishedTileSet(layerCode, OgcProtocol.WMS);
             if (tileSet == null) {
-                throw new OgcException("LayerNotDefined", locator,
-                        "图层不存在或已停用: " + layerCode);
+                throw new OgcException("LayerNotDefined", locator, "图层不存在或已停用: " + layerCode);
             }
             return new LayerSources(sourceResolver.resolveSources(tileSet));
         } catch (RuntimeException ex) {
-            throw new OgcException("LayerNotDefined", locator,
-                    "图层不存在或已停用: " + layerCode);
+            throw new OgcException("LayerNotDefined", locator, "图层不存在或已停用: " + layerCode);
         }
     }
 
@@ -362,19 +384,24 @@ public class WmsService {
 
     /** 输出编码：仅支持 PNG 与 JPEG，与 GeoServer 默认能力一致。 */
     private WmsReply imageReply(BufferedImage image, String format) {
-        String extension = switch (format.toLowerCase(Locale.ROOT)) {
-            case "image/png", "png" -> "png";
-            case "image/jpeg", "image/jpg", "jpeg", "jpg" -> "jpg";
-            default -> throw new OgcException("InvalidFormat", "FORMAT",
-                    "FORMAT 仅支持 image/png 或 image/jpeg: " + format);
-        };
+        String extension =
+                switch (format.toLowerCase(Locale.ROOT)) {
+                    case "image/png", "png" -> "png";
+                    case "image/jpeg", "image/jpg", "jpeg", "jpg" -> "jpg";
+                    default ->
+                            throw new OgcException(
+                                    "InvalidFormat",
+                                    "FORMAT",
+                                    "FORMAT 仅支持 image/png 或 image/jpeg: " + format);
+                };
         try {
             java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
             BufferedImage encoded = image;
             // JPEG 不支持透明通道，转成 RGB 并铺白底
             if ("jpg".equals(extension) && image.getType() != BufferedImage.TYPE_INT_RGB) {
-                encoded = new BufferedImage(image.getWidth(), image.getHeight(),
-                        BufferedImage.TYPE_INT_RGB);
+                encoded =
+                        new BufferedImage(
+                                image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
                 java.awt.Graphics2D graphics = encoded.createGraphics();
                 try {
                     graphics.setColor(Color.WHITE);
@@ -385,14 +412,13 @@ public class WmsService {
                 }
             }
             if (!javax.imageio.ImageIO.write(encoded, extension, buffer)) {
-                throw new OgcException("NoApplicableCode", null,
-                        "当前 JVM 没有可用的影像编码器: " + extension);
+                throw new OgcException("NoApplicableCode", null, "当前 JVM 没有可用的影像编码器: " + extension);
             }
             if (encoded != image) {
                 encoded.flush();
             }
-            return new WmsReply(buffer.toByteArray(), "jpg".equals(extension)
-                    ? "image/jpeg" : "image/png");
+            return new WmsReply(
+                    buffer.toByteArray(), "jpg".equals(extension) ? "image/jpeg" : "image/png");
         } catch (java.io.IOException ex) {
             throw new OgcException("NoApplicableCode", null, "编码地图图片失败");
         }
@@ -400,16 +426,17 @@ public class WmsService {
 
     private void requireService(Map<String, String> parameters) {
         String service = parameters.get("service");
-        if (service != null && !service.isBlank()
+        if (service != null
+                && !service.isBlank()
                 && !SERVICE_TYPE.equalsIgnoreCase(service.trim())) {
             throw new OgcException("InvalidParameterValue", "SERVICE", "SERVICE 仅支持 WMS");
         }
         String version = parameters.get("version");
-        if (version != null && !version.isBlank()
+        if (version != null
+                && !version.isBlank()
                 && !VERSION.equals(version.trim())
                 && !LEGACY_VERSION.equals(version.trim())) {
-            throw new OgcException("InvalidParameterValue", "VERSION",
-                    "VERSION 仅支持 1.3.0 或 1.1.1");
+            throw new OgcException("InvalidParameterValue", "VERSION", "VERSION 仅支持 1.3.0 或 1.1.1");
         }
     }
 
@@ -445,22 +472,20 @@ public class WmsService {
     private double[] parseBbox(String value, String crs, String version) {
         String[] parts = value.split(",");
         if (parts.length != 4) {
-            throw new OgcException("InvalidParameterValue", "BBOX",
-                    "BBOX 必须包含4个逗号分隔的数值: " + value);
+            throw new OgcException("InvalidParameterValue", "BBOX", "BBOX 必须包含4个逗号分隔的数值: " + value);
         }
         double[] numbers = new double[4];
         for (int i = 0; i < 4; i++) {
             try {
                 numbers[i] = Double.parseDouble(parts[i].trim());
             } catch (NumberFormatException ex) {
-                throw new OgcException("InvalidParameterValue", "BBOX",
-                        "BBOX 包含非法数值: " + parts[i]);
+                throw new OgcException("InvalidParameterValue", "BBOX", "BBOX 包含非法数值: " + parts[i]);
             }
         }
         boolean latLonAxis = VERSION.equals(version) && "EPSG:4326".equalsIgnoreCase(crs.trim());
         if (latLonAxis) {
             // 纬度在前：minLat,minLon,maxLat,maxLon
-            return new double[]{numbers[1], numbers[0], numbers[3], numbers[2]};
+            return new double[] {numbers[1], numbers[0], numbers[3], numbers[2]};
         }
         return numbers;
     }
@@ -470,10 +495,10 @@ public class WmsService {
             throw new OgcException("MissingParameterValue", "FORMAT", "缺少 FORMAT 参数");
         }
         String normalized = format.trim().toLowerCase(Locale.ROOT);
-        if (!List.of("image/png", "image/jpeg", "image/jpg",
-                "png", "jpeg", "jpg").contains(normalized)) {
-            throw new OgcException("InvalidFormat", "FORMAT",
-                    "FORMAT 仅支持 image/png 或 image/jpeg: " + format);
+        if (!List.of("image/png", "image/jpeg", "image/jpg", "png", "jpeg", "jpg")
+                .contains(normalized)) {
+            throw new OgcException(
+                    "InvalidFormat", "FORMAT", "FORMAT 仅支持 image/png 或 image/jpeg: " + format);
         }
         return normalized;
     }
@@ -483,8 +508,7 @@ public class WmsService {
         if (hex == null) {
             return Color.WHITE;
         }
-        String normalized = hex.startsWith("0x") || hex.startsWith("0X")
-                ? hex.substring(2) : hex;
+        String normalized = hex.startsWith("0x") || hex.startsWith("0X") ? hex.substring(2) : hex;
         if (!normalized.matches("[0-9A-Fa-f]{6}")) {
             return Color.WHITE;
         }
@@ -510,11 +534,12 @@ public class WmsService {
     private Map<String, String> lowerCaseKeys(Map<String, String> requestParameters) {
         Map<String, String> parameters = new HashMap<>();
         if (requestParameters != null) {
-            requestParameters.forEach((key, value) -> {
-                if (key != null && value != null) {
-                    parameters.put(key.toLowerCase(Locale.ROOT), value);
-                }
-            });
+            requestParameters.forEach(
+                    (key, value) -> {
+                        if (key != null && value != null) {
+                            parameters.put(key.toLowerCase(Locale.ROOT), value);
+                        }
+                    });
         }
         return parameters;
     }
@@ -523,13 +548,14 @@ public class WmsService {
         try {
             int parsed = Integer.parseInt(value.trim());
             if (parsed < WmsMapRequest.MIN_DIMENSION || parsed > WmsMapRequest.MAX_DIMENSION) {
-                throw new OgcException("InvalidParameterValue", locator,
+                throw new OgcException(
+                        "InvalidParameterValue",
+                        locator,
                         locator + " 必须在 1 到 " + WmsMapRequest.MAX_DIMENSION + " 之间: " + value);
             }
             return parsed;
         } catch (NumberFormatException ex) {
-            throw new OgcException("InvalidParameterValue", locator,
-                    locator + " 必须为整数: " + value);
+            throw new OgcException("InvalidParameterValue", locator, locator + " 必须为整数: " + value);
         }
     }
 
@@ -539,11 +565,12 @@ public class WmsService {
         try {
             parsed = Integer.parseInt(value.trim());
         } catch (NumberFormatException ex) {
-            throw new OgcException("InvalidParameterValue", locator,
-                    locator + " 必须为整数: " + value);
+            throw new OgcException("InvalidParameterValue", locator, locator + " 必须为整数: " + value);
         }
         if (parsed < 0 || parsed > maximum) {
-            throw new OgcException("InvalidParameterValue", locator,
+            throw new OgcException(
+                    "InvalidParameterValue",
+                    locator,
                     locator + " 必须在 0 到 " + maximum + " 之间: " + value);
         }
         return parsed;
@@ -557,13 +584,14 @@ public class WmsService {
         try {
             int parsed = Integer.parseInt(normalized);
             if (parsed < 0 || parsed > MAX_BUFFER) {
-                throw new OgcException("InvalidParameterValue", "BUFFER",
+                throw new OgcException(
+                        "InvalidParameterValue",
+                        "BUFFER",
                         "BUFFER 必须在 0 到 " + MAX_BUFFER + " 之间: " + value);
             }
             return parsed;
         } catch (NumberFormatException ex) {
-            throw new OgcException("InvalidParameterValue", "BUFFER",
-                    "BUFFER 必须为整数: " + value);
+            throw new OgcException("InvalidParameterValue", "BUFFER", "BUFFER 必须为整数: " + value);
         }
     }
 
@@ -577,7 +605,9 @@ public class WmsService {
         if (INFO_TEXT.equals(lower) || INFO_JSON.equals(lower)) {
             return lower;
         }
-        throw new OgcException("InvalidFormat", "INFO_FORMAT",
+        throw new OgcException(
+                "InvalidFormat",
+                "INFO_FORMAT",
                 "INFO_FORMAT 仅支持 text/plain 或 application/json: " + value);
     }
 
@@ -592,8 +622,8 @@ public class WmsService {
                 throw new NumberFormatException("not positive");
             }
         } catch (NumberFormatException ex) {
-            throw new OgcException("InvalidParameterValue", "FEATURE_COUNT",
-                    "FEATURE_COUNT 必须为正整数: " + value);
+            throw new OgcException(
+                    "InvalidParameterValue", "FEATURE_COUNT", "FEATURE_COUNT 必须为正整数: " + value);
         }
     }
 
@@ -609,13 +639,13 @@ public class WmsService {
     }
 
     private WmsReply document(String xml) {
-        return new WmsReply(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+        return new WmsReply(
+                xml.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 "application/xml;charset=UTF-8");
     }
 
     /** 单个图层的源 GeoTIFF；全部不可用时为空列表。 */
-    private record LayerSources(List<Path> sources) {
-    }
+    private record LayerSources(List<Path> sources) {}
 
     /**
      * 结构化的 GetFeatureInfo 请求参数。
@@ -639,12 +669,10 @@ public class WmsService {
             int column,
             int row,
             int buffer,
-            String infoFormat) {
-    }
+            String infoFormat) {}
 
     /** WMS 响应内容：能力文档、异常报告、出图结果与要素信息统一以字节与媒体类型返回。 */
-    public record WmsReply(byte[] body, String mediaType) {
-    }
+    public record WmsReply(byte[] body, String mediaType) {}
 
     /** WMS 请求参数或渲染失败，由控制层转换为 ServiceExceptionReport。 */
     public static class OgcException extends RuntimeException {

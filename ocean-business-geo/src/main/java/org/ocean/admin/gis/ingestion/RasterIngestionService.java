@@ -20,15 +20,25 @@ public class RasterIngestionService {
     private final GdalDatasetReader datasetReader;
     private final RasterSpatialMetadataExtractor rasterExtractor;
 
-    public void readMetadata(GisFileGroup group, List<GisFileMeta> members, boolean terrain,
-                             Runnable heartbeat, Consumer<ProgressStage> progress, MetadataOutput output) throws Exception {
-        try (var context = datasetReader.prepareRasterMetadata(group, members, heartbeat, progress)) {
-            progress.accept(ProgressStage.determinate("METADATA_READING", "读取文件组空间信息", 0, 1, ProgressUnit.OPERATION));
+    public void readMetadata(
+            GisFileGroup group,
+            List<GisFileMeta> members,
+            boolean terrain,
+            Runnable heartbeat,
+            Consumer<ProgressStage> progress,
+            MetadataOutput output)
+            throws Exception {
+        try (var context =
+                datasetReader.prepareRasterMetadata(group, members, heartbeat, progress)) {
+            progress.accept(
+                    ProgressStage.determinate(
+                            "METADATA_READING", "读取文件组空间信息", 0, 1, ProgressUnit.OPERATION));
             for (var source : context.rasterMetadata()) {
                 heartbeat.run();
                 var item = output.add(source.key(), source.name());
                 rasterExtractor.extract(source.metadata(), item, terrain);
-                output.preserveSource(item, source.sourceCrs(), source.sourceExtent(), source.metadata());
+                output.preserveSource(
+                        item, source.sourceCrs(), source.sourceExtent(), source.metadata());
             }
             context.verifySources();
         }

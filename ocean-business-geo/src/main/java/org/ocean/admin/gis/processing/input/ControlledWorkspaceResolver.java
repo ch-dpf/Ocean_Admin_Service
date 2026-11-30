@@ -20,16 +20,20 @@ public class ControlledWorkspaceResolver {
 
     public ControlledWorkspaceResolver(GisStorageProperties properties, GisStorageService uploads) {
         this.uploads = uploads;
-        this.roots = properties.getWorkspaces().entrySet().stream().collect(
-                java.util.stream.Collectors.toUnmodifiableMap(
-                        entry -> normalizeCode(entry.getKey()),
-                        entry -> uploads.workspaceRoot(entry.getValue())));
+        this.roots =
+                properties.getWorkspaces().entrySet().stream()
+                        .collect(
+                                java.util.stream.Collectors.toUnmodifiableMap(
+                                        entry -> normalizeCode(entry.getKey()),
+                                        entry -> uploads.workspaceRoot(entry.getValue())));
     }
 
     /** 返回接入所用的配置根路径；目录尚未创建时也可查询，不访问文件系统。 */
     public Path configuredRoot(String workspaceCode) {
         Path root = roots.get(normalizeCode(workspaceCode));
-        if (root == null) throw new IllegalArgumentException("未配置受控工作空间: " + workspaceCode);
+        if (root == null) {
+            throw new IllegalArgumentException("未配置受控工作空间: " + workspaceCode);
+        }
         return root;
     }
 
@@ -44,7 +48,9 @@ public class ControlledWorkspaceResolver {
         Path relative;
         try {
             String value = relativePath.replace('\\', '/');
-            if (value.startsWith("/") || value.contains(":") || value.chars().anyMatch(c -> c < 32)) {
+            if (value.startsWith("/")
+                    || value.contains(":")
+                    || value.chars().anyMatch(c -> c < 32)) {
                 throw new IllegalArgumentException("工作空间输入必须为相对路径");
             }
             relative = Path.of(value);
@@ -55,23 +61,34 @@ public class ControlledWorkspaceResolver {
             throw new IllegalArgumentException("工作空间输入禁止使用绝对路径");
         }
         for (Path segment : relative) {
-            if ("..".equals(segment.toString())) throw new IllegalArgumentException("工作空间路径禁止包含上级目录");
+            if ("..".equals(segment.toString())) {
+                throw new IllegalArgumentException("工作空间路径禁止包含上级目录");
+            }
         }
         try {
             Path root = realRoot(code);
             Path resolved = root.resolve(relative).normalize();
-            if (!resolved.startsWith(root)) throw new IllegalArgumentException("工作空间路径越界");
+            if (!resolved.startsWith(root)) {
+                throw new IllegalArgumentException("工作空间路径越界");
+            }
             Path current = root;
             for (Path segment : root.relativize(resolved)) {
                 current = current.resolve(segment);
-                BasicFileAttributes attributes = Files.readAttributes(current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                BasicFileAttributes attributes =
+                        Files.readAttributes(
+                                current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (attributes.isSymbolicLink() || attributes.isOther()) {
                     throw new IllegalArgumentException("工作空间路径禁止经过链接或特殊文件");
                 }
-                if (!current.toRealPath().startsWith(root)) throw new IllegalArgumentException("工作空间路径越界");
+                if (!current.toRealPath().startsWith(root)) {
+                    throw new IllegalArgumentException("工作空间路径越界");
+                }
             }
-            if ((!Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS))
-                    || !Files.isReadable(resolved)) throw new IllegalArgumentException("工作空间输入不存在或不可读");
+            if ((!Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)
+                            && !Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS))
+                    || !Files.isReadable(resolved)) {
+                throw new IllegalArgumentException("工作空间输入不存在或不可读");
+            }
             return resolved.toRealPath();
         } catch (IOException ex) {
             throw new IllegalArgumentException("工作空间输入不存在或不可读");
@@ -89,12 +106,15 @@ public class ControlledWorkspaceResolver {
 
     /** 所有已登记文件的读取共用来源判别；工作区文件必须仍与登记快照一致。 */
     public Path resolveFile(GisFileMeta file) {
-        if (!"RETAINED".equals(file.getRawRetention())) throw new IllegalArgumentException("原始文件已释放，请使用独立数据资源");
+        if (!"RETAINED".equals(file.getRawRetention())) {
+            throw new IllegalArgumentException("原始文件已释放，请使用独立数据资源");
+        }
         if ("WORKSPACE".equals(file.getSourceType())) {
             try {
                 Path path = resolve(file.getWorkspaceCode(), file.getRelativePath());
                 BasicFileAttributes attributes = fileAttributes(path);
-                if (file.getSourceModifiedAt() == null || file.getSizeBytes() == null
+                if (file.getSourceModifiedAt() == null
+                        || file.getSizeBytes() == null
                         || file.getSizeBytes() != attributes.size()
                         || file.getSourceModifiedAt() != attributes.lastModifiedTime().toMillis()) {
                     throw new SourceException("SOURCE_CHANGED", "工作区源文件已变化，请删除记录后重新接入");
@@ -116,8 +136,12 @@ public class ControlledWorkspaceResolver {
 
     public BasicFileAttributes fileAttributes(Path path) {
         try {
-            BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!attributes.isRegularFile() || !Files.isReadable(path)) throw new IllegalArgumentException("源文件不是可读普通文件");
+            BasicFileAttributes attributes =
+                    Files.readAttributes(
+                            path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isRegularFile() || !Files.isReadable(path)) {
+                throw new IllegalArgumentException("源文件不是可读普通文件");
+            }
             return attributes;
         } catch (IOException ex) {
             throw new IllegalArgumentException("无法读取源文件属性");
@@ -127,7 +151,9 @@ public class ControlledWorkspaceResolver {
     private Path realRoot(String code) {
         Path configured = configuredRoot(code);
         try {
-            BasicFileAttributes attributes = Files.readAttributes(configured, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            BasicFileAttributes attributes =
+                    Files.readAttributes(
+                            configured, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!attributes.isDirectory() || attributes.isSymbolicLink() || attributes.isOther()) {
                 throw new IllegalArgumentException("受控工作区根目录必须为普通目录");
             }
@@ -140,8 +166,14 @@ public class ControlledWorkspaceResolver {
     public static class SourceException extends IllegalArgumentException {
         private final String code;
 
-        public SourceException(String code, String message) { super(message); this.code = code; }
-        public String code() { return code; }
+        public SourceException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public String code() {
+            return code;
+        }
     }
 
     private static String normalizeCode(String code) {

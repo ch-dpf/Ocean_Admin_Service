@@ -18,11 +18,19 @@ import java.util.List;
 @RequiredArgsConstructor
 public class SysUserLockRecordService {
 
-    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter TIME_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final SysUserLockRecordMapper lockRecordMapper;
 
-    public PageResult<List<SysUserLockRecordVO>> queryLockRecords(String username, String recordType, Integer userId, String startTime, String endTime, Integer current, Integer size) {
+    public PageResult<List<SysUserLockRecordVO>> queryLockRecords(
+            String username,
+            String recordType,
+            Integer userId,
+            String startTime,
+            String endTime,
+            Integer current,
+            Integer size) {
         Page<SysUserLockRecord> page = new Page<>(current, size);
         LambdaQueryWrapper<SysUserLockRecord> wrapper = new LambdaQueryWrapper<>();
         if (username != null && !username.isBlank()) {
@@ -42,7 +50,11 @@ public class SysUserLockRecordService {
         }
         wrapper.orderByDesc(SysUserLockRecord::getCreateTime);
         Page<SysUserLockRecord> result = lockRecordMapper.selectPage(page, wrapper);
-        return new PageResult<>(result.getCurrent(), result.getSize(), result.getTotal(), result.getRecords().stream().map(this::toVO).toList());
+        return new PageResult<>(
+                result.getCurrent(),
+                result.getSize(),
+                result.getTotal(),
+                result.getRecords().stream().map(this::toVO).toList());
     }
 
     private LocalDateTime parseTime(String text) {

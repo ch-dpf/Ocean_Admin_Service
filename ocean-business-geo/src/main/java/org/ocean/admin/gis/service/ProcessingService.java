@@ -56,11 +56,13 @@ public class ProcessingService {
     private final Validator validator;
 
     /** 分类取自持久化数据集，客户端不能替换处理类型或指定其他数据集的文件。 */
-    public GisBatchProcessingTaskVO submitDataSet(Long dataSetId, GisDataSetProcessingRequest request) {
+    public GisBatchProcessingTaskVO submitDataSet(
+            Long dataSetId, GisDataSetProcessingRequest request) {
         if (dataSetId == null || dataSetId < 1) {
             throw new IllegalArgumentException("数据集ID必须为正数");
         }
-        if (request == null || !validator.validate(request).isEmpty()
+        if (request == null
+                || !validator.validate(request).isEmpty()
                 || !request.parameters().isObject()) {
             throw new IllegalArgumentException("任务名称不能为空且不能超过200字，parameters必须为JSON对象");
         }
@@ -71,16 +73,27 @@ public class ProcessingService {
         if (GisProcessingType.VECTOR.categoryId().equals(dataSet.getCategoryId())) {
             GisDataSetProcessingRequest.VectorParameters parameters;
             try {
-                parameters = objectMapper.treeToValue(request.parameters(), GisDataSetProcessingRequest.VectorParameters.class);
+                parameters =
+                        objectMapper.treeToValue(
+                                request.parameters(),
+                                GisDataSetProcessingRequest.VectorParameters.class);
             } catch (JacksonException ex) {
                 throw new IllegalArgumentException("矢量切片参数格式不正确", ex);
             }
             if (!validator.validate(parameters).isEmpty()) {
                 throw new IllegalArgumentException("矢量切片需要有效的样式方案、方案版本、数据版本、层级和范围");
             }
-            return submitVector(dataSetId, new GisVectorRequests.TileBuild(request.taskName(),
-                    parameters.schemeId(), parameters.schemeVersion(), parameters.dataRevision(),
-                    parameters.minZoom(), parameters.maxZoom(), parameters.bounds()), "PNG");
+            return submitVector(
+                    dataSetId,
+                    new GisVectorRequests.TileBuild(
+                            request.taskName(),
+                            parameters.schemeId(),
+                            parameters.schemeVersion(),
+                            parameters.dataRevision(),
+                            parameters.minZoom(),
+                            parameters.maxZoom(),
+                            parameters.bounds()),
+                    "PNG");
         }
         GisProcessingType type;
         if (GisProcessingType.IMAGERY.categoryId().equals(dataSet.getCategoryId())) {
@@ -90,32 +103,67 @@ public class ProcessingService {
         } else {
             throw new IllegalArgumentException("该数据集分类不支持静态瓦片生成");
         }
-        return submit(new GisSubmitProcessingCommand(GisInputSourceType.MANAGED_FILE, type,
-                request.taskName(), readParameters(type, request.parameters()), null, dataSetId));
+        return submit(
+                new GisSubmitProcessingCommand(
+                        GisInputSourceType.MANAGED_FILE,
+                        type,
+                        request.taskName(),
+                        readParameters(type, request.parameters()),
+                        null,
+                        dataSetId));
     }
 
-    public GisBatchProcessingTaskVO submitVector(Long dataSetId, GisVectorRequests.TileBuild request, String outputFormat) {
+    public GisBatchProcessingTaskVO submitVector(
+            Long dataSetId, GisVectorRequests.TileBuild request, String outputFormat) {
         var scheme = vectorStyles.scheme(dataSetId, request.schemeId());
-        if (scheme.version() != request.schemeVersion()) throw new IllegalArgumentException("样式方案已变化，请重新选择");
-        var parameters = new GisProcessingParameters.VectorProcessingParameters("EPSG:3857", "XYZ", outputFormat,
-                dataSetId, request.dataRevision(), request.minZoom(), request.maxZoom(), request.bounds(), objectMapper.valueToTree(scheme));
-        long tileCount = VectorFileProcessingEngine.tileRanges(parameters).stream()
-                .mapToLong(r -> (long) (r[2] - r[1] + 1) * (r[4] - r[3] + 1)).sum();
-        if (tileCount > vectorLimits.getMaxStaticTileCount())
-            throw new IllegalArgumentException("预计生成" + tileCount + "块瓦片，超过任务上限" + vectorLimits.getMaxStaticTileCount() + "，请缩小范围或层级");
-        return submit(new GisSubmitProcessingCommand(GisInputSourceType.VECTOR_RESOURCE, GisProcessingType.VECTOR,
-                request.taskName(), parameters, null, null));
+        if (scheme.version() != request.schemeVersion()) {
+            throw new IllegalArgumentException("样式方案已变化，请重新选择");
+        }
+        var parameters =
+                new GisProcessingParameters.VectorProcessingParameters(
+                        "EPSG:3857",
+                        "XYZ",
+                        outputFormat,
+                        dataSetId,
+                        request.dataRevision(),
+                        request.minZoom(),
+                        request.maxZoom(),
+                        request.bounds(),
+                        objectMapper.valueToTree(scheme));
+        long tileCount =
+                VectorFileProcessingEngine.tileRanges(parameters).stream()
+                        .mapToLong(r -> (long) (r[2] - r[1] + 1) * (r[4] - r[3] + 1))
+                        .sum();
+        if (tileCount > vectorLimits.getMaxStaticTileCount()) {
+            throw new IllegalArgumentException(
+                    "预计生成"
+                            + tileCount
+                            + "块瓦片，超过任务上限"
+                            + vectorLimits.getMaxStaticTileCount()
+                            + "，请缩小范围或层级");
+        }
+        return submit(
+                new GisSubmitProcessingCommand(
+                        GisInputSourceType.VECTOR_RESOURCE,
+                        GisProcessingType.VECTOR,
+                        request.taskName(),
+                        parameters,
+                        null,
+                        null));
     }
 
     public GisBatchProcessingTaskVO submitManaged(GisManagedProcessingRequest request) {
-        return submit(new GisSubmitProcessingCommand(GisInputSourceType.MANAGED_FILE,
-                request.processingType(), request.taskName(),
-                readParameters(request.processingType(), request.parameters()),
-                request.fileMetaIds(), null));
+        return submit(
+                new GisSubmitProcessingCommand(
+                        GisInputSourceType.MANAGED_FILE,
+                        request.processingType(),
+                        request.taskName(),
+                        readParameters(request.processingType(), request.parameters()),
+                        request.fileMetaIds(),
+                        null));
     }
 
-    private GisProcessingParameters readParameters(
-            GisProcessingType type, JsonNode parameters) {
+    private GisProcessingParameters readParameters(GisProcessingType type, JsonNode parameters) {
         if (parameters == null || parameters.isNull()) {
             return null;
         }
@@ -127,8 +175,11 @@ public class ProcessingService {
             String prefix = type.name().toLowerCase(java.util.Locale.ROOT);
             for (String field : List.of("targetCrs", "tileProfile", "outputFormat")) {
                 JsonNode value = normalized.get(field);
-                if (value == null || value.isNull() || (value.isString() && value.asText().isBlank())) {
-                    String key = prefix + Character.toUpperCase(field.charAt(0)) + field.substring(1);
+                if (value == null
+                        || value.isNull()
+                        || (value.isString() && value.asText().isBlank())) {
+                    String key =
+                            prefix + Character.toUpperCase(field.charAt(0)) + field.substring(1);
                     normalized.put(field, dictionaries.defaultCode(key));
                 }
             }
@@ -136,16 +187,20 @@ public class ProcessingService {
         }
         try {
             return switch (type) {
-                case TERRAIN -> objectMapper.treeToValue(
-                        normalizeTerrainZoomFields(parameters),
-                        TerrainProcessingParameters.class);
-                case IMAGERY -> objectMapper.treeToValue(
-                        parameters, ImageryProcessingParameters.class);
-                case VECTOR -> objectMapper.treeToValue(parameters,
-                        GisProcessingParameters.VectorProcessingParameters.class);
+                case TERRAIN ->
+                        objectMapper.treeToValue(
+                                normalizeTerrainZoomFields(parameters),
+                                TerrainProcessingParameters.class);
+                case IMAGERY ->
+                        objectMapper.treeToValue(parameters, ImageryProcessingParameters.class);
+                case VECTOR ->
+                        objectMapper.treeToValue(
+                                parameters,
+                                GisProcessingParameters.VectorProcessingParameters.class);
             };
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException(dictionaries.label("processingType", type.name()) + "参数格式不正确", ex);
+            throw new IllegalArgumentException(
+                    dictionaries.label("processingType", type.name()) + "参数格式不正确", ex);
         }
     }
 
@@ -168,24 +223,33 @@ public class ProcessingService {
 
     private GisBatchProcessingTaskVO submit(GisSubmitProcessingCommand command) {
         validateCommand(command);
-        if (command.processingType() == GisProcessingType.VECTOR && command.sourceType() != GisInputSourceType.VECTOR_RESOURCE)
+        if (command.processingType() == GisProcessingType.VECTOR
+                && command.sourceType() != GisInputSourceType.VECTOR_RESOURCE) {
             throw new IllegalArgumentException("静态矢量切片须从制图工作区选择数据和已保存方案");
+        }
         GisFileProcessingEngine engine = engineRegistry.require(command.processingType());
         String taskNo = TaskNoGenerator.generateProcessingTaskNo(command.processingType());
         long tileSetId = com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
         GisProcessingWorkspace workspace = storageService.taskWorkspace(tileSetId, taskNo);
         GisProcessingInputResolver resolver = inputResolverRegistry.require(command.sourceType());
         List<GisProcessingInput> inputs = resolver.prepare(command, taskNo, tileSetId);
-        validateResolvedInputs(command, engine, inputs,
-                resolver.resolveRuntime(inputs));
-        ProcessingTaskService.CreatedProcessingTask created = transactionService.create(
-                taskNo, tileSetId, command, workspace, inputs);
-        taskLifecycle.dispatch(created.taskId(), taskNo, command.taskName().trim(),
-                inputs.size(), "GIS_" + command.processingType().name(),
+        validateResolvedInputs(command, engine, inputs, resolver.resolveRuntime(inputs));
+        ProcessingTaskService.CreatedProcessingTask created =
+                transactionService.create(taskNo, tileSetId, command, workspace, inputs);
+        taskLifecycle.dispatch(
+                created.taskId(),
+                taskNo,
+                command.taskName().trim(),
+                inputs.size(),
+                "GIS_" + command.processingType().name(),
                 () -> {
-                    if (command.processingType() == GisProcessingType.VECTOR) worker.processVector(created.taskId());
-                    else worker.process(created.taskId());
-                }, "处理任务启动失败: ");
+                    if (command.processingType() == GisProcessingType.VECTOR) {
+                        worker.processVector(created.taskId());
+                    } else {
+                        worker.process(created.taskId());
+                    }
+                },
+                "处理任务启动失败: ");
         return GisBatchProcessingTaskVO.builder()
                 .taskId(created.taskId())
                 .tileSetId(created.tileSetId())
@@ -195,14 +259,18 @@ public class ProcessingService {
                 .processingType(command.processingType())
                 .outputKey(workspace.outputKey())
                 .totalCount((long) inputs.size())
-                .progress(org.ocean.admin.gis.progress.ProgressSnapshot.reference(
-                        taskNo, "GIS_PROCESSING", TaskStatus.QUEUED))
+                .progress(
+                        org.ocean.admin.gis.progress.ProgressSnapshot.reference(
+                                taskNo, "GIS_PROCESSING", TaskStatus.QUEUED))
                 .taskStatus(TaskStatus.QUEUED)
                 .build();
     }
 
-    private void validateResolvedInputs(GisSubmitProcessingCommand command,
-            GisFileProcessingEngine engine, List<GisProcessingInput> inputs, List<Path> paths) {
+    private void validateResolvedInputs(
+            GisSubmitProcessingCommand command,
+            GisFileProcessingEngine engine,
+            List<GisProcessingInput> inputs,
+            List<Path> paths) {
         if (inputs.size() != paths.size()) {
             throw new IllegalStateException("处理输入快照与运行时资源数量不一致");
         }
@@ -211,8 +279,11 @@ public class ProcessingService {
             Path path = paths.get(i);
             if (command.sourceType() == GisInputSourceType.MANAGED_FILE) {
                 GisFileFormat format = GisFileFormat.fromFileName(input.getOriginalName());
-                if (command.processingType() == GisProcessingType.VECTOR || format == null || !format.isRaster()
-                        || input.getSourceFileGroupId() == null || input.getSourceGroupRevision() == null
+                if (command.processingType() == GisProcessingType.VECTOR
+                        || format == null
+                        || !format.isRaster()
+                        || input.getSourceFileGroupId() == null
+                        || input.getSourceGroupRevision() == null
                         || input.getSourceGroupSnapshot() == null) {
                     throw new IllegalArgumentException("已管理处理输入必须为已完成解析的影像或地形文件组");
                 }
@@ -227,7 +298,8 @@ public class ProcessingService {
         if (command == null || command.sourceType() == null || command.processingType() == null) {
             throw new IllegalArgumentException("输入来源和处理类型不能为空");
         }
-        if (command.taskName() == null || command.taskName().isBlank()
+        if (command.taskName() == null
+                || command.taskName().isBlank()
                 || command.taskName().length() > 200) {
             throw new IllegalArgumentException("任务名称不能为空且不能超过200字");
         }

@@ -225,9 +225,10 @@ public class TerrainMesh {
         }
         List<TerrainVertex> vertices = new ArrayList<>(mapVertices.values());
 
-        vertices.sort((TerrainVertex v1, TerrainVertex v2) -> {
-            return Double.compare(v2.getPosition().y, v1.getPosition().y);
-        });
+        vertices.sort(
+                (TerrainVertex v1, TerrainVertex v2) -> {
+                    return Double.compare(v2.getPosition().y, v1.getPosition().y);
+                });
 
         return vertices;
     }
@@ -242,9 +243,10 @@ public class TerrainMesh {
 
         List<TerrainVertex> vertices = new ArrayList<>(mapVertices.values());
 
-        vertices.sort((TerrainVertex v1, TerrainVertex v2) -> {
-            return Double.compare(v1.getPosition().x, v2.getPosition().x);
-        });
+        vertices.sort(
+                (TerrainVertex v1, TerrainVertex v2) -> {
+                    return Double.compare(v1.getPosition().x, v2.getPosition().x);
+                });
 
         return vertices;
     }
@@ -258,9 +260,10 @@ public class TerrainMesh {
         }
         List<TerrainVertex> vertices = new ArrayList<>(mapVertices.values());
 
-        vertices.sort((TerrainVertex v1, TerrainVertex v2) -> {
-            return Double.compare(v1.getPosition().y, v2.getPosition().y);
-        });
+        vertices.sort(
+                (TerrainVertex v1, TerrainVertex v2) -> {
+                    return Double.compare(v1.getPosition().y, v2.getPosition().y);
+                });
 
         return vertices;
     }
@@ -276,42 +279,55 @@ public class TerrainMesh {
 
         List<TerrainVertex> vertices = new ArrayList<>(mapVertices.values());
 
-        vertices.sort((TerrainVertex v1, TerrainVertex v2) -> {
-            return Double.compare(v2.getPosition().x, v1.getPosition().x);
-        });
+        vertices.sort(
+                (TerrainVertex v1, TerrainVertex v2) -> {
+                    return Double.compare(v2.getPosition().x, v1.getPosition().x);
+                });
 
         return vertices;
     }
 
     public List<TerrainHalfEdge> getLeftHalfEdgesSortedUpToDown() {
         List<TerrainHalfEdge> leftHedges = getHalfEdgesByType(TerrainHalfEdgeType.LEFT);
-        leftHedges.sort((TerrainHalfEdge he1, TerrainHalfEdge he2) -> {
-            return Double.compare(he2.getStartVertex().getPosition().y, he1.getStartVertex().getPosition().y);
-        });
+        leftHedges.sort(
+                (TerrainHalfEdge he1, TerrainHalfEdge he2) -> {
+                    return Double.compare(
+                            he2.getStartVertex().getPosition().y,
+                            he1.getStartVertex().getPosition().y);
+                });
         return leftHedges;
     }
 
     public List<TerrainHalfEdge> getDownHalfEdgesSortedLeftToRight() {
         List<TerrainHalfEdge> downHedges = getHalfEdgesByType(TerrainHalfEdgeType.DOWN);
-        downHedges.sort((TerrainHalfEdge he1, TerrainHalfEdge he2) -> {
-            return Double.compare(he1.getStartVertex().getPosition().x, he2.getStartVertex().getPosition().x);
-        });
+        downHedges.sort(
+                (TerrainHalfEdge he1, TerrainHalfEdge he2) -> {
+                    return Double.compare(
+                            he1.getStartVertex().getPosition().x,
+                            he2.getStartVertex().getPosition().x);
+                });
         return downHedges;
     }
 
     public List<TerrainHalfEdge> getRightHalfEdgesSortedDownToUp() {
         List<TerrainHalfEdge> rightHedges = getHalfEdgesByType(TerrainHalfEdgeType.RIGHT);
-        rightHedges.sort((TerrainHalfEdge he1, TerrainHalfEdge he2) -> {
-            return Double.compare(he1.getStartVertex().getPosition().y, he2.getStartVertex().getPosition().y);
-        });
+        rightHedges.sort(
+                (TerrainHalfEdge he1, TerrainHalfEdge he2) -> {
+                    return Double.compare(
+                            he1.getStartVertex().getPosition().y,
+                            he2.getStartVertex().getPosition().y);
+                });
         return rightHedges;
     }
 
     public List<TerrainHalfEdge> getUpHalfEdgesSortedRightToLeft() {
         List<TerrainHalfEdge> upHedges = getHalfEdgesByType(TerrainHalfEdgeType.UP);
-        upHedges.sort((TerrainHalfEdge he1, TerrainHalfEdge he2) -> {
-            return Double.compare(he2.getStartVertex().getPosition().x, he1.getStartVertex().getPosition().x);
-        });
+        upHedges.sort(
+                (TerrainHalfEdge he1, TerrainHalfEdge he2) -> {
+                    return Double.compare(
+                            he2.getStartVertex().getPosition().x,
+                            he1.getStartVertex().getPosition().x);
+                });
         return upHedges;
     }
 
@@ -345,7 +361,8 @@ public class TerrainMesh {
         setHalfEdgeIdInList();
     }
 
-    public void getTrianglesByTileIndices(TileIndices tileIndices, List<TerrainTriangle> resultTriangles) {
+    public void getTrianglesByTileIndices(
+            TileIndices tileIndices, List<TerrainTriangle> resultTriangles) {
 
         int trianglesCount = triangles.size();
         for (TerrainTriangle triangle : triangles) {
@@ -359,7 +376,10 @@ public class TerrainMesh {
         }
     }
 
-    public void getVerticesByTriangles(List<TerrainVertex> resultVertices, List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public void getVerticesByTriangles(
+            List<TerrainVertex> resultVertices,
+            List<TerrainVertex> listVertices,
+            List<TerrainHalfEdge> listHalfEdges) {
         Map<TerrainVertex, TerrainVertex> mapVertices = new HashMap<>();
         for (TerrainTriangle triangle : triangles) {
             listHalfEdges.clear();
@@ -408,13 +428,16 @@ public class TerrainMesh {
                 if (vertex != null && vertex.getObjectStatus() != TerrainObjectStatus.DELETED) {
 
                     if (vertex.getOutingHEdge() == hEdge) {
-                        TerrainHalfEdge replacementHEdge = findValidOutingHEdgeForVertex(vertex, hEdge);
+                        TerrainHalfEdge replacementHEdge =
+                                findValidOutingHEdgeForVertex(vertex, hEdge);
                         if (replacementHEdge != null) {
                             vertex.setOutingHEdge(replacementHEdge);
                         } else {
 
-                            log.debug("Vertex {} will be isolated after triangle {} deletion",
-                                    vertex.getId(), triangle.getId());
+                            log.debug(
+                                    "Vertex {} will be isolated after triangle {} deletion",
+                                    vertex.getId(),
+                                    triangle.getId());
 
                             vertex.setOutingHEdge(null);
                             vertex.setObjectStatus(TerrainObjectStatus.DELETED);
@@ -428,7 +451,8 @@ public class TerrainMesh {
         triangle.halfEdge = null;
     }
 
-    private TerrainHalfEdge findValidOutingHEdgeForVertex(TerrainVertex vertex, TerrainHalfEdge excludeHEdge) {
+    private TerrainHalfEdge findValidOutingHEdgeForVertex(
+            TerrainVertex vertex, TerrainHalfEdge excludeHEdge) {
 
         TerrainHalfEdge candidate = excludeHEdge.getNext();
         if (candidate != null && candidate.getTwin() != null) {
@@ -447,10 +471,12 @@ public class TerrainMesh {
         }
 
         for (TerrainHalfEdge halfEdge : this.halfEdges) {
-            if (halfEdge.getStartVertex() == vertex &&
-                    halfEdge != excludeHEdge &&
-                    halfEdge.getObjectStatus() != TerrainObjectStatus.DELETED) {
-                log.debug("Found replacement outingHEdge for vertex {} via exhaustive search", vertex.getId());
+            if (halfEdge.getStartVertex() == vertex
+                    && halfEdge != excludeHEdge
+                    && halfEdge.getObjectStatus() != TerrainObjectStatus.DELETED) {
+                log.debug(
+                        "Found replacement outingHEdge for vertex {} via exhaustive search",
+                        vertex.getId());
                 return halfEdge;
             }
         }
@@ -483,7 +509,9 @@ public class TerrainMesh {
             listHalfEdges.clear();
             TerrainHalfEdge halfEdge = triangle.getLongestHalfEdge(listHalfEdges);
             if (halfEdge == null) {
-                log.warn("Triangle {} has no valid longest half-edge during mesh validation. Marking mesh as invalid.",
+                log.warn(
+                        "Triangle {} has no valid longest half-edge during mesh validation. Marking"
+                            + " mesh as invalid.",
                         triangle.getId());
                 return false;
             }
@@ -501,27 +529,31 @@ public class TerrainMesh {
                 }
                 if (adjacentTriangle.getSplitDepth() == triangle.getSplitDepth()) {
                     listHalfEdges.clear();
-                    TerrainHalfEdge adjacentTriangleLongestHalfEdge = adjacentTriangle.getLongestHalfEdge(listHalfEdges);
+                    TerrainHalfEdge adjacentTriangleLongestHalfEdge =
+                            adjacentTriangle.getLongestHalfEdge(listHalfEdges);
                     listHalfEdges.clear();
                     if (adjacentTriangleLongestHalfEdge == null) {
-                        log.warn("Adjacent triangle {} has no valid longest half-edge during mesh validation.",
+                        log.warn(
+                                "Adjacent triangle {} has no valid longest half-edge during mesh"
+                                    + " validation.",
                                 adjacentTriangle.getId());
                         return false;
                     }
-                    if (adjacentTriangleLongestHalfEdge.getObjectStatus() == TerrainObjectStatus.DELETED) {
+                    if (adjacentTriangleLongestHalfEdge.getObjectStatus()
+                            == TerrainObjectStatus.DELETED) {
                         return false;
                     }
                     if (adjacentTriangleLongestHalfEdge.getTwin() != halfEdge) {
                         return false;
                     }
                 }
-
             }
         }
         return true;
     }
 
-    public void calculateNormals(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public void calculateNormals(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
 
         int trianglesCount = triangles.size();
         for (TerrainTriangle triangle : triangles) {
@@ -541,9 +573,14 @@ public class TerrainMesh {
         }
     }
 
-    public void splitTriangle(TerrainTriangle triangle, TerrainElevationModeler terrainElevationModeler,
-                              List<TerrainTriangle> resultNewTriangles,
-                              List<TerrainHalfEdge> listHalfEdges, boolean isModify, int[] stack) throws TransformException, IOException {
+    public void splitTriangle(
+            TerrainTriangle triangle,
+            TerrainElevationModeler terrainElevationModeler,
+            List<TerrainTriangle> resultNewTriangles,
+            List<TerrainHalfEdge> listHalfEdges,
+            boolean isModify,
+            int[] stack)
+            throws TransformException, IOException {
 
         if (stack == null) {
             stack = new int[1];
@@ -553,13 +590,17 @@ public class TerrainMesh {
         try {
             byte[] intersectionType = {0};
             listHalfEdges.clear();
-            TerrainTriangle adjacentTriangle = getSplittableAdjacentTriangle(triangle, terrainElevationModeler, listHalfEdges, isModify, stack);
+            TerrainTriangle adjacentTriangle =
+                    getSplittableAdjacentTriangle(
+                            triangle, terrainElevationModeler, listHalfEdges, isModify, stack);
             if (adjacentTriangle == null) {
 
                 listHalfEdges.clear();
                 TerrainHalfEdge longestHEdge = triangle.getLongestHalfEdge(listHalfEdges);
                 if (longestHEdge == null) {
-                    log.warn("Cannot split degenerate triangle {} (no edges with length > 0). Marking as deleted.",
+                    log.warn(
+                            "Cannot split degenerate triangle {} (no edges with length > 0)."
+                                + " Marking as deleted.",
                             triangle.getId());
                     triangle.setObjectStatus(TerrainObjectStatus.DELETED);
                     return;
@@ -576,8 +617,13 @@ public class TerrainMesh {
 
                 TileIndices tileIndices = triangle.getOwnerTileIndices();
 
-                double z = terrainElevationModeler.sampleBilinearElevation(tileIndices, terrainElevationModeler.getTerrainTilesetGenerator(),
-                        midPosition.x, midPosition.y, intersectionType);
+                double z =
+                        terrainElevationModeler.sampleBilinearElevation(
+                                tileIndices,
+                                terrainElevationModeler.getTerrainTilesetGenerator(),
+                                midPosition.x,
+                                midPosition.y,
+                                intersectionType);
 
                 if (Double.isNaN(z)) {
                     log.info("getElevationBilinear: resultElevation is NaN");
@@ -593,7 +639,9 @@ public class TerrainMesh {
 
                 midPosition.z = z;
                 if (Double.isNaN(midPosition.z)) {
-                    log.warn("getElevationBilinear returned NaN for triangle {}. Using interpolated elevation from edge endpoints as fallback.",
+                    log.warn(
+                            "getElevationBilinear returned NaN for triangle {}. Using interpolated"
+                                + " elevation from edge endpoints as fallback.",
                             triangle.getId());
 
                     midPosition.z = beforeZ;
@@ -669,7 +717,9 @@ public class TerrainMesh {
                 listHalfEdges.clear();
                 TerrainHalfEdge longestHEdge = triangle.getLongestHalfEdge(listHalfEdges);
                 if (longestHEdge == null) {
-                    log.warn("Cannot split degenerate triangle {} (no edges with length > 0). Marking as deleted.",
+                    log.warn(
+                            "Cannot split degenerate triangle {} (no edges with length > 0)."
+                                + " Marking as deleted.",
                             triangle.getId());
                     triangle.setObjectStatus(TerrainObjectStatus.DELETED);
                     return;
@@ -678,9 +728,12 @@ public class TerrainMesh {
                 TerrainHalfEdge nextHEdge = longestHEdge.getNext();
 
                 listHalfEdges.clear();
-                TerrainHalfEdge longestHEdgeAdjT = adjacentTriangle.getLongestHalfEdge(listHalfEdges);
+                TerrainHalfEdge longestHEdgeAdjT =
+                        adjacentTriangle.getLongestHalfEdge(listHalfEdges);
                 if (longestHEdgeAdjT == null) {
-                    log.warn("Cannot split degenerate adjacent triangle {} (no edges with length > 0). Marking as deleted.",
+                    log.warn(
+                            "Cannot split degenerate adjacent triangle {} (no edges with length >"
+                                + " 0). Marking as deleted.",
                             adjacentTriangle.getId());
                     adjacentTriangle.setObjectStatus(TerrainObjectStatus.DELETED);
                     return;
@@ -704,8 +757,13 @@ public class TerrainMesh {
                 TerrainVertex midVertex = newVertex();
 
                 TileIndices tileIndices = triangle.getOwnerTileIndices();
-                double z = terrainElevationModeler.sampleBilinearElevation(tileIndices, terrainElevationModeler.getTerrainTilesetGenerator(),
-                        midPosition.x, midPosition.y, intersectionType);
+                double z =
+                        terrainElevationModeler.sampleBilinearElevation(
+                                tileIndices,
+                                terrainElevationModeler.getTerrainTilesetGenerator(),
+                                midPosition.x,
+                                midPosition.y,
+                                intersectionType);
 
                 if (Double.isNaN(z)) {
                     log.info("getElevationBilinear: resultElevation is NaN");
@@ -721,7 +779,9 @@ public class TerrainMesh {
 
                 midPosition.z = z;
                 if (Double.isNaN(midPosition.z)) {
-                    log.warn("getElevationBilinear returned NaN for triangle {}. Using interpolated elevation from edge endpoints as fallback.",
+                    log.warn(
+                            "getElevationBilinear returned NaN for triangle {}. Using interpolated"
+                                + " elevation from edge endpoints as fallback.",
                             triangle.getId());
 
                     TerrainVertex startVertex = longestHEdge.getStartVertex();
@@ -782,7 +842,8 @@ public class TerrainMesh {
                 halfEdge_C2.setStartVertex(longEdge_startVertex);
                 halfEdge_C3.setStartVertex(oppVtx_AdjT);
 
-                TerrainHalfEdgeUtils.concatenate3HalfEdgesLoop(halfEdge_C1, halfEdge_C2, halfEdge_C3);
+                TerrainHalfEdgeUtils.concatenate3HalfEdgesLoop(
+                        halfEdge_C1, halfEdge_C2, halfEdge_C3);
                 TerrainTriangle triangleC = newTriangle();
                 triangleC.setHalfEdge(halfEdge_C1);
                 triangleC.getOwnerTileIndices().copyFrom(adjacentTriangle.getOwnerTileIndices());
@@ -801,7 +862,8 @@ public class TerrainMesh {
                 halfEdge_D2.setStartVertex(midVertex);
                 halfEdge_D3.setStartVertex(oppVtx_AdjT);
 
-                TerrainHalfEdgeUtils.concatenate3HalfEdgesLoop(halfEdge_D1, halfEdge_D2, halfEdge_D3);
+                TerrainHalfEdgeUtils.concatenate3HalfEdgesLoop(
+                        halfEdge_D1, halfEdge_D2, halfEdge_D3);
                 TerrainTriangle triangleD = newTriangle();
                 triangleD.setHalfEdge(halfEdge_D1);
                 triangleD.getOwnerTileIndices().copyFrom(adjacentTriangle.getOwnerTileIndices());
@@ -860,9 +922,13 @@ public class TerrainMesh {
         }
     }
 
-    public TerrainTriangle getSplittableAdjacentTriangle(TerrainTriangle targetTriangle,
-                                                         TerrainElevationModeler terrainElevationModeler,
-                                                         List<TerrainHalfEdge> listHalfEdges, boolean isModify, int[] stack) throws TransformException, IOException {
+    public TerrainTriangle getSplittableAdjacentTriangle(
+            TerrainTriangle targetTriangle,
+            TerrainElevationModeler terrainElevationModeler,
+            List<TerrainHalfEdge> listHalfEdges,
+            boolean isModify,
+            int[] stack)
+            throws TransformException, IOException {
 
         if (stack == null) {
             stack = new int[1];
@@ -874,7 +940,8 @@ public class TerrainMesh {
         listHalfEdges.clear();
         TerrainHalfEdge longestHEdge = targetTriangle.getLongestHalfEdge(listHalfEdges);
         if (longestHEdge == null) {
-            log.warn("Target triangle {} has no valid longest half-edge (degenerate triangle).",
+            log.warn(
+                    "Target triangle {} has no valid longest half-edge (degenerate triangle).",
                     targetTriangle.getId());
             return null;
         }
@@ -889,28 +956,39 @@ public class TerrainMesh {
 
         TerrainTriangle adjacentTriangle = twin.getTriangle();
 
-        if (adjacentTriangle == null || adjacentTriangle.getObjectStatus() == TerrainObjectStatus.DELETED) {
-            log.debug("Adjacent triangle {} is already DELETED. Treating target triangle {} as border triangle.",
-                    adjacentTriangle.getId(), targetTriangle.getId());
+        if (adjacentTriangle == null
+                || adjacentTriangle.getObjectStatus() == TerrainObjectStatus.DELETED) {
+            log.debug(
+                    "Adjacent triangle {} is already DELETED. Treating target triangle {} as border"
+                        + " triangle.",
+                    adjacentTriangle.getId(),
+                    targetTriangle.getId());
             return null;
         }
 
         double vertexCoincidentError = 0.0000000000001;
 
         listHalfEdges.clear();
-        TerrainHalfEdge longestHEdgeOfAdjacentTriangle = adjacentTriangle.getLongestHalfEdge(listHalfEdges);
+        TerrainHalfEdge longestHEdgeOfAdjacentTriangle =
+                adjacentTriangle.getLongestHalfEdge(listHalfEdges);
 
-        if (longestHEdgeOfAdjacentTriangle == null || longestHEdgeOfAdjacentTriangle.getObjectStatus() == TerrainObjectStatus.DELETED) {
-            log.warn("Adjacent triangle {} has no valid longest half-edge (degenerate triangle). " +
-                            "Marking as deleted and treating target triangle as border triangle.",
+        if (longestHEdgeOfAdjacentTriangle == null
+                || longestHEdgeOfAdjacentTriangle.getObjectStatus()
+                        == TerrainObjectStatus.DELETED) {
+            log.warn(
+                    "Adjacent triangle {} has no valid longest half-edge (degenerate triangle). "
+                            + "Marking as deleted and treating target triangle as border triangle.",
                     adjacentTriangle.getId());
             adjacentTriangle.setObjectStatus(TerrainObjectStatus.DELETED);
             return null;
         }
 
-        if (longestHEdgeOfAdjacentTriangle.getSquaredLength() <= vertexCoincidentError * vertexCoincidentError) {
-            log.warn("Adjacent triangle {} has a longest half-edge with length <= vertexCoincidentError. " +
-                            "Marking as deleted and treating target triangle as border triangle.",
+        if (longestHEdgeOfAdjacentTriangle.getSquaredLength()
+                <= vertexCoincidentError * vertexCoincidentError) {
+            log.warn(
+                    "Adjacent triangle {} has a longest half-edge with length <="
+                        + " vertexCoincidentError. Marking as deleted and treating target triangle"
+                        + " as border triangle.",
                     adjacentTriangle.getId());
             adjacentTriangle.setObjectStatus(TerrainObjectStatus.DELETED);
             return null;
@@ -918,33 +996,44 @@ public class TerrainMesh {
 
         if (longestHEdgeOfAdjacentTriangle.getTwin() == longestHEdge) {
             return adjacentTriangle;
-        } else if (longestHEdgeOfAdjacentTriangle.isHalfEdgePossibleTwin(longestHEdge, vertexCoincidentError)) {
+        } else if (longestHEdgeOfAdjacentTriangle.isHalfEdgePossibleTwin(
+                longestHEdge, vertexCoincidentError)) {
 
         } else {
             if (stack[0] > 40) {
-                log.error("Stack overflow risk: excessive recursion depth when searching for splittable adjacent triangle. " +
-                                "Current stack depth: {}. Aborting search to prevent crash.",
+                log.error(
+                        "Stack overflow risk: excessive recursion depth when searching for"
+                            + " splittable adjacent triangle. Current stack depth: {}. Aborting"
+                            + " search to prevent crash.",
                         stack[0]);
                 return null;
             }
 
             terrainElevationModeler.getTrianglesArray().clear();
             listHalfEdges.clear();
-            splitTriangle(adjacentTriangle, terrainElevationModeler, terrainElevationModeler.getTrianglesArray(), listHalfEdges, isModify, stack);
+            splitTriangle(
+                    adjacentTriangle,
+                    terrainElevationModeler,
+                    terrainElevationModeler.getTrianglesArray(),
+                    listHalfEdges,
+                    isModify,
+                    stack);
             listHalfEdges.clear();
 
             int newTrianglesCount = terrainElevationModeler.getTrianglesArray().size();
             for (int i = 0; i < newTrianglesCount; i++) {
                 TerrainTriangle newTriangle = terrainElevationModeler.getTrianglesArray().get(i);
                 listHalfEdges.clear();
-                TerrainHalfEdge longestHEdgeOfNewTriangle = newTriangle.getLongestHalfEdge(listHalfEdges);
-                if (longestHEdgeOfNewTriangle != null && longestHEdgeOfNewTriangle.isHalfEdgePossibleTwin(longestHEdge, vertexCoincidentError)) {
+                TerrainHalfEdge longestHEdgeOfNewTriangle =
+                        newTriangle.getLongestHalfEdge(listHalfEdges);
+                if (longestHEdgeOfNewTriangle != null
+                        && longestHEdgeOfNewTriangle.isHalfEdgePossibleTwin(
+                                longestHEdge, vertexCoincidentError)) {
                     terrainElevationModeler.getTrianglesArray().clear();
                     return newTriangle;
                 }
             }
             terrainElevationModeler.getTrianglesArray().clear();
-
         }
 
         listHalfEdges.clear();
@@ -971,10 +1060,12 @@ public class TerrainMesh {
             TerrainHalfEdge halfEdge = mesh.halfEdges.get(i);
             halfEdges.add(halfEdge);
         }
-
     }
 
-    public void getTrianglesByTilesRange(TileRange tilesRange, List<TerrainTriangle> resultTriangles, Map<String, List<TerrainTriangle>> mapTileIndicesTriangles) {
+    public void getTrianglesByTilesRange(
+            TileRange tilesRange,
+            List<TerrainTriangle> resultTriangles,
+            Map<String, List<TerrainTriangle>> mapTileIndicesTriangles) {
         int trianglesCount = triangles.size();
         for (TerrainTriangle triangle : triangles) {
             if (triangle.getObjectStatus() == TerrainObjectStatus.DELETED) {
@@ -988,9 +1079,10 @@ public class TerrainMesh {
 
                 if (mapTileIndicesTriangles != null) {
                     String tileIndicesKey = triangle.getOwnerTileIndices().getString();
-                    List<TerrainTriangle> trianglesList = mapTileIndicesTriangles.computeIfAbsent(tileIndicesKey, k -> new ArrayList<>());
+                    List<TerrainTriangle> trianglesList =
+                            mapTileIndicesTriangles.computeIfAbsent(
+                                    tileIndicesKey, k -> new ArrayList<>());
                     trianglesList.add(triangle);
-
                 }
             }
         }
@@ -1003,12 +1095,15 @@ public class TerrainMesh {
         File file = new File(filePath);
         Files.deleteIfExists(file.toPath());
 
-        try (BigEndianDataOutputStream dataOutputStream = new BigEndianDataOutputStream(new BufferedOutputStream(new FileOutputStream(file)))) {
+        try (BigEndianDataOutputStream dataOutputStream =
+                new BigEndianDataOutputStream(
+                        new BufferedOutputStream(new FileOutputStream(file)))) {
             this.saveDataOutputStream(dataOutputStream);
         }
     }
 
-    public void saveDataOutputStream(BigEndianDataOutputStream dataOutputStream) throws IOException {
+    public void saveDataOutputStream(BigEndianDataOutputStream dataOutputStream)
+            throws IOException {
         this.setObjectsIdInList();
         this.setHalfEdgesStartVertexAsOutingHEdges();
 
@@ -1124,7 +1219,6 @@ public class TerrainMesh {
                 halfEdge.setTwin(twin);
             }
         }
-
     }
 
     public void setStartVertexAllHEdges() {
@@ -1148,12 +1242,14 @@ public class TerrainMesh {
             TerrainVertex endVertex = halfEdge.getEndVertex();
 
             if (startVertex != null) {
-                List<TerrainHalfEdge> outingEdges = mapVertexOutingHEdges.computeIfAbsent(startVertex, k -> new ArrayList<>());
+                List<TerrainHalfEdge> outingEdges =
+                        mapVertexOutingHEdges.computeIfAbsent(startVertex, k -> new ArrayList<>());
                 outingEdges.add(halfEdge);
             }
 
             if (endVertex != null) {
-                List<TerrainHalfEdge> incomingEdges = mapVertexIncomingHEdges.computeIfAbsent(endVertex, k -> new ArrayList<>());
+                List<TerrainHalfEdge> incomingEdges =
+                        mapVertexIncomingHEdges.computeIfAbsent(endVertex, k -> new ArrayList<>());
                 incomingEdges.add(halfEdge);
             }
         }
@@ -1184,11 +1280,12 @@ public class TerrainMesh {
                         continue;
                     }
                     if (incomingEdge.isTwineableByPointers(outingEdge)) {
-                        List<TerrainHalfEdge> twinables = mapHalfEdgeTwinables.computeIfAbsent(outingEdge, k2 -> new ArrayList<>());
+                        List<TerrainHalfEdge> twinables =
+                                mapHalfEdgeTwinables.computeIfAbsent(
+                                        outingEdge, k2 -> new ArrayList<>());
                         {
                             twinables.add(incomingEdge);
                         }
-
                     }
                 }
             }
@@ -1211,7 +1308,6 @@ public class TerrainMesh {
                 }
             }
         }
-
     }
 
     public boolean repairVertexTopology(TerrainVertex vertex) {
@@ -1226,13 +1322,13 @@ public class TerrainMesh {
             return true;
         }
 
-        if (vertex.getOutingHEdge() == null ||
-                vertex.getOutingHEdge().getObjectStatus() == TerrainObjectStatus.DELETED) {
+        if (vertex.getOutingHEdge() == null
+                || vertex.getOutingHEdge().getObjectStatus() == TerrainObjectStatus.DELETED) {
 
             TerrainHalfEdge validEdge = null;
             for (TerrainHalfEdge edge : this.halfEdges) {
-                if (edge.getObjectStatus() != TerrainObjectStatus.DELETED &&
-                        edge.getStartVertex() == vertex) {
+                if (edge.getObjectStatus() != TerrainObjectStatus.DELETED
+                        && edge.getStartVertex() == vertex) {
                     validEdge = edge;
                     break;
                 }
@@ -1240,7 +1336,10 @@ public class TerrainMesh {
 
             if (validEdge != null) {
                 vertex.setOutingHEdge(validEdge);
-                log.info("Repaired vertex {} by assigning valid outingHEdge {}", vertex.getId(), validEdge.getId());
+                log.info(
+                        "Repaired vertex {} by assigning valid outingHEdge {}",
+                        vertex.getId(),
+                        validEdge.getId());
             } else {
                 log.warn("Cannot repair vertex {} - no valid outgoing edges found", vertex.getId());
                 return false;
@@ -1250,21 +1349,29 @@ public class TerrainMesh {
         validation = vertex.validateTopology(10);
 
         if (validation.isValid()) {
-            log.info("Successfully repaired vertex {} topology - now has {} edges",
-                    vertex.getId(), validation.edgeCount());
+            log.info(
+                    "Successfully repaired vertex {} topology - now has {} edges",
+                    vertex.getId(),
+                    validation.edgeCount());
             return true;
         }
 
         if (validation.edgeCount() > 10 || validation.hasMultipleLoops()) {
-            log.warn("Vertex {} has complex topology ({} edges, multiloop={}). " +
-                            "Marking as boundary vertex (non-manifold accepted at tile boundaries).",
-                    vertex.getId(), validation.edgeCount(), validation.hasMultipleLoops());
+            log.warn(
+                    "Vertex {} has complex topology ({} edges, multiloop={}). Marking as boundary"
+                        + " vertex (non-manifold accepted at tile boundaries).",
+                    vertex.getId(),
+                    validation.edgeCount(),
+                    validation.hasMultipleLoops());
 
             return true;
         }
 
-        log.error("Failed to repair vertex {} topology (edges={}, multiloop={})",
-                vertex.getId(), validation.edgeCount(), validation.hasMultipleLoops());
+        log.error(
+                "Failed to repair vertex {} topology (edges={}, multiloop={})",
+                vertex.getId(),
+                validation.edgeCount(),
+                validation.hasMultipleLoops());
         return false;
     }
 
@@ -1281,8 +1388,11 @@ public class TerrainMesh {
 
             if (!validation.isValid()) {
                 corruptedCount++;
-                log.debug("Found corrupted vertex {} with {} edges (multiloop={})",
-                        vertex.getId(), validation.edgeCount(), validation.hasMultipleLoops());
+                log.debug(
+                        "Found corrupted vertex {} with {} edges (multiloop={})",
+                        vertex.getId(),
+                        validation.edgeCount(),
+                        validation.hasMultipleLoops());
 
                 if (repairVertexTopology(vertex)) {
                     repairedCount++;
@@ -1291,11 +1401,12 @@ public class TerrainMesh {
         }
 
         if (corruptedCount > 0) {
-            log.info("Mesh topology repair: {}/{} corrupted vertices repaired",
-                    repairedCount, corruptedCount);
+            log.info(
+                    "Mesh topology repair: {}/{} corrupted vertices repaired",
+                    repairedCount,
+                    corruptedCount);
         }
 
         return repairedCount;
     }
-
 }

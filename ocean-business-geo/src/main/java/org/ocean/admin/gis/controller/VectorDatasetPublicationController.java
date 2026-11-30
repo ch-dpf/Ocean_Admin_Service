@@ -25,14 +25,19 @@ public class VectorDatasetPublicationController {
     @PostMapping("/wms/publish")
     @Operation(summary = "直接发布矢量数据集动态WMS")
     @OperationLog(module = "GIS_PUBLICATION", type = OperationType.SUBMIT, description = "发布数据集WMS")
-    public ResponseResult<GisPublicationVO> publish(@Valid @RequestBody GisVectorRequests.Publish request) throws IOException {
+    public ResponseResult<GisPublicationVO> publish(
+            @Valid @RequestBody GisVectorRequests.Publish request) throws IOException {
         return ResponseResult.success(publications.publish(request));
     }
 
     @PutMapping("/{serviceCode}/styles")
     @Operation(summary = "更新数据集WMS样式，保持已发布数据版本")
-    @OperationLog(module = "GIS_PUBLICATION", type = OperationType.UPDATE, description = "更新数据集WMS样式")
-    public ResponseResult<GisPublicationVO> styles(@PathVariable String serviceCode,
+    @OperationLog(
+            module = "GIS_PUBLICATION",
+            type = OperationType.UPDATE,
+            description = "更新数据集WMS样式")
+    public ResponseResult<GisPublicationVO> styles(
+            @PathVariable String serviceCode,
             @RequestHeader(value = "If-Match", required = false) String ifMatch,
             @Valid @RequestBody GisVectorRequests.Publish request) {
         return ResponseResult.success(publications.updateStyles(serviceCode, ifMatch, request));

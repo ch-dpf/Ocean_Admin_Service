@@ -24,12 +24,14 @@ public class ApiExceptionLogRecorder {
     public static final String REQUEST_LOGGED_FLAG = "__api_exception_logged__";
     private static final long DEDUP_WINDOW_MILLIS = 30_000L;
 
-    private static final ConcurrentHashMap<String, Long> FINGERPRINT_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> FINGERPRINT_CACHE =
+            new ConcurrentHashMap<>();
 
     private final SysExceptionLogService exceptionLogService;
     private final JwtUtil jwtUtil;
 
-    public void record(HttpServletRequest request, Throwable throwable, String requestParamsOverride) {
+    public void record(
+            HttpServletRequest request, Throwable throwable, String requestParamsOverride) {
         if (request == null || throwable == null) {
             return;
         }
@@ -87,12 +89,15 @@ public class ApiExceptionLogRecorder {
             params.put("queryString", request.getQueryString());
         }
         if (request.getParameterMap() != null && !request.getParameterMap().isEmpty()) {
-            params.put("parameters", request.getParameterMap().entrySet().stream().collect(Collectors.toMap(
-                    Map.Entry::getKey,
-                    e -> Arrays.toString(e.getValue()),
-                    (a, b) -> a,
-                    LinkedHashMap::new
-            )));
+            params.put(
+                    "parameters",
+                    request.getParameterMap().entrySet().stream()
+                            .collect(
+                                    Collectors.toMap(
+                                            Map.Entry::getKey,
+                                            e -> Arrays.toString(e.getValue()),
+                                            (a, b) -> a,
+                                            LinkedHashMap::new)));
         }
         return truncate(params.toString(), 2000);
     }
@@ -113,22 +118,32 @@ public class ApiExceptionLogRecorder {
     }
 
     private String buildFingerprint(HttpServletRequest request, Throwable throwable) {
-        StackTraceElement top = throwable.getStackTrace() != null && throwable.getStackTrace().length > 0
-                ? throwable.getStackTrace()[0]
-                : null;
-        String topLocation = top == null ? "-" : (top.getClassName() + ":" + top.getMethodName() + ":" + top.getLineNumber());
+        StackTraceElement top =
+                throwable.getStackTrace() != null && throwable.getStackTrace().length > 0
+                        ? throwable.getStackTrace()[0]
+                        : null;
+        String topLocation =
+                top == null
+                        ? "-"
+                        : (top.getClassName()
+                                + ":"
+                                + top.getMethodName()
+                                + ":"
+                                + top.getLineNumber());
         String message = truncate(throwable.getMessage(), 300);
-        return String.join("|",
+        return String.join(
+                "|",
                 request.getMethod(),
                 request.getRequestURI(),
                 throwable.getClass().getName(),
                 String.valueOf(message),
-                topLocation
-        );
+                topLocation);
     }
 
     private void cleanupExpiredFingerprints(long now) {
-        FINGERPRINT_CACHE.entrySet().removeIf(entry -> now - entry.getValue() > DEDUP_WINDOW_MILLIS);
+        FINGERPRINT_CACHE
+                .entrySet()
+                .removeIf(entry -> now - entry.getValue() > DEDUP_WINDOW_MILLIS);
     }
 
     private String truncate(String value, int maxLength) {
@@ -141,4 +156,3 @@ public class ApiExceptionLogRecorder {
         return value.substring(0, maxLength);
     }
 }
-

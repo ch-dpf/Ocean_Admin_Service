@@ -42,7 +42,9 @@ public class AvailableTileSet {
         int maxDepth = GeographicTerrainTileUtils.getMaxTileDepthByPixelSizeMeters(pixelSizeMeters);
         boolean originIsLeftUp = false;
         for (int depth = 0; depth <= maxDepth; depth++) {
-            List<TileRange> tileRanges = mapDepthAvailableTileRanges.computeIfAbsent(depth, k -> new java.util.ArrayList<>());
+            List<TileRange> tileRanges =
+                    mapDepthAvailableTileRanges.computeIfAbsent(
+                            depth, k -> new java.util.ArrayList<>());
 
             GeographicExtension extensionCopy = new GeographicExtension();
             extensionCopy.copyFrom(extension);
@@ -51,7 +53,8 @@ public class AvailableTileSet {
             double minLat = extension.getMinLatitudeDeg();
             double maxLat = extension.getMaxLatitudeDeg();
             TileRange tilesRange = new TileRange();
-            GeographicTerrainTileUtils.selectTileIndicesArray(depth, minLon, maxLon, minLat, maxLat, tilesRange, originIsLeftUp);
+            GeographicTerrainTileUtils.selectTileIndicesArray(
+                    depth, minLon, maxLon, minLat, maxLat, tilesRange, originIsLeftUp);
 
             tilesRange = tilesRange.expand(1);
             tileRanges.add(tilesRange);
@@ -80,34 +83,54 @@ public class AvailableTileSet {
                 TileRange tileRangeB = noIntersectedTileRanges.get(j);
 
                 if (tileRangeA.intersects(tileRangeB)) {
-                    TileRangeIntersectionType tileRangeIntersectionType = tileRangeA.getIntersectionType(tileRangeB);
+                    TileRangeIntersectionType tileRangeIntersectionType =
+                            tileRangeA.getIntersectionType(tileRangeB);
 
-                    if (tileRangeIntersectionType == TileRangeIntersectionType.PARTIAL_OVERLAP || tileRangeIntersectionType == TileRangeIntersectionType.A_CONTAINS_B || tileRangeIntersectionType == TileRangeIntersectionType.B_CONTAINS_A || tileRangeIntersectionType == TileRangeIntersectionType.HORIZONTAL_FULL_TOUCHING || tileRangeIntersectionType == TileRangeIntersectionType.VERTICAL_FULL_TOUCHING) {
+                    if (tileRangeIntersectionType == TileRangeIntersectionType.PARTIAL_OVERLAP
+                            || tileRangeIntersectionType == TileRangeIntersectionType.A_CONTAINS_B
+                            || tileRangeIntersectionType == TileRangeIntersectionType.B_CONTAINS_A
+                            || tileRangeIntersectionType
+                                    == TileRangeIntersectionType.HORIZONTAL_FULL_TOUCHING
+                            || tileRangeIntersectionType
+                                    == TileRangeIntersectionType.VERTICAL_FULL_TOUCHING) {
 
                         tileRangeA.union(tileRangeB);
                         noIntersectedTileRanges.remove(tileRangeB);
 
                         i = -1;
                         break;
-                    } else if (tileRangeIntersectionType == TileRangeIntersectionType.A_CONTAINS_2_B_0 || tileRangeIntersectionType == TileRangeIntersectionType.A_CONTAINS_2_B_1) {
+                    } else if (tileRangeIntersectionType
+                                    == TileRangeIntersectionType.A_CONTAINS_2_B_0
+                            || tileRangeIntersectionType
+                                    == TileRangeIntersectionType.A_CONTAINS_2_B_1) {
 
-                        List<TileRange> splitTileRanges = split2ZonesTileRange(tileRangeA, tileRangeB, tileRangeIntersectionType);
+                        List<TileRange> splitTileRanges =
+                                split2ZonesTileRange(
+                                        tileRangeA, tileRangeB, tileRangeIntersectionType);
                         noIntersectedTileRanges.remove(tileRangeA);
                         noIntersectedTileRanges.remove(tileRangeB);
                         noIntersectedTileRanges.addAll(splitTileRanges);
                         i = -1;
                         break;
-                    } else if (tileRangeIntersectionType == TileRangeIntersectionType.B_CONTAINS_2_A_0 || tileRangeIntersectionType == TileRangeIntersectionType.B_CONTAINS_2_A_1) {
+                    } else if (tileRangeIntersectionType
+                                    == TileRangeIntersectionType.B_CONTAINS_2_A_0
+                            || tileRangeIntersectionType
+                                    == TileRangeIntersectionType.B_CONTAINS_2_A_1) {
 
-                        List<TileRange> splitTileRanges = split2ZonesTileRange(tileRangeB, tileRangeA, tileRangeIntersectionType);
+                        List<TileRange> splitTileRanges =
+                                split2ZonesTileRange(
+                                        tileRangeB, tileRangeA, tileRangeIntersectionType);
                         noIntersectedTileRanges.remove(tileRangeA);
                         noIntersectedTileRanges.remove(tileRangeB);
                         noIntersectedTileRanges.addAll(splitTileRanges);
                         i = -1;
                         break;
-                    } else if (tileRangeIntersectionType == TileRangeIntersectionType.A_CONTAINS_1_B_1) {
+                    } else if (tileRangeIntersectionType
+                            == TileRangeIntersectionType.A_CONTAINS_1_B_1) {
 
-                        List<TileRange> splitTileRanges = split3ZonesTileRange(tileRangeA, tileRangeB, tileRangeIntersectionType);
+                        List<TileRange> splitTileRanges =
+                                split3ZonesTileRange(
+                                        tileRangeA, tileRangeB, tileRangeIntersectionType);
                         noIntersectedTileRanges.remove(tileRangeA);
                         noIntersectedTileRanges.remove(tileRangeB);
                         noIntersectedTileRanges.addAll(splitTileRanges);
@@ -117,8 +140,12 @@ public class AvailableTileSet {
 
                 } else {
 
-                    TileRangeIntersectionType tileRangeIntersectionType = tileRangeA.getIntersectionType(tileRangeB);
-                    if (tileRangeIntersectionType == TileRangeIntersectionType.HORIZONTAL_FULL_TOUCHING || tileRangeIntersectionType == TileRangeIntersectionType.VERTICAL_FULL_TOUCHING) {
+                    TileRangeIntersectionType tileRangeIntersectionType =
+                            tileRangeA.getIntersectionType(tileRangeB);
+                    if (tileRangeIntersectionType
+                                    == TileRangeIntersectionType.HORIZONTAL_FULL_TOUCHING
+                            || tileRangeIntersectionType
+                                    == TileRangeIntersectionType.VERTICAL_FULL_TOUCHING) {
 
                         tileRangeA.union(tileRangeB);
                         noIntersectedTileRanges.remove(tileRangeB);
@@ -133,10 +160,14 @@ public class AvailableTileSet {
         return noIntersectedTileRanges;
     }
 
-    private List<TileRange> split3ZonesTileRange(TileRange tileRangeBig, TileRange tileRangeSmall, TileRangeIntersectionType intersectionType) {
+    private List<TileRange> split3ZonesTileRange(
+            TileRange tileRangeBig,
+            TileRange tileRangeSmall,
+            TileRangeIntersectionType intersectionType) {
 
         if (intersectionType != TileRangeIntersectionType.A_CONTAINS_1_B_1) {
-            throw new IllegalArgumentException("Invalid intersection type for split3ZonesTileRange: " + intersectionType);
+            throw new IllegalArgumentException(
+                    "Invalid intersection type for split3ZonesTileRange: " + intersectionType);
         }
 
         List<TileRange> resultTileRanges = new java.util.ArrayList<>();
@@ -155,7 +186,8 @@ public class AvailableTileSet {
                 int topY = bigMinY;
                 for (TileRange splitTileRangeX : splitTileRangesX) {
                     if (splitTileRangeX.intersects(tileRangeBig)) {
-                        List<TileRange> splitTileRangesY = splitTileRangeX.splitTileRangeByY(bottomY, topY);
+                        List<TileRange> splitTileRangesY =
+                                splitTileRangeX.splitTileRangeByY(bottomY, topY);
 
                         for (TileRange splitTileRangeY : splitTileRangesY) {
                             if (!splitTileRangeY.intersects(tileRangeBig)) {
@@ -178,7 +210,8 @@ public class AvailableTileSet {
                 int topY = bigMaxY + 1;
                 for (TileRange splitTileRangeX : splitTileRangesX) {
                     if (splitTileRangeX.intersects(tileRangeBig)) {
-                        List<TileRange> splitTileRangesY = splitTileRangeX.splitTileRangeByY(bottomY, topY);
+                        List<TileRange> splitTileRangesY =
+                                splitTileRangeX.splitTileRangeByY(bottomY, topY);
 
                         for (TileRange splitTileRangeY : splitTileRangesY) {
                             if (!splitTileRangeY.intersects(tileRangeBig)) {
@@ -203,7 +236,8 @@ public class AvailableTileSet {
                 int topY = bigMinY;
                 for (TileRange splitTileRangeX : splitTileRangesX) {
                     if (splitTileRangeX.intersects(tileRangeBig)) {
-                        List<TileRange> splitTileRangesY = splitTileRangeX.splitTileRangeByY(bottomY, topY);
+                        List<TileRange> splitTileRangesY =
+                                splitTileRangeX.splitTileRangeByY(bottomY, topY);
 
                         for (TileRange splitTileRangeY : splitTileRangesY) {
                             if (!splitTileRangeY.intersects(tileRangeBig)) {
@@ -226,7 +260,8 @@ public class AvailableTileSet {
                 int topY = bigMaxY + 1;
                 for (TileRange splitTileRangeX : splitTileRangesX) {
                     if (splitTileRangeX.intersects(tileRangeBig)) {
-                        List<TileRange> splitTileRangesY = splitTileRangeX.splitTileRangeByY(bottomY, topY);
+                        List<TileRange> splitTileRangesY =
+                                splitTileRangeX.splitTileRangeByY(bottomY, topY);
 
                         for (TileRange splitTileRangeY : splitTileRangesY) {
                             if (!splitTileRangeY.intersects(tileRangeBig)) {
@@ -242,10 +277,17 @@ public class AvailableTileSet {
         return resultTileRanges;
     }
 
-    private List<TileRange> split2ZonesTileRange(TileRange tileRangeBig, TileRange tileRangeSmall, TileRangeIntersectionType intersectionType) {
+    private List<TileRange> split2ZonesTileRange(
+            TileRange tileRangeBig,
+            TileRange tileRangeSmall,
+            TileRangeIntersectionType intersectionType) {
 
-        if (intersectionType != TileRangeIntersectionType.A_CONTAINS_2_B_0 && intersectionType != TileRangeIntersectionType.A_CONTAINS_2_B_1 && intersectionType != TileRangeIntersectionType.B_CONTAINS_2_A_0 && intersectionType != TileRangeIntersectionType.B_CONTAINS_2_A_1) {
-            throw new IllegalArgumentException("Invalid intersection type for split2ZonesTileRange: " + intersectionType);
+        if (intersectionType != TileRangeIntersectionType.A_CONTAINS_2_B_0
+                && intersectionType != TileRangeIntersectionType.A_CONTAINS_2_B_1
+                && intersectionType != TileRangeIntersectionType.B_CONTAINS_2_A_0
+                && intersectionType != TileRangeIntersectionType.B_CONTAINS_2_A_1) {
+            throw new IllegalArgumentException(
+                    "Invalid intersection type for split2ZonesTileRange: " + intersectionType);
         }
 
         List<TileRange> resultTileRanges = new java.util.ArrayList<>();

@@ -16,7 +16,9 @@ public record GisUploadChunkCommand(
         String vectorPlacement) {
 
     public GisUploadChunkCommand {
-        if (vectorPlacement == null || vectorPlacement.isBlank()) throw new IllegalArgumentException("矢量归组方式不能为空");
+        if (vectorPlacement == null || vectorPlacement.isBlank()) {
+            throw new IllegalArgumentException("矢量归组方式不能为空");
+        }
         if (requestId == null || requestId.isBlank()) {
             throw new IllegalArgumentException("上传请求标识不能为空");
         }
@@ -46,7 +48,8 @@ public record GisUploadChunkCommand(
         }
     }
 
-    public record BatchRequest(String requestId, Long dataSetId, String vectorPlacement, List<BatchFile> files) { }
+    public record BatchRequest(
+            String requestId, Long dataSetId, String vectorPlacement, List<BatchFile> files) {}
 
-    public record BatchFile(int fileIndex, String fileName, long fileSize) { }
+    public record BatchFile(int fileIndex, String fileName, long fileSize) {}
 }

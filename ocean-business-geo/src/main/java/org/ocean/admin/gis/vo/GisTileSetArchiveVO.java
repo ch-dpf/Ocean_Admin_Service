@@ -44,8 +44,10 @@ public class GisTileSetArchiveVO {
     private LocalDateTime lastDownloadTime;
     private String errorMessage;
     private Long version;
+
     @Schema(description = "打包阶段百分比；实时快照或工作量总量不可用时为null")
     private Integer packingPercent;
+
     private Boolean downloadAvailable;
     private LocalDateTime startTime;
     private LocalDateTime finishTime;
@@ -64,8 +66,12 @@ public class GisTileSetArchiveVO {
         totalBytes = null;
         processedBytes = null;
         packingPercent = null;
-        if (snapshot == null || progressEpoch == null || snapshot.revision().epoch() != progressEpoch
-                || snapshot.status() != archiveStatus) return;
+        if (snapshot == null
+                || progressEpoch == null
+                || snapshot.revision().epoch() != progressEpoch
+                || snapshot.status() != archiveStatus) {
+            return;
+        }
         currentStage = snapshot.stage().code();
         for (ProgressSnapshot.Metric metric : snapshot.metrics()) {
             if ("PACKED_FILES".equals(metric.code())) {

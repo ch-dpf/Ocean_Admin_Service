@@ -23,12 +23,13 @@ public class AuthSessionContractService {
     private final JwtUtil jwtUtil;
     private final AuthUserSessionService authUserSessionService;
 
-    public LoginSession createLoginSession(String username,
-                                           Long userId,
-                                           String deviceId,
-                                           int maxConcurrentSessions,
-                                           boolean forceLogin,
-                                           String replaceSessionId) {
+    public LoginSession createLoginSession(
+            String username,
+            Long userId,
+            String deviceId,
+            int maxConcurrentSessions,
+            boolean forceLogin,
+            String replaceSessionId) {
         String sessionId = UUID.randomUUID().toString();
         String token = jwtUtil.generateToken(username, userId, sessionId);
         long expiresInSeconds = jwtUtil.getExpirationTimeSeconds();
@@ -36,15 +37,15 @@ public class AuthSessionContractService {
         if (absoluteExpireAtSeconds == null) {
             throw new IllegalStateException("无法获取JWT绝对过期时间");
         }
-        AuthUserSessionService.RegistrationResult registration = authUserSessionService.registerSession(
-                userId,
-                deviceId,
-                sessionId,
-                absoluteExpireAtSeconds * 1000L,
-                maxConcurrentSessions,
-                forceLogin,
-                replaceSessionId
-        );
+        AuthUserSessionService.RegistrationResult registration =
+                authUserSessionService.registerSession(
+                        userId,
+                        deviceId,
+                        sessionId,
+                        absoluteExpireAtSeconds * 1000L,
+                        maxConcurrentSessions,
+                        forceLogin,
+                        replaceSessionId);
         return new LoginSession(
                 token,
                 sessionId,
@@ -52,8 +53,7 @@ public class AuthSessionContractService {
                 authUserSessionService.getIdleTimeoutSeconds(),
                 registration.getActiveSessionCount(),
                 registration.getEvictedSessionId(),
-                registration.getReplacedSessionId()
-        );
+                registration.getReplacedSessionId());
     }
 
     public AuthenticatedSession authenticate(String token) {
@@ -67,14 +67,21 @@ public class AuthSessionContractService {
             return null;
         }
         Long absoluteExpireAtSeconds = jwtUtil.getExpirationEpochSeconds(token);
-        if (absoluteExpireAtSeconds == null) return null;
+        if (absoluteExpireAtSeconds == null) {
+            return null;
+        }
         long started = System.nanoTime();
         try {
-            if (!authUserSessionService.isSessionActive(userId, sessionId, absoluteExpireAtSeconds * 1000L)) return null;
+            if (!authUserSessionService.isSessionActive(
+                    userId, sessionId, absoluteExpireAtSeconds * 1000L)) {
+                return null;
+            }
         } catch (DataAccessException ex) {
             // Redis不可用不能解释为Token过期，更不能跳过服务端撤销校验。
-            log.warn("认证会话存储暂不可用: elapsedMs={}, cause={}",
-                    (System.nanoTime() - started) / 1_000_000, ex.getClass().getSimpleName());
+            log.warn(
+                    "认证会话存储暂不可用: elapsedMs={}, cause={}",
+                    (System.nanoTime() - started) / 1_000_000,
+                    ex.getClass().getSimpleName());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "认证服务暂不可用，请稍后重试", ex);
         }
         return new AuthenticatedSession(userId, sessionId, username);
@@ -85,7 +92,10 @@ public class AuthSessionContractService {
     }
 
     public String resolveOwnedSessionId(String token, Long expectedUserId) {
-        if (token == null || token.isBlank() || expectedUserId == null || !jwtUtil.validateToken(token)) {
+        if (token == null
+                || token.isBlank()
+                || expectedUserId == null
+                || !jwtUtil.validateToken(token)) {
             return null;
         }
         Long tokenUserId = jwtUtil.getUserIdFromToken(token);
@@ -135,4 +145,3 @@ public class AuthSessionContractService {
         private final String username;
     }
 }
-

@@ -31,7 +31,8 @@ public class FilePreviewController {
     private final FilePreviewService previews;
 
     @GetMapping
-    public ResponseEntity<?> describe(@PathVariable Long groupId, HttpServletRequest request) throws IOException {
+    public ResponseEntity<?> describe(@PathVariable Long groupId, HttpServletRequest request)
+            throws IOException {
         return ResponseEntity.ok()
                 .header("Cache-Control", "private, no-store")
                 .body(ResponseResult.success(previews.describe(groupId, owner(request))));
@@ -50,7 +51,13 @@ public class FilePreviewController {
                 .header("Cache-Control", "private, no-store")
                 .body(
                         ResponseResult.success(
-                                previews.features(groupId, owner(request), revision, layerKey, after, limit)));
+                                previews.features(
+                                        groupId,
+                                        owner(request),
+                                        revision,
+                                        layerKey,
+                                        after,
+                                        limit)));
     }
 
     @GetMapping("/image")
@@ -86,12 +93,14 @@ public class FilePreviewController {
         input.forEach((key, value) -> parameters.put(key.toUpperCase(Locale.ROOT), value));
         Long owner = owner(request);
         try {
-            if (!"WMS".equalsIgnoreCase(required(parameters, "SERVICE")))
+            if (!"WMS".equalsIgnoreCase(required(parameters, "SERVICE"))) {
                 throw new IllegalArgumentException("SERVICE须为WMS");
-            if (!"1.3.0".equals(parameters.getOrDefault("VERSION", "1.3.0")))
+            }
+            if (!"1.3.0".equals(parameters.getOrDefault("VERSION", "1.3.0"))) {
                 throw new IllegalArgumentException("预览仅支持WMS 1.3.0");
+            }
             String operation = required(parameters, "REQUEST").toUpperCase(Locale.ROOT);
-            if (operation.equals("GETCAPABILITIES"))
+            if (operation.equals("GETCAPABILITIES")) {
                 return ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_XML)
                         .header("Cache-Control", "private, no-store")
@@ -99,29 +108,50 @@ public class FilePreviewController {
                                 capabilities(
                                         previews.describe(groupId, owner),
                                         request.getRequestURL().toString()));
-            if (!Set.of("GETMAP").contains(operation))
+            }
+            if (!Set.of("GETMAP").contains(operation)) {
                 throw new IllegalArgumentException("不支持该WMS操作");
+            }
             String layer = required(parameters, "LAYERS");
-            if (layer.contains(",")) throw new IllegalArgumentException("每个请求只支持一个来源集合");
+            if (layer.contains(",")) {
+                throw new IllegalArgumentException("每个请求只支持一个来源集合");
+            }
             String crs = required(parameters, "CRS").toUpperCase(Locale.ROOT);
-            if (!Set.of("EPSG:4326", "EPSG:3857", "CRS:84").contains(crs))
+            if (!Set.of("EPSG:4326", "EPSG:3857", "CRS:84").contains(crs)) {
                 throw new IllegalArgumentException("坐标系不受支持");
+            }
             double[] bbox = bounds(required(parameters, "BBOX"));
-            if (crs.equals("EPSG:4326")) bbox = new double[] {bbox[1], bbox[0], bbox[3], bbox[2]};
+            if (crs.equals("EPSG:4326")) {
+                bbox = new double[] {bbox[1], bbox[0], bbox[3], bbox[2]};
+            }
             int width = integer(parameters, "WIDTH", 0), height = integer(parameters, "HEIGHT", 0);
-            if (width < 1 || height < 1 || width > 2048 || height > 2048)
+            if (width < 1 || height < 1 || width > 2048 || height > 2048) {
                 throw new IllegalArgumentException("地图尺寸须为1至2048");
-            if (!"image/png".equals(parameters.getOrDefault("FORMAT", "image/png")))
+            }
+            if (!"image/png".equals(parameters.getOrDefault("FORMAT", "image/png"))) {
                 throw new IllegalArgumentException("仅支持image/png");
+            }
             String style = parameters.getOrDefault("STYLES", "");
-            if (!style.isBlank()) throw new IllegalArgumentException("文件预览仅支持原始默认样式");
+            if (!style.isBlank()) {
+                throw new IllegalArgumentException("文件预览仅支持原始默认样式");
+            }
             var options = options(Map.of("band", parameters.getOrDefault("BAND", "")), layer);
-            var image = previews.image(groupId, owner, required(parameters, "REVISION"), options, bbox, crs, width, height);
+            var image =
+                    previews.image(
+                            groupId,
+                            owner,
+                            required(parameters, "REVISION"),
+                            options,
+                            bbox,
+                            crs,
+                            width,
+                            height);
             byte[] body = image.bytes();
             if (!"TRUE".equalsIgnoreCase(parameters.getOrDefault("TRANSPARENT", "FALSE"))) {
                 String background = parameters.getOrDefault("BGCOLOR", "0xFFFFFF");
-                if (!background.matches("0[xX][0-9a-fA-F]{6}"))
+                if (!background.matches("0[xX][0-9a-fA-F]{6}")) {
                     throw new IllegalArgumentException("背景色无效");
+                }
                 var source = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(body));
                 var opaque =
                         new java.awt.image.BufferedImage(
@@ -168,7 +198,8 @@ public class FilePreviewController {
                 new StringBuilder(
                                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?><WMS_Capabilities"
                                     + " version=\"1.3.0\""
-                                    + " xmlns=\"http://www.opengis.net/wms\"><Service><Name>WMS</Name><Title>原始数据预览</Title>")
+                                    + " xmlns=\"http://www.opengis.net/wms\">"
+                                    + "<Service><Name>WMS</Name><Title>原始数据预览</Title>")
                         .append(online)
                         .append("</Service><Capability><Request>");
         for (String operation : List.of("GetCapabilities", "GetMap")) {
@@ -187,10 +218,13 @@ public class FilePreviewController {
                     .append(">");
         }
         result.append(
-                "</Request><Exception><Format>XML</Format></Exception><Layer><Title>原始数据</Title><CRS>EPSG:3857</CRS><CRS>EPSG:4326</CRS><CRS>CRS:84</CRS>");
+                "</Request><Exception><Format>XML</Format></Exception><Layer><Title>原始数据</Title>"
+                        + "<CRS>EPSG:3857</CRS><CRS>EPSG:4326</CRS><CRS>CRS:84</CRS>");
         if ("RASTER".equals(preview.path("descriptor").path("kind").asText())) {
             for (JsonNode layer : preview.path("descriptor").path("layers")) {
-                if (!layer.path("mapAvailable").asBoolean()) continue;
+                if (!layer.path("mapAvailable").asBoolean()) {
+                    continue;
+                }
                 JsonNode b = layer.path("bounds");
                 result.append("<Layer queryable=\"0\"><Name>")
                         .append(xml(layer.path("key").asText()))
@@ -229,7 +263,9 @@ public class FilePreviewController {
             if (result.length != 4
                     || Arrays.stream(result).anyMatch(v -> !Double.isFinite(v))
                     || result[0] >= result[2]
-                    || result[1] >= result[3]) throw new IllegalArgumentException("BBOX范围无效");
+                    || result[1] >= result[3]) {
+                throw new IllegalArgumentException("BBOX范围无效");
+            }
             return result;
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("BBOX格式无效");
@@ -246,13 +282,17 @@ public class FilePreviewController {
 
     private static String required(Map<String, String> values, String key) {
         String value = values.get(key);
-        if (value == null || value.isBlank()) throw new IllegalArgumentException("缺少参数" + key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("缺少参数" + key);
+        }
         return value;
     }
 
     private static Long owner(HttpServletRequest request) {
         Object operator = request.getAttribute(CurrentOperator.REQUEST_ATTRIBUTE);
-        if (operator instanceof CurrentOperator current) return current.userId();
+        if (operator instanceof CurrentOperator current) {
+            return current.userId();
+        }
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
     }
 

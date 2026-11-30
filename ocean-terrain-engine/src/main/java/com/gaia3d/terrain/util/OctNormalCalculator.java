@@ -12,8 +12,8 @@ import org.joml.Vector3f;
 public class OctNormalCalculator {
 
     public static Vector2f toShortNormal(Vector2f value) {
-        float x = (float) Math.round((clamp(value.x, -1.0f, 1.0f) * 0.5f + 0.5f) * 255.0f);
-        float y = (float) Math.round((clamp(value.y, -1.0f, 1.0f) * 0.5f + 0.5f) * 255.0f);
+        float x = (float) Math.round((clamp(value.x, -1.0F, 1.0F) * 0.5F + 0.5F) * 255.0F);
+        float y = (float) Math.round((clamp(value.y, -1.0F, 1.0F) * 0.5F + 0.5F) * 255.0F);
         return new Vector2f(x, y);
     }
 
@@ -46,6 +46,6 @@ public class OctNormalCalculator {
 
     public static byte[] encodeOctNormalByte(Vector3f normal) {
         Vector2f octNormal = encodeOctNormal(normal);
-        return new byte[]{(byte) octNormal.x, (byte) octNormal.y};
+        return new byte[] {(byte) octNormal.x, (byte) octNormal.y};
     }
 }

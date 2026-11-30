@@ -157,7 +157,8 @@ public class TerrainElevationDataQuadTree {
 
         if (terrainElevationDataList != null) {
             for (TerrainElevationData terrainElevationData : terrainElevationDataList) {
-                if (!geographicExtension.intersects(terrainElevationData.getGeographicExtension())) {
+                if (!geographicExtension.intersects(
+                        terrainElevationData.getGeographicExtension())) {
                     terrainElevationData.deleteCoverage();
                 }
             }
@@ -173,7 +174,8 @@ public class TerrainElevationDataQuadTree {
     public void deleteCoverageIfNotIntersects(GeographicExtension geographicExtension) {
         if (terrainElevationDataList != null) {
             for (TerrainElevationData terrainElevationData : terrainElevationDataList) {
-                if (!geographicExtension.intersects(terrainElevationData.getGeographicExtension())) {
+                if (!geographicExtension.intersects(
+                        terrainElevationData.getGeographicExtension())) {
                     terrainElevationData.deleteCoverage();
                 }
             }
@@ -195,7 +197,8 @@ public class TerrainElevationDataQuadTree {
         makeTree(maxDepth);
     }
 
-    public void getTerrainElevationDataArray(double lonDeg, double latDeg, List<TerrainElevationData> resultTerrainElevDataArray) {
+    public void getTerrainElevationDataArray(
+            double lonDeg, double latDeg, List<TerrainElevationData> resultTerrainElevDataArray) {
         for (TerrainElevationData terrainElevationData : terrainElevationDataList) {
             GeographicExtension geographicExtension = terrainElevationData.getGeographicExtension();
             if (geographicExtension.intersects(lonDeg, latDeg)) {
@@ -206,14 +209,17 @@ public class TerrainElevationDataQuadTree {
         if (children != null) {
             for (int j = 0; j < CHILDREN_COUNT; j++) {
                 if (children[j].geographicExtension.intersects(lonDeg, latDeg)) {
-                    children[j].getTerrainElevationDataArray(lonDeg, latDeg, resultTerrainElevDataArray);
+                    children[j].getTerrainElevationDataArray(
+                            lonDeg, latDeg, resultTerrainElevDataArray);
                     break;
                 }
             }
         }
     }
 
-    public void getTerrainElevationDataArray(GeographicExtension geoExtension, Map<TerrainElevationData, TerrainElevationData> terrainElevDataMap) {
+    public void getTerrainElevationDataArray(
+            GeographicExtension geoExtension,
+            Map<TerrainElevationData, TerrainElevationData> terrainElevDataMap) {
         for (TerrainElevationData terrainElevationData : terrainElevationDataList) {
             GeographicExtension geographicExtension = terrainElevationData.getGeographicExtension();
             if (geographicExtension.intersects(geoExtension)) {
@@ -230,15 +236,25 @@ public class TerrainElevationDataQuadTree {
         }
     }
 
-    public void getTerrainElevationDataArray(GeographicExtension geoExtension, List<TerrainElevationData> resultTerrainElevDataArray, int queryMark) {
+    public void getTerrainElevationDataArray(
+            GeographicExtension geoExtension,
+            List<TerrainElevationData> resultTerrainElevDataArray,
+            int queryMark) {
         double minLonDeg = geoExtension.getMinLongitudeDeg();
         double minLatDeg = geoExtension.getMinLatitudeDeg();
         double maxLonDeg = geoExtension.getMaxLongitudeDeg();
         double maxLatDeg = geoExtension.getMaxLatitudeDeg();
-        getTerrainElevationDataArray(minLonDeg, minLatDeg, maxLonDeg, maxLatDeg, resultTerrainElevDataArray, queryMark);
+        getTerrainElevationDataArray(
+                minLonDeg, minLatDeg, maxLonDeg, maxLatDeg, resultTerrainElevDataArray, queryMark);
     }
 
-    private void getTerrainElevationDataArray(double minLonDeg, double minLatDeg, double maxLonDeg, double maxLatDeg, List<TerrainElevationData> resultTerrainElevDataArray, int queryMark) {
+    private void getTerrainElevationDataArray(
+            double minLonDeg,
+            double minLatDeg,
+            double maxLonDeg,
+            double maxLatDeg,
+            List<TerrainElevationData> resultTerrainElevDataArray,
+            int queryMark) {
         if (!geographicExtension.intersects(minLonDeg, minLatDeg, maxLonDeg, maxLatDeg)) {
             return;
         }
@@ -257,8 +273,15 @@ public class TerrainElevationDataQuadTree {
 
         if (children != null) {
             for (int j = 0; j < CHILDREN_COUNT; j++) {
-                if (children[j].geographicExtension.intersects(minLonDeg, minLatDeg, maxLonDeg, maxLatDeg)) {
-                    children[j].getTerrainElevationDataArray(minLonDeg, minLatDeg, maxLonDeg, maxLatDeg, resultTerrainElevDataArray, queryMark);
+                if (children[j].geographicExtension.intersects(
+                        minLonDeg, minLatDeg, maxLonDeg, maxLatDeg)) {
+                    children[j].getTerrainElevationDataArray(
+                            minLonDeg,
+                            minLatDeg,
+                            maxLonDeg,
+                            maxLatDeg,
+                            resultTerrainElevDataArray,
+                            queryMark);
                 }
             }
         }

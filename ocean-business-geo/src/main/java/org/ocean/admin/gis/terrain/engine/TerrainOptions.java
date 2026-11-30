@@ -25,8 +25,10 @@ public record TerrainOptions(
             throw new IllegalArgumentException("地形像素间距必须为正数");
         }
         for (int depth = 0; depth < 22; depth++) {
-            double tileSpanMeters = Math.toRadians(180d / Math.scalb(1d, depth)) * 6378137d;
-            if (tileSpanMeters <= pixelSizeMeters * 256d) return depth + 1;
+            double tileSpanMeters = Math.toRadians(180D / Math.scalb(1D, depth)) * 6378137D;
+            if (tileSpanMeters <= pixelSizeMeters * 256D) {
+                return depth + 1;
+            }
         }
         return 22;
     }
@@ -37,8 +39,12 @@ public record TerrainOptions(
             throw new IllegalArgumentException("地形输出格式仅支持 QUANTIZED_MESH 或 HEIGHTMAP_PNG16");
         }
         if ("HEIGHTMAP_PNG16".equals(outputFormat)) {
-            if (continuePrevious) throw new IllegalArgumentException("PNG16 地形暂不支持断点续跑，请创建新任务");
-            if (!generateLayerJson) throw new IllegalArgumentException("PNG16 地形必须生成成果元数据");
+            if (continuePrevious) {
+                throw new IllegalArgumentException("PNG16 地形暂不支持断点续跑，请创建新任务");
+            }
+            if (!generateLayerJson) {
+                throw new IllegalArgumentException("PNG16 地形必须生成成果元数据");
+            }
             calculateNormals = false;
         }
         if (minDepth < 0 || minDepth > 22) {
@@ -57,9 +63,8 @@ public record TerrainOptions(
             throw new IllegalArgumentException("mosaicSize 必须大于 0");
         }
         geoid = geoid == null || geoid.isBlank() ? "Ellipsoid" : geoid.trim();
-        interpolationType = interpolationType == null
-                ? InterpolationType.BILINEAR
-                : interpolationType;
+        interpolationType =
+                interpolationType == null ? InterpolationType.BILINEAR : interpolationType;
     }
 
     public static TerrainOptions defaults() {
@@ -74,7 +79,8 @@ public record TerrainOptions(
                 true,
                 false,
                 false,
-                true, "QUANTIZED_MESH");
+                true,
+                "QUANTIZED_MESH");
     }
 
     public static TerrainOptions from(TerrainProcessingParameters parameters) {
@@ -89,10 +95,11 @@ public record TerrainOptions(
         }
         InterpolationType interpolation;
         try {
-            interpolation = parameters.interpolationType() == null
-                    ? InterpolationType.BILINEAR
-                    : InterpolationType.valueOf(
-                            parameters.interpolationType().toUpperCase(Locale.ROOT));
+            interpolation =
+                    parameters.interpolationType() == null
+                            ? InterpolationType.BILINEAR
+                            : InterpolationType.valueOf(
+                                    parameters.interpolationType().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("地形插值算法仅支持 NEAREST 或 BILINEAR", ex);
         }

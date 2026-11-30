@@ -31,7 +31,8 @@ public class GaiaBoundingBox implements Serializable {
     private double maxX, maxY, maxZ;
     private boolean isInit = false;
 
-    public GaiaBoundingBox(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+    public GaiaBoundingBox(
+            double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
         this.minX = minX;
         this.minY = minY;
         this.minZ = minZ;
@@ -62,7 +63,13 @@ public class GaiaBoundingBox implements Serializable {
     }
 
     public boolean isValid() {
-        boolean isInvalid = Double.isNaN(minX) || Double.isNaN(minY) || Double.isNaN(minZ) || Double.isNaN(maxX) || Double.isNaN(maxY) || Double.isNaN(maxZ);
+        boolean isInvalid =
+                Double.isNaN(minX)
+                        || Double.isNaN(minY)
+                        || Double.isNaN(minZ)
+                        || Double.isNaN(maxX)
+                        || Double.isNaN(maxY)
+                        || Double.isNaN(maxZ);
         boolean isInverted = minX > maxX || minY > maxY || minZ > maxZ;
         boolean isZeroVolume = (minX == maxX) || (minY == maxY) || (minZ == maxZ);
 
@@ -103,7 +110,12 @@ public class GaiaBoundingBox implements Serializable {
 
     public boolean intersectsPoint(Vector3d point) {
 
-        return !(point.x < minX) && !(point.x > maxX) && !(point.y < minY) && !(point.y > maxY) && !(point.z < minZ) && !(point.z > maxZ);
+        return !(point.x < minX)
+                && !(point.x > maxX)
+                && !(point.y < minY)
+                && !(point.y > maxY)
+                && !(point.z < minZ)
+                && !(point.z > maxZ);
     }
 
     public boolean intersectsTriangle(GaiaTriangle triangle) {
@@ -155,7 +167,8 @@ public class GaiaBoundingBox implements Serializable {
         return intersectsAASegmentsToTriangle(trianglePlane, point1, point2, point3);
     }
 
-    private boolean intersectsAASegmentsToTriangle(GaiaPlane trianglePlane, Vector3d point1, Vector3d point2, Vector3d point3) {
+    private boolean intersectsAASegmentsToTriangle(
+            GaiaPlane trianglePlane, Vector3d point1, Vector3d point2, Vector3d point3) {
         Vector3d normal = trianglePlane.getNormal();
         PlaneType bestPlane = GeometryUtils.getBestPlaneToProject(normal);
         if (bestPlane == null) {
@@ -163,49 +176,71 @@ public class GaiaBoundingBox implements Serializable {
             return false;
         }
 
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 0, minX, maxX, minY, minZ)) {
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 0, minX, maxX, minY, minZ)) {
             return true;
         }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 0, minX, maxX, maxY, minZ)) {
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 0, minX, maxX, maxY, minZ)) {
             return true;
         }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 0, minX, maxX, minY, maxZ)) {
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 0, minX, maxX, minY, maxZ)) {
             return true;
         }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 0, minX, maxX, maxY, maxZ)) {
-            return true;
-        }
-
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 1, minY, maxY, minX, minZ)) {
-            return true;
-        }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 1, minY, maxY, maxX, minZ)) {
-            return true;
-        }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 1, minY, maxY, minX, maxZ)) {
-            return true;
-        }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 1, minY, maxY, maxX, maxZ)) {
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 0, minX, maxX, maxY, maxZ)) {
             return true;
         }
 
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 2, minZ, maxZ, minX, minY)) {
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 1, minY, maxY, minX, minZ)) {
             return true;
         }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 2, minZ, maxZ, maxX, minY)) {
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 1, minY, maxY, maxX, minZ)) {
             return true;
         }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 2, minZ, maxZ, minX, maxY)) {
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 1, minY, maxY, minX, maxZ)) {
             return true;
         }
-        if (intersectsAASegmentToTriangle(trianglePlane, point1, point2, point3, bestPlane, 2, minZ, maxZ, maxX, maxY)) {
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 1, minY, maxY, maxX, maxZ)) {
+            return true;
+        }
+
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 2, minZ, maxZ, minX, minY)) {
+            return true;
+        }
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 2, minZ, maxZ, maxX, minY)) {
+            return true;
+        }
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 2, minZ, maxZ, minX, maxY)) {
+            return true;
+        }
+        if (intersectsAASegmentToTriangle(
+                trianglePlane, point1, point2, point3, bestPlane, 2, minZ, maxZ, maxX, maxY)) {
             return true;
         }
 
         return false;
     }
 
-    private boolean intersectsAASegmentToTriangle(GaiaPlane trianglePlane, Vector3d point1, Vector3d point2, Vector3d point3, PlaneType bestPlane, int axis, double segmentMin, double segmentMax, double fixed1, double fixed2) {
+    private boolean intersectsAASegmentToTriangle(
+            GaiaPlane trianglePlane,
+            Vector3d point1,
+            Vector3d point2,
+            Vector3d point3,
+            PlaneType bestPlane,
+            int axis,
+            double segmentMin,
+            double segmentMax,
+            double fixed1,
+            double fixed2) {
         try {
             double aCoeff = trianglePlane.getA();
             double bCoeff = trianglePlane.getB();
@@ -283,7 +318,9 @@ public class GaiaBoundingBox implements Serializable {
                 cx = point3.y;
                 cy = point3.z;
             } else {
-                log.error("[ERROR][intersectsAASegmentToTriangle] : Projection failed, one of the points is null.");
+                log.error(
+                        "[ERROR][intersectsAASegmentToTriangle] : Projection failed, one of the"
+                            + " points is null.");
                 return false;
             }
 
@@ -300,7 +337,10 @@ public class GaiaBoundingBox implements Serializable {
 
             return !(hasNeg && hasPos);
         } catch (Exception e) {
-            log.error("[ERROR][intersectsAASegmentToTriangle] : Exception occurred while checking intersection.", e);
+            log.error(
+                    "[ERROR][intersectsAASegmentToTriangle] : Exception occurred while checking"
+                        + " intersection.",
+                    e);
             return false;
         }
     }
@@ -544,16 +584,25 @@ public class GaiaBoundingBox implements Serializable {
 
     public GaiaBoundingBox convertLocalToLonlatBoundingBox(Vector3d center) {
         Vector3d centerWorldCoordinate = GlobeUtils.geographicToCartesianWgs84(center);
-        Matrix4d transformMatrix = GlobeUtils.transformMatrixAtCartesianPointWgs84(centerWorldCoordinate);
+        Matrix4d transformMatrix =
+                GlobeUtils.transformMatrixAtCartesianPointWgs84(centerWorldCoordinate);
 
         Vector3d minLocalCoordinate = new Vector3d(minX, minY, minZ);
         Matrix4d minTransformMatrix = transformMatrix.translate(minLocalCoordinate, new Matrix4d());
-        Vector3d minWorldCoordinate = new Vector3d(minTransformMatrix.m30(), minTransformMatrix.m31(), minTransformMatrix.m32());
+        Vector3d minWorldCoordinate =
+                new Vector3d(
+                        minTransformMatrix.m30(),
+                        minTransformMatrix.m31(),
+                        minTransformMatrix.m32());
         minWorldCoordinate = GlobeUtils.cartesianToGeographicWgs84(minWorldCoordinate);
 
         Vector3d maxLocalCoordinate = new Vector3d(maxX, maxY, maxZ);
         Matrix4d maxTransformMatrix = transformMatrix.translate(maxLocalCoordinate, new Matrix4d());
-        Vector3d maxWorldCoordinate = new Vector3d(maxTransformMatrix.m30(), maxTransformMatrix.m31(), maxTransformMatrix.m32());
+        Vector3d maxWorldCoordinate =
+                new Vector3d(
+                        maxTransformMatrix.m30(),
+                        maxTransformMatrix.m31(),
+                        maxTransformMatrix.m32());
         maxWorldCoordinate = GlobeUtils.cartesianToGeographicWgs84(maxWorldCoordinate);
 
         GaiaBoundingBox result = new GaiaBoundingBox();
@@ -592,7 +641,12 @@ public class GaiaBoundingBox implements Serializable {
     }
 
     public boolean contains(GaiaBoundingBox boundingBox) {
-        return minX <= boundingBox.getMinX() && minY <= boundingBox.getMinY() && minZ <= boundingBox.getMinZ() && maxX >= boundingBox.getMaxX() && maxY >= boundingBox.getMaxY() && maxZ >= boundingBox.getMaxZ();
+        return minX <= boundingBox.getMinX()
+                && minY <= boundingBox.getMinY()
+                && minZ <= boundingBox.getMinZ()
+                && maxX >= boundingBox.getMaxX()
+                && maxY >= boundingBox.getMaxY()
+                && maxZ >= boundingBox.getMaxZ();
     }
 
     public GaiaBoundingBox clone() {
@@ -662,7 +716,12 @@ public class GaiaBoundingBox implements Serializable {
     }
 
     public boolean isBoxInside(GaiaBoundingBox box) {
-        return box.getMinX() >= minX && box.getMinY() >= minY && box.getMinZ() >= minZ && box.getMaxX() <= maxX && box.getMaxY() <= maxY && box.getMaxZ() <= maxZ;
+        return box.getMinX() >= minX
+                && box.getMinY() >= minY
+                && box.getMinZ() >= minZ
+                && box.getMaxX() <= maxX
+                && box.getMaxY() <= maxY
+                && box.getMaxZ() <= maxZ;
     }
 
     public GaiaBoundingBox createCubeFromMinPosition() {
@@ -685,7 +744,6 @@ public class GaiaBoundingBox implements Serializable {
                 new Vector3d(minX, minY, maxZ),
                 new Vector3d(maxX, minY, maxZ),
                 new Vector3d(maxX, maxY, maxZ),
-                new Vector3d(minX, maxY, maxZ)
-        );
+                new Vector3d(minX, maxY, maxZ));
     }
 }

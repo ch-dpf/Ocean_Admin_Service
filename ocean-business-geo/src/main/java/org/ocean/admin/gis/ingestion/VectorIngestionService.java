@@ -37,22 +37,52 @@ public class VectorIngestionService {
     private final VectorDataSetStyleService dataSetStyles;
     private final ObjectMapper objectMapper;
 
-    public VectorLayerService.VectorExtraction importFeatures(GisFileMeta claim, GisFileGroup group,
-            List<GisFileMeta> members, Runnable guard, Runnable heartbeat, Consumer<ProgressStage> progress,
-            MetadataOutput output) throws Exception {
+    public VectorLayerService.VectorExtraction importFeatures(
+            GisFileMeta claim,
+            GisFileGroup group,
+            List<GisFileMeta> members,
+            Runnable guard,
+            Runnable heartbeat,
+            Consumer<ProgressStage> progress,
+            MetadataOutput output)
+            throws Exception {
         vectorResources.capture(claim, group, members, guard, heartbeat, progress);
-        try (var context = datasetReader.prepareVectorIngestion(group, members, heartbeat, progress)) {
-            progress.accept(ProgressStage.determinate("METADATA_READING", "读取文件组空间信息", 0, 1, ProgressUnit.OPERATION));
+        try (var context =
+                datasetReader.prepareVectorIngestion(group, members, heartbeat, progress)) {
+            progress.accept(
+                    ProgressStage.determinate(
+                            "METADATA_READING", "读取文件组空间信息", 0, 1, ProgressUnit.OPERATION));
             List<VectorLayerService.ImportLayer> inputs = new ArrayList<>();
             for (var source : context.vectors()) {
                 heartbeat.run();
                 var item = output.add(source.key(), source.name());
-                GeoJsonIngestionReader.readMetadata(source.geoJsonPath(), item, heartbeat, progress, geoJsonReader, objectMapper);
-                output.preserveSource(item, source.sourceCrs(), source.sourceExtent(), source.metadata());
-                long count = objectMapper.readTree(item.getExtraMetadata()).path("featureCount").asLong();
-                String collectionKey = source.metadata() == null ? source.key()
-                        : source.metadata().path("sourceCollectionKey").asText(source.key());
-                inputs.add(new VectorLayerService.ImportLayer(source.key(), collectionKey, source.name(), source.geoJsonPath(), count));
+                GeoJsonIngestionReader.readMetadata(
+                        source.geoJsonPath(),
+                        item,
+                        heartbeat,
+                        progress,
+                        geoJsonReader,
+                        objectMapper);
+                output.preserveSource(
+                        item, source.sourceCrs(), source.sourceExtent(), source.metadata());
+                long count =
+                        objectMapper
+                                .readTree(item.getExtraMetadata())
+                                .path("featureCount")
+                                .asLong();
+                String collectionKey =
+                        source.metadata() == null
+                                ? source.key()
+                                : source.metadata()
+                                        .path("sourceCollectionKey")
+                                        .asText(source.key());
+                inputs.add(
+                        new VectorLayerService.ImportLayer(
+                                source.key(),
+                                collectionKey,
+                                source.name(),
+                                source.geoJsonPath(),
+                                count));
             }
             VectorLayerService.VectorExtraction result = null;
             if (!inputs.isEmpty()) {
@@ -81,8 +111,9 @@ public class VectorIngestionService {
         dataSetStyles.require(claim.getDataSetId(), true);
         for (Long layerId : result.layerIds()) {
             // 工作包构建时已登记数量和范围，保留已有汇总。
-            if (vectorFeatures.setLayerStatus(layerId, "READY") != 1)
+            if (vectorFeatures.setLayerStatus(layerId, "READY") != 1) {
                 throw new IllegalStateException("矢量图层提取结果提交失败: " + claim.getId());
+            }
         }
         styles.bumpDataSetRevision(claim.getDataSetId(), true, true);
     }

@@ -14,7 +14,13 @@ public class GeographicExtension {
     private Vector3d minGeographicCoordDeg = new Vector3d();
     private Vector3d maxGeographicCoordDeg = new Vector3d();
 
-    public void setDegrees(double minLonDeg, double minLatDeg, double minAlt, double maxLonDeg, double maxLatDeg, double maxAlt) {
+    public void setDegrees(
+            double minLonDeg,
+            double minLatDeg,
+            double minAlt,
+            double maxLonDeg,
+            double maxLatDeg,
+            double maxAlt) {
         minGeographicCoordDeg.set(minLonDeg, minLatDeg, minAlt);
         maxGeographicCoordDeg.set(maxLonDeg, maxLatDeg, maxAlt);
     }
@@ -104,11 +110,17 @@ public class GeographicExtension {
     }
 
     public Vector3d getMidPoint() {
-        return new Vector3d((maxGeographicCoordDeg.x + minGeographicCoordDeg.x) / 2.0, (maxGeographicCoordDeg.y + minGeographicCoordDeg.y) / 2.0, (maxGeographicCoordDeg.z + minGeographicCoordDeg.z) / 2.0);
+        return new Vector3d(
+                (maxGeographicCoordDeg.x + minGeographicCoordDeg.x) / 2.0,
+                (maxGeographicCoordDeg.y + minGeographicCoordDeg.y) / 2.0,
+                (maxGeographicCoordDeg.z + minGeographicCoordDeg.z) / 2.0);
     }
 
     public boolean intersects(double lonDeg, double latDeg) {
-        return lonDeg >= minGeographicCoordDeg.x && lonDeg <= maxGeographicCoordDeg.x && latDeg >= minGeographicCoordDeg.y && latDeg <= maxGeographicCoordDeg.y;
+        return lonDeg >= minGeographicCoordDeg.x
+                && lonDeg <= maxGeographicCoordDeg.x
+                && latDeg >= minGeographicCoordDeg.y
+                && latDeg <= maxGeographicCoordDeg.y;
     }
 
     public boolean intersects(GeographicExtension geographicExtension) {
@@ -118,11 +130,13 @@ public class GeographicExtension {
             return false;
         } else if (geographicExtension.minGeographicCoordDeg.y > this.maxGeographicCoordDeg.y) {
             return false;
-        } else {return !(geographicExtension.maxGeographicCoordDeg.y < this.minGeographicCoordDeg.y);}
-
+        } else {
+            return !(geographicExtension.maxGeographicCoordDeg.y < this.minGeographicCoordDeg.y);
+        }
     }
 
-    public boolean intersects(double minLonDeg, double minLatDeg, double maxLonDeg, double maxLatDeg) {
+    public boolean intersects(
+            double minLonDeg, double minLatDeg, double maxLonDeg, double maxLatDeg) {
         if (minLonDeg > this.maxGeographicCoordDeg.x) {
             return false;
         } else if (maxLonDeg < this.minGeographicCoordDeg.x) {
@@ -134,8 +148,16 @@ public class GeographicExtension {
         }
     }
 
-    public boolean intersectsBox(double minLonDeg, double minLatDeg, double maxLonDeg, double maxLatDeg) {
-        return minLonDeg >= minGeographicCoordDeg.x && minLonDeg <= maxGeographicCoordDeg.x && minLatDeg >= minGeographicCoordDeg.y && minLatDeg <= maxGeographicCoordDeg.y && maxLonDeg >= minGeographicCoordDeg.x && maxLonDeg <= maxGeographicCoordDeg.x && maxLatDeg >= minGeographicCoordDeg.y && maxLatDeg <= maxGeographicCoordDeg.y;
+    public boolean intersectsBox(
+            double minLonDeg, double minLatDeg, double maxLonDeg, double maxLatDeg) {
+        return minLonDeg >= minGeographicCoordDeg.x
+                && minLonDeg <= maxGeographicCoordDeg.x
+                && minLatDeg >= minGeographicCoordDeg.y
+                && minLatDeg <= maxGeographicCoordDeg.y
+                && maxLonDeg >= minGeographicCoordDeg.x
+                && maxLonDeg <= maxGeographicCoordDeg.x
+                && maxLatDeg >= minGeographicCoordDeg.y
+                && maxLatDeg <= maxGeographicCoordDeg.y;
     }
 
     public boolean intersectsLongitude(double lonDeg) {

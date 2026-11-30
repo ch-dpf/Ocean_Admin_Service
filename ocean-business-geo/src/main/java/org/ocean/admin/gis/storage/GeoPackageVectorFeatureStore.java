@@ -23,23 +23,47 @@ public class GeoPackageVectorFeatureStore implements VectorFeatureStore {
     private final org.ocean.admin.gis.service.GisStorageService storage;
     private final ObjectMapper json;
 
-    @Override public String storageType() { return "GPKG"; }
-
     @Override
-    public List<GisVectorFeature> features(GisVectorLayer layer, GisVectorResource resource,
-            long after, int limit, double[] bbox, Long featureId) throws IOException {
-        return StreamSupport.stream(packages.query(resource.getStorageKey(), "l_" + layer.getId(),
-                        after, limit, bbox, featureId).path("items").spliterator(), false)
-                .map(row -> json.treeToValue(row.path("value"), GisVectorFeature.class)).toList();
+    public String storageType() {
+        return "GPKG";
     }
 
     @Override
-    public void export(GisVectorResource resource, List<GisVectorLayer> layers, BatchConsumer consumer) throws IOException {
+    public List<GisVectorFeature> features(
+            GisVectorLayer layer,
+            GisVectorResource resource,
+            long after,
+            int limit,
+            double[] bbox,
+            Long featureId)
+            throws IOException {
+        return StreamSupport.stream(
+                        packages.query(
+                                        resource.getStorageKey(),
+                                        "l_" + layer.getId(),
+                                        after,
+                                        limit,
+                                        bbox,
+                                        featureId)
+                                .path("items")
+                                .spliterator(),
+                        false)
+                .map(row -> json.treeToValue(row.path("value"), GisVectorFeature.class))
+                .toList();
+    }
+
+    @Override
+    public void export(
+            GisVectorResource resource, List<GisVectorLayer> layers, BatchConsumer consumer)
+            throws IOException {
         long temporaryId = IdWorker.getId();
         String outputKey = storage.vectorKey(resource.getDataSetId(), temporaryId, "ndjson");
         var output = packages.path(outputKey);
         try {
-            packages.export(resource.getStorageKey(), layers.stream().map(GisVectorLayer::getId).toList(), outputKey);
+            packages.export(
+                    resource.getStorageKey(),
+                    layers.stream().map(GisVectorLayer::getId).toList(),
+                    outputKey);
             try (var input = Files.newBufferedReader(output)) {
                 var batch = new ArrayList<GisVectorFeature>(100);
                 String line;
@@ -50,7 +74,9 @@ public class GeoPackageVectorFeatureStore implements VectorFeatureStore {
                         batch.clear();
                     }
                 }
-                if (!batch.isEmpty()) consumer.accept(batch);
+                if (!batch.isEmpty()) {
+                    consumer.accept(batch);
+                }
             }
         } finally {
             Files.deleteIfExists(output);

@@ -17,12 +17,12 @@ public record ProgressStage(
         message = message == null ? "" : message;
         boolean noWorkload = completed == null && total == null && unit == null;
         boolean completeWorkload = completed != null && total != null && unit != null;
-        boolean countingWorkload = completed != null && total == null && unit != null && completed >= 0;
+        boolean countingWorkload =
+                completed != null && total == null && unit != null && completed >= 0;
         if (!noWorkload && !completeWorkload && !countingWorkload) {
             throw new IllegalArgumentException("任务阶段工作量必须完整提供");
         }
-        if (completeWorkload
-                && (total < 1 || completed < 0 || completed > total)) {
+        if (completeWorkload && (total < 1 || completed < 0 || completed > total)) {
             throw new IllegalArgumentException("任务阶段工作量不合法");
         }
     }
@@ -32,11 +32,7 @@ public record ProgressStage(
     }
 
     public static ProgressStage determinate(
-            String code,
-            String message,
-            long completed,
-            long total,
-            ProgressUnit unit) {
+            String code, String message, long completed, long total, ProgressUnit unit) {
         return new ProgressStage(code, message, completed, total, unit);
     }
 
@@ -45,7 +41,8 @@ public record ProgressStage(
     }
 
     /** 扫描总量未知时只报告已扫描条目数，不计算百分比。 */
-    public static ProgressStage counting(String code, String message, long completed, ProgressUnit unit) {
+    public static ProgressStage counting(
+            String code, String message, long completed, ProgressUnit unit) {
         return new ProgressStage(code, message, completed, null, unit);
     }
 
@@ -62,14 +59,25 @@ public record ProgressStage(
             private ProgressStage previous;
             private long reportedAt;
 
-            @Override public void accept(ProgressStage value) {
-                if (value.equals(previous)) return;
+            @Override
+            public void accept(ProgressStage value) {
+                if (value.equals(previous)) {
+                    return;
+                }
                 long now = System.nanoTime();
-                boolean boundary = previous == null || !previous.code().equals(value.code())
-                        || previous.unit() != value.unit() || !java.util.Objects.equals(previous.total(), value.total())
-                        || (value.completed() != null && previous.completed() != null && value.completed() < previous.completed())
-                        || (value.total() != null && value.total().equals(value.completed()));
-                if (!boundary && now - reportedAt < 500_000_000L) return;
+                boolean boundary =
+                        previous == null
+                                || !previous.code().equals(value.code())
+                                || previous.unit() != value.unit()
+                                || !java.util.Objects.equals(previous.total(), value.total())
+                                || (value.completed() != null
+                                        && previous.completed() != null
+                                        && value.completed() < previous.completed())
+                                || (value.total() != null
+                                        && value.total().equals(value.completed()));
+                if (!boundary && now - reportedAt < 500_000_000L) {
+                    return;
+                }
                 sink.accept(value);
                 previous = value;
                 reportedAt = now;

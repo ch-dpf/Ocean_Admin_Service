@@ -11,12 +11,30 @@ import org.ocean.admin.gis.entity.GisProcessingTask;
 @Mapper
 public interface GisProcessingTaskMapper extends BaseMapper<GisProcessingTask> {
 
+    /**
+     * 锁定指定的有效处理任务。
+     *
+     * @param taskId 处理任务编号
+     * @return 有效任务的编号，找不到时返回 null
+     */
     @Select("SELECT id FROM ocean_gis.gis_processing_task WHERE id = #{taskId} AND deleted = 0 FOR UPDATE")
     Long lockActiveTask(@Param("taskId") Long taskId);
 
+    /**
+     * 物理删除处理任务记录。
+     *
+     * @param taskId 处理任务编号
+     * @return 受影响的记录数
+     */
     @Delete("DELETE FROM ocean_gis.gis_processing_task WHERE id = #{taskId}")
     int deletePermanently(@Param("taskId") Long taskId);
 
+    /**
+     * 为指定进度编号分配下一轮进度版本。
+     *
+     * @param progressId 接入或处理进度编号
+     * @return 新分配的进度版本
+     */
     @org.apache.ibatis.annotations.Select(value = "UPDATE ocean_gis.gis_processing_task "
             + "SET progress_epoch = progress_epoch + 1 "
             + "WHERE task_no = #{progressId} AND deleted = 0 RETURNING progress_epoch", affectData = true)
@@ -25,6 +43,12 @@ public interface GisProcessingTaskMapper extends BaseMapper<GisProcessingTask> {
     Long nextProgressEpoch(@Param("progressId") String progressId);
 
 
+    /**
+     * 插入处理任务记录。
+     *
+     * @param task 待插入的任务记录
+     * @return 受影响的记录数
+     */
     @Insert("INSERT INTO ocean_gis.gis_processing_task "
             + "(id, task_no, task_name, processing_type, source_type, parameters, "
             + "parameter_schema_version, request_fingerprint, priority, total_count, "
@@ -39,6 +63,12 @@ public interface GisProcessingTaskMapper extends BaseMapper<GisProcessingTask> {
             + "#{task.updateTime}, #{task.deleted})")
     int insertTask(@Param("task") GisProcessingTask task);
 
+    /**
+     * 读取指定处理任务。
+     *
+     * @param taskId 处理任务编号
+     * @return 符合条件的记录，未找到时返回 null
+     */
     @Select("SELECT id, task_no, task_name, processing_type, source_type, "
             + "parameters::text AS parameters_json, parameter_schema_version, "
             + "request_fingerprint, priority, total_count, completed_count, failed_count, "

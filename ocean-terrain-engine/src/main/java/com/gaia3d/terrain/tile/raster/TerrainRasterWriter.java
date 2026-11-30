@@ -18,7 +18,10 @@ import java.nio.file.Path;
 
 public final class TerrainRasterWriter {
     private final TerrainTilingContext context;
-    public TerrainRasterWriter(TerrainTilingContext context) { this.context = context; }
+
+    public TerrainRasterWriter(TerrainTilingContext context) {
+        this.context = context;
+    }
 
     private static final int FLOATS_PER_CHUNK = 8192;
 
@@ -28,7 +31,8 @@ public final class TerrainRasterWriter {
             Files.createDirectories(parent);
         }
 
-        try (BufferedOutputStream outputStream = new BufferedOutputStream(Files.newOutputStream(path))) {
+        try (BufferedOutputStream outputStream =
+                new BufferedOutputStream(Files.newOutputStream(path))) {
             outputStream.write(createHeader(data).array());
             writePayload(outputStream, data);
         }
@@ -50,16 +54,26 @@ public final class TerrainRasterWriter {
             for (int x = raster.getMinX(); x < maxX; x++) {
                 double sample = raster.getSampleDouble(x, y, 0);
                 float elevation = (float) sample;
-                elevations[index++] = isNoData(sample, sourceNoDataValue, configuredNoDataValue) || !Float.isFinite(elevation)
-                        ? noDataValue : elevation;
+                elevations[index++] =
+                        isNoData(sample, sourceNoDataValue, configuredNoDataValue)
+                                        || !Float.isFinite(elevation)
+                                ? noDataValue
+                                : elevation;
             }
         }
 
         var bounds = coverage.getEnvelope();
-        write(path, new TerrainRasterData(width, height,
-                bounds.getMinimum(0), bounds.getMinimum(1),
-                bounds.getMaximum(0), bounds.getMaximum(1),
-                noDataValue, elevations));
+        write(
+                path,
+                new TerrainRasterData(
+                        width,
+                        height,
+                        bounds.getMinimum(0),
+                        bounds.getMinimum(1),
+                        bounds.getMaximum(0),
+                        bounds.getMaximum(1),
+                        noDataValue,
+                        elevations));
     }
 
     private double resolveNoDataValue(GridCoverage2D coverage) {
@@ -67,7 +81,8 @@ public final class TerrainRasterWriter {
         return noData == null ? Double.NaN : noData.getAsSingleValue();
     }
 
-    private boolean isNoData(double sample, double sourceNoDataValue, double configuredNoDataValue) {
+    private boolean isNoData(
+            double sample, double sourceNoDataValue, double configuredNoDataValue) {
         return !Double.isFinite(sample)
                 || matchesNoData(sample, sourceNoDataValue)
                 || matchesNoData(sample, configuredNoDataValue);
@@ -78,7 +93,9 @@ public final class TerrainRasterWriter {
     }
 
     private ByteBuffer createHeader(TerrainRasterData data) {
-        ByteBuffer header = ByteBuffer.allocate(TerrainRasterFormat.HEADER_SIZE_BYTES).order(TerrainRasterFormat.BYTE_ORDER);
+        ByteBuffer header =
+                ByteBuffer.allocate(TerrainRasterFormat.HEADER_SIZE_BYTES)
+                        .order(TerrainRasterFormat.BYTE_ORDER);
         header.put(TerrainRasterFormat.MAGIC);
         header.putInt(TerrainRasterFormat.VERSION);
         header.putInt(TerrainRasterFormat.HEADER_SIZE_BYTES);
@@ -94,8 +111,11 @@ public final class TerrainRasterWriter {
         return header;
     }
 
-    private void writePayload(BufferedOutputStream outputStream, TerrainRasterData data) throws IOException {
-        ByteBuffer payload = ByteBuffer.allocate(FLOATS_PER_CHUNK * TerrainRasterFormat.FLOAT_BYTES).order(TerrainRasterFormat.BYTE_ORDER);
+    private void writePayload(BufferedOutputStream outputStream, TerrainRasterData data)
+            throws IOException {
+        ByteBuffer payload =
+                ByteBuffer.allocate(FLOATS_PER_CHUNK * TerrainRasterFormat.FLOAT_BYTES)
+                        .order(TerrainRasterFormat.BYTE_ORDER);
 
         for (int i = 0; i < data.getSampleCount(); i++) {
             context.checkCancelled();
