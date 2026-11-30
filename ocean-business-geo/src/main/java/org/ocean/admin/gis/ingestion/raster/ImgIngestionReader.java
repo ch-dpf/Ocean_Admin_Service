@@ -13,8 +13,10 @@ public final class ImgIngestionReader implements RasterIngestionReader {
         try {
             source.inspect(GisFileFormat.IMG.driverNames());
         } catch (Exception ex) {
-            if (!(ex instanceof ReaderException) && isExternalDataFailure(ex.getMessage()))
-                throw new ReaderException("MISSING_REQUIRED_MEMBERS", "GDAL Java 无法读取数据源: " + ex.getMessage());
+            if (!(ex instanceof ReaderException) && isExternalDataFailure(ex.getMessage())) {
+                throw new ReaderException(
+                        "MISSING_REQUIRED_MEMBERS", "GDAL Java 无法读取数据源: " + ex.getMessage());
+            }
             throw ex;
         }
     }

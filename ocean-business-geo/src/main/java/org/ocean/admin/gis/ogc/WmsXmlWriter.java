@@ -18,10 +18,10 @@ public final class WmsXmlWriter {
     static final String XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
     static final String XSI_NAMESPACE = "http://www.w3.org/2001/XMLSchema-instance";
     static final String SCHEMA_LOCATION =
-            "http://www.opengis.net/wms http://schemas.opengis.net/wms/1.3.0/capabilities_1_3_0.xsd";
+            "http://www.opengis.net/wms"
+                + " http://schemas.opengis.net/wms/1.3.0/capabilities_1_3_0.xsd";
 
-    private WmsXmlWriter() {
-    }
+    private WmsXmlWriter() {}
 
     /**
      * 生成 WMS 1.3.0 GetCapabilities 响应 XML。
@@ -29,7 +29,8 @@ public final class WmsXmlWriter {
      * @param serviceUrl WMS 服务基准地址（如 http://host:8090/gis/wms）
      * @param layers     已发布图层列表
      */
-    public static String capabilities(String serviceUrl,
+    public static String capabilities(
+            String serviceUrl,
             List<PublicationLayer.RasterLayer> layers,
             List<PublicationLayer.VectorLayer> vectorLayers) {
         String baseUrl = stripTrailingSlash(serviceUrl);
@@ -105,7 +106,9 @@ public final class WmsXmlWriter {
         writer.writeEndElement();
     }
 
-    private static void writeCapability(XMLStreamWriter writer, String baseUrl,
+    private static void writeCapability(
+            XMLStreamWriter writer,
+            String baseUrl,
             List<PublicationLayer.RasterLayer> layers,
             List<PublicationLayer.VectorLayer> vectorLayers)
             throws XMLStreamException {
@@ -131,7 +134,7 @@ public final class WmsXmlWriter {
         writer.writeAttribute("queryable", "0");
         writeText(writer, "Name", WmsService.BASEMAP_LAYER);
         writeText(writer, "Title", "全球2000米影像");
-        writeGeographicBounds(writer, new double[]{-180, -90, 180, 90});
+        writeGeographicBounds(writer, new double[] {-180, -90, 180, 90});
         writeBoundingBox(writer, "EPSG:4326", -90, -180, 90, 180);
         writer.writeEndElement();
 
@@ -147,8 +150,8 @@ public final class WmsXmlWriter {
     }
 
     /** 矢量图层使用发布样式方案作为 WMS Style；文件组已在该图层内合并渲染。 */
-    private static void writeVectorLayer(XMLStreamWriter writer,
-            PublicationLayer.VectorLayer layer) throws XMLStreamException {
+    private static void writeVectorLayer(XMLStreamWriter writer, PublicationLayer.VectorLayer layer)
+            throws XMLStreamException {
         writer.writeStartElement("", "Layer", NAMESPACE);
         writer.writeAttribute("queryable", "1");
         writeText(writer, "Name", layer.serviceCode());
@@ -160,8 +163,12 @@ public final class WmsXmlWriter {
         writeGeographicBounds(writer, b);
 
         writeBoundingBox(writer, "CRS:84", b[0], b[1], b[2], b[3]);
-        writeBoundingBox(writer, "EPSG:3857", b[0] * 20037508.342789244 / 180d,
-                projectMercatorY(b[1]), b[2] * 20037508.342789244 / 180d,
+        writeBoundingBox(
+                writer,
+                "EPSG:3857",
+                b[0] * 20037508.342789244 / 180D,
+                projectMercatorY(b[1]),
+                b[2] * 20037508.342789244 / 180D,
                 projectMercatorY(b[3]));
         for (PublicationLayer.StyleOption style : layer.styles()) {
             writer.writeStartElement("", "Style", NAMESPACE);
@@ -206,8 +213,8 @@ public final class WmsXmlWriter {
         writeText(writer, "CRS", "CRS:84");
     }
 
-    private static void writeLayer(XMLStreamWriter writer,
-            PublicationLayer.RasterLayer layer) throws XMLStreamException {
+    private static void writeLayer(XMLStreamWriter writer, PublicationLayer.RasterLayer layer)
+            throws XMLStreamException {
         writer.writeStartElement("", "Layer", NAMESPACE);
         writer.writeAttribute("queryable", "1");
         writeText(writer, "Name", layer.serviceCode());
@@ -216,15 +223,16 @@ public final class WmsXmlWriter {
         writeSupportedCrs(writer);
 
         double[] b = layer.wgs84Bounds();
-        // WMS 1.3.0 的 EX_GeographicBoundingBox，顺序: westBoundLongitude, eastBoundLongitude, southBoundLatitude, northBoundLatitude
+        // WMS 1.3.0 的 EX_GeographicBoundingBox，顺序: westBoundLongitude, eastBoundLongitude,
+        // southBoundLatitude, northBoundLatitude
         writeGeographicBounds(writer, b);
 
         // 默认 CRS:84 BoundingBox (经度在前，纬度在后)
         writeBoundingBox(writer, "CRS:84", b[0], b[1], b[2], b[3]);
 
         // EPSG:3857 BoundingBox
-        double minX = b[0] * 20037508.342789244 / 180d;
-        double maxX = b[2] * 20037508.342789244 / 180d;
+        double minX = b[0] * 20037508.342789244 / 180D;
+        double maxX = b[2] * 20037508.342789244 / 180D;
         double minY = projectMercatorY(b[1]);
         double maxY = projectMercatorY(b[3]);
         writeBoundingBox(writer, "EPSG:3857", minX, minY, maxX, maxY);
@@ -238,7 +246,8 @@ public final class WmsXmlWriter {
         writer.writeEndElement(); // Layer
     }
 
-    private static void writeGeographicBounds(XMLStreamWriter writer, double[] b) throws XMLStreamException {
+    private static void writeGeographicBounds(XMLStreamWriter writer, double[] b)
+            throws XMLStreamException {
         writer.writeStartElement("", "EX_GeographicBoundingBox", NAMESPACE);
         writeText(writer, "westBoundLongitude", Double.toString(b[0]));
         writeText(writer, "eastBoundLongitude", Double.toString(b[2]));
@@ -247,8 +256,9 @@ public final class WmsXmlWriter {
         writer.writeEndElement();
     }
 
-    private static void writeBoundingBox(XMLStreamWriter writer, String crs,
-            double minx, double miny, double maxx, double maxy) throws XMLStreamException {
+    private static void writeBoundingBox(
+            XMLStreamWriter writer, String crs, double minx, double miny, double maxx, double maxy)
+            throws XMLStreamException {
         writer.writeStartElement("", "BoundingBox", NAMESPACE);
         writer.writeAttribute("CRS", crs);
         writer.writeAttribute("minx", Double.toString(minx));
@@ -261,7 +271,7 @@ public final class WmsXmlWriter {
     private static double projectMercatorY(double lat) {
         double clamped = Math.max(-85.05112877980659, Math.min(85.05112877980659, lat));
         double rad = Math.toRadians(clamped);
-        return Math.log(Math.tan(Math.PI / 4d + rad / 2d)) * 20037508.342789244 / Math.PI;
+        return Math.log(Math.tan(Math.PI / 4D + rad / 2D)) * 20037508.342789244 / Math.PI;
     }
 
     private static void writeText(XMLStreamWriter writer, String localName, String value)

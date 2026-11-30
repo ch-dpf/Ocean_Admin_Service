@@ -7,5 +7,10 @@ package org.ocean.admin.kernel.audit;
 @FunctionalInterface
 public interface OperationLogSink {
 
+    /**
+     * 将操作日志命令交给上层配置的输出实现。
+     *
+     * @param command 待写入的操作日志命令
+     */
     void write(OperationLogCommand command);
 }

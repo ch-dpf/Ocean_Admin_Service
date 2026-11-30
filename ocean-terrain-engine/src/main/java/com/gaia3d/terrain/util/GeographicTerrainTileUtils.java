@@ -41,9 +41,20 @@ public class GeographicTerrainTileUtils {
         return depth;
     }
 
-    public static void clampVerticesInToTile(TerrainMesh mesh, TileIndices tileIndices, String imaginaryType, boolean originIsLeftUp) {
+    public static void clampVerticesInToTile(
+            TerrainMesh mesh,
+            TileIndices tileIndices,
+            String imaginaryType,
+            boolean originIsLeftUp) {
 
-        GeographicExtension geographicExtension = GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(tileIndices.getL(), tileIndices.getX(), tileIndices.getY(), null, imaginaryType, originIsLeftUp);
+        GeographicExtension geographicExtension =
+                GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
+                        tileIndices.getL(),
+                        tileIndices.getX(),
+                        tileIndices.getY(),
+                        null,
+                        imaginaryType,
+                        originIsLeftUp);
         if (geographicExtension == null) {
             return;
         }
@@ -115,7 +126,7 @@ public class GeographicTerrainTileUtils {
         } else {
             result = tileSize * 0.07;
         }
-        return result / 4.0d;
+        return result / 4.0D;
     }
 
     public static double selectTileAngleRangeByDepth(int depth) {
@@ -143,7 +154,8 @@ public class GeographicTerrainTileUtils {
         }
     }
 
-    public static TileIndices selectTileIndices(int depth, double longitude, double latitude, TileIndices out, boolean originIsLeftUp) {
+    public static TileIndices selectTileIndices(
+            int depth, double longitude, double latitude, TileIndices out, boolean originIsLeftUp) {
 
         if (out == null) {
             out = new TileIndices();
@@ -171,11 +183,24 @@ public class GeographicTerrainTileUtils {
         return out;
     }
 
-    public static void selectTileIndicesArray(int depth, double minLon, double maxLon, double minLat, double maxLat, TileRange tilesRange, boolean originIsLeftUp) {
+    public static void selectTileIndicesArray(
+            int depth,
+            double minLon,
+            double maxLon,
+            double minLat,
+            double maxLat,
+            TileRange tilesRange,
+            boolean originIsLeftUp) {
 
-        TileIndices leftDownTileName = GeographicTerrainTileUtils.selectTileIndices(depth, minLon, minLat, null, originIsLeftUp);
-        TileIndices rightDownTileName = GeographicTerrainTileUtils.selectTileIndices(depth, maxLon, minLat, null, originIsLeftUp);
-        TileIndices rightUpTileName = GeographicTerrainTileUtils.selectTileIndices(depth, maxLon, maxLat, null, originIsLeftUp);
+        TileIndices leftDownTileName =
+                GeographicTerrainTileUtils.selectTileIndices(
+                        depth, minLon, minLat, null, originIsLeftUp);
+        TileIndices rightDownTileName =
+                GeographicTerrainTileUtils.selectTileIndices(
+                        depth, maxLon, minLat, null, originIsLeftUp);
+        TileIndices rightUpTileName =
+                GeographicTerrainTileUtils.selectTileIndices(
+                        depth, maxLon, maxLat, null, originIsLeftUp);
 
         int minX = leftDownTileName.getX();
         int maxX = rightDownTileName.getX();
@@ -226,8 +251,12 @@ public class GeographicTerrainTileUtils {
 
         int maxValidX = (int) Math.pow(2, depth + 1) - 1;
         int maxValidY = (int) Math.pow(2, depth) - 1;
-        if (maxX > maxValidX) {maxX = maxValidX;}
-        if (maxY > maxValidY) {maxY = maxValidY;}
+        if (maxX > maxValidX) {
+            maxX = maxValidX;
+        }
+        if (maxY > maxValidY) {
+            maxY = maxValidY;
+        }
 
         if (tilesRange != null) {
             tilesRange.setTileDepth(depth);
@@ -251,10 +280,18 @@ public class GeographicTerrainTileUtils {
     }
 
     public static String getTileFilePath(int X, int Y, int L) {
-        return getTileFolderNameL(L) + File.separator + getTileFolderNameX(X) + File.separator + getTileFileName(X, Y, L);
+        return getTileFolderNameL(L)
+                + File.separator
+                + getTileFolderNameX(X)
+                + File.separator
+                + getTileFileName(X, Y, L);
     }
 
-    public static List<TileRange> subDivideTileRange(TileRange tilesRange, int maxCol, int maxRow, List<TileRange> resultSubDividedTilesRanges) {
+    public static List<TileRange> subDivideTileRange(
+            TileRange tilesRange,
+            int maxCol,
+            int maxRow,
+            List<TileRange> resultSubDividedTilesRanges) {
         if (resultSubDividedTilesRanges == null) {
             resultSubDividedTilesRanges = new ArrayList<>();
         }
@@ -285,10 +322,14 @@ public class GeographicTerrainTileUtils {
             for (int j = 0; j < rowsSubDividedCount; j++) {
                 TileRange subDividedTilesRange = new TileRange();
                 subDividedTilesRange.setTileDepth(tilesRange.getTileDepth());
-                subDividedTilesRange.setMinTileX(tilesRange.getMinTileX() + (int) (i * colsSubDividedSize));
-                subDividedTilesRange.setMaxTileX(tilesRange.getMinTileX() + (int) ((i + 1) * colsSubDividedSize) - 1);
-                subDividedTilesRange.setMinTileY(tilesRange.getMinTileY() + (int) (j * rowsSubDividedSize));
-                subDividedTilesRange.setMaxTileY(tilesRange.getMinTileY() + (int) ((j + 1) * rowsSubDividedSize) - 1);
+                subDividedTilesRange.setMinTileX(
+                        tilesRange.getMinTileX() + (int) (i * colsSubDividedSize));
+                subDividedTilesRange.setMaxTileX(
+                        tilesRange.getMinTileX() + (int) ((i + 1) * colsSubDividedSize) - 1);
+                subDividedTilesRange.setMinTileY(
+                        tilesRange.getMinTileY() + (int) (j * rowsSubDividedSize));
+                subDividedTilesRange.setMaxTileY(
+                        tilesRange.getMinTileY() + (int) ((j + 1) * rowsSubDividedSize) - 1);
 
                 resultSubDividedTilesRanges.add(subDividedTilesRange);
             }
@@ -311,7 +352,13 @@ public class GeographicTerrainTileUtils {
         return Y >= 0 && Y < numTilesY;
     }
 
-    public static GeographicExtension getGeographicExtentOfTileLXY(int L, int X, int Y, GeographicExtension resultGeoExtend, String imageryType, boolean originIsLeftUp) {
+    public static GeographicExtension getGeographicExtentOfTileLXY(
+            int L,
+            int X,
+            int Y,
+            GeographicExtension resultGeoExtend,
+            String imageryType,
+            boolean originIsLeftUp) {
         if (resultGeoExtend == null) {
             resultGeoExtend = new GeographicExtension();
         }
@@ -356,7 +403,8 @@ public class GeographicTerrainTileUtils {
                     double minLatitude = minLadRad * 180.0 / M_PI;
                     double maxLatitude = maxLadRad * 180.0 / M_PI;
 
-                    resultGeoExtend.setDegrees(minLongitude, minLatitude, 0, maxLongitude, maxLatitude, 0);
+                    resultGeoExtend.setDegrees(
+                            minLongitude, minLatitude, 0, maxLongitude, maxLatitude, 0);
                     finished = true;
                 } else {
                     double midMercatorY = (maxMercatorY + minMercatorY) / 2.0;
@@ -371,7 +419,6 @@ public class GeographicTerrainTileUtils {
 
                         maxLadRad = midLatRad;
                         maxMercatorY = midMercatorY;
-
                     }
                 }
 

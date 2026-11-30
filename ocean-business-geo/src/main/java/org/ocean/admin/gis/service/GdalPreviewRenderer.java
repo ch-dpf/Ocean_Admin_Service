@@ -35,18 +35,24 @@ public final class GdalPreviewRenderer {
     public static ObjectNode execute(JsonNode request, Path directory, ObjectMapper json)
             throws Exception {
         Path input = Path.of(request.path("input").asText()).toAbsolutePath().normalize();
-        if (!input.startsWith(directory.resolve("source")) || !Files.isRegularFile(input))
+        if (!input.startsWith(directory.resolve("source")) || !Files.isRegularFile(input)) {
             throw new IllegalArgumentException("预览来源不在受控成员目录");
+        }
         GisFileFormat format = GisFileFormat.valueOf(request.path("format").asText());
-        if (!format.isRaster()) throw new IllegalArgumentException("该操作仅支持栅格");
-        boolean preferImageryRgb = format == GisFileFormat.GEOTIFF && request.path("preferImageryRgb").asBoolean();
+        if (!format.isRaster()) {
+            throw new IllegalArgumentException("该操作仅支持栅格");
+        }
+        boolean preferImageryRgb =
+                format == GisFileFormat.GEOTIFF && request.path("preferImageryRgb").asBoolean();
         Dataset container =
                 gdal.OpenEx(
                         input.toString(),
                         gdalconstConstants.OF_RASTER | gdalconstConstants.OF_READONLY,
                         new Vector<>(format.driverNames()),
                         new Vector<>());
-        if (container == null) throw new IllegalArgumentException("数据驱动无法读取来源");
+        if (container == null) {
+            throw new IllegalArgumentException("数据驱动无法读取来源");
+        }
         try {
             JsonNode parameters = request.path("preview");
             JsonNode root = info(container, json);
@@ -54,11 +60,15 @@ public final class GdalPreviewRenderer {
             List<String> keys = new ArrayList<>();
             JsonNode subsets = root.path("metadata").path("SUBDATASETS");
             for (String field : subsets.propertyNames().stream().sorted().toList()) {
-                if (!field.matches("SUBDATASET_[1-9][0-9]*_NAME")) continue;
+                if (!field.matches("SUBDATASET_[1-9][0-9]*_NAME")) {
+                    continue;
+                }
                 String name = subsets.path(field).asText();
                 if (!name.contains(input.toString())
                         || name.contains("/vsi")
-                        || name.contains("://")) throw new IllegalArgumentException("子数据集引用超出当前来源");
+                        || name.contains("://")) {
+                    throw new IllegalArgumentException("子数据集引用超出当前来源");
+                }
                 names.add(name);
                 keys.add("subdataset:" + field.substring(11, field.length() - 5));
             }
@@ -66,7 +76,9 @@ public final class GdalPreviewRenderer {
                 names.add(input.toString());
                 keys.add("default");
             }
-            if (names.size() > 128) throw new IllegalArgumentException("子数据集超过128个预览上限");
+            if (names.size() > 128) {
+                throw new IllegalArgumentException("子数据集超过128个预览上限");
+            }
             ObjectNode result = json.createObjectNode();
             if ("DESCRIBE".equals(parameters.path("action").asText())) {
                 var layers = result.putArray("layers");
@@ -82,7 +94,13 @@ public final class GdalPreviewRenderer {
                                                         | gdalconstConstants.OF_READONLY,
                                                 new Vector<>(format.driverNames()),
                                                 new Vector<>());
-                        layers.add(describe(source, keys.get(i), request.path("options"), preferImageryRgb, json));
+                        layers.add(
+                                describe(
+                                        source,
+                                        keys.get(i),
+                                        request.path("options"),
+                                        preferImageryRgb,
+                                        json));
                     } catch (RuntimeException ex) {
                         layers.addObject()
                                 .put("key", keys.get(i))
@@ -90,19 +108,31 @@ public final class GdalPreviewRenderer {
                                 .put("mapAvailable", false)
                                 .put("imageReason", "该集合当前不可读取，可选择其他集合或检查来源数据。");
                     } finally {
-                        if (source != container && source != null) source.delete();
+                        if (source != container && source != null) {
+                            source.delete();
+                        }
                     }
                 }
-                if (format == GisFileFormat.GEOTIFF && keys.size() == 1 && keys.getFirst().equals("default")
+                if (format == GisFileFormat.GEOTIFF
+                        && keys.size() == 1
+                        && keys.getFirst().equals("default")
                         && layers.get(0).path("mapAvailable").asBoolean()
-                        && !prepareOverviews(container, root, input, parameters.path("overviewBudget").asLong(0))) {
-                    result.put("overviewRetryAfter", System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(1));
+                        && !prepareOverviews(
+                                container,
+                                root,
+                                input,
+                                parameters.path("overviewBudget").asLong(0))) {
+                    result.put(
+                            "overviewRetryAfter",
+                            System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(1));
                 }
                 return result;
             }
             String key = parameters.path("layerKey").asText("default");
             int index = keys.indexOf(key);
-            if (index < 0) throw new IllegalArgumentException("选择的子数据集不存在");
+            if (index < 0) {
+                throw new IllegalArgumentException("选择的子数据集不存在");
+            }
             Dataset source =
                     key.equals("default")
                             ? container
@@ -112,10 +142,20 @@ public final class GdalPreviewRenderer {
                                     new Vector<>(format.driverNames()),
                                     new Vector<>());
             try {
-                if (source == null) throw new IllegalArgumentException("子数据集不可读取");
-                return render(source, request.path("options"), parameters, preferImageryRgb, directory, json);
+                if (source == null) {
+                    throw new IllegalArgumentException("子数据集不可读取");
+                }
+                return render(
+                        source,
+                        request.path("options"),
+                        parameters,
+                        preferImageryRgb,
+                        directory,
+                        json);
             } finally {
-                if (source != container && source != null) source.delete();
+                if (source != container && source != null) {
+                    source.delete();
+                }
             }
         } finally {
             container.delete();
@@ -132,43 +172,68 @@ public final class GdalPreviewRenderer {
     }
 
     /** 为大幅普通 RGB 影像准备外部概览，返回是否可以缓存本次准备结果。 */
-    private static boolean prepareOverviews(Dataset source, JsonNode metadata, Path input, long budget) {
+    private static boolean prepareOverviews(
+            Dataset source, JsonNode metadata, Path input, long budget) {
         int width = source.GetRasterXSize(), height = source.GetRasterYSize();
         int bands = source.GetRasterCount();
         Path overview = input.resolveSibling(input.getFileName() + ".ovr");
-        if (budget < (4L << 20) || (long) width * height <= 8192L * 8192
-                || (bands != 3 && bands != 4) || Files.exists(overview)) return true;
+        if (budget < (4L << 20)
+                || (long) width * height <= 8192L * 8192
+                || (bands != 3 && bands != 4)
+                || Files.exists(overview)) {
+            return true;
+        }
         List<String> colors = List.of("Red", "Green", "Blue", "Alpha");
         for (int i = 0; i < bands; i++) {
             JsonNode band = metadata.path("bands").path(i);
-            if (!"Byte".equals(band.path("type").asText()) || !colors.get(i).equals(band.path("colorInterpretation").asText())
-                    || !band.path("overviews").isEmpty() || band.has("noDataValue")) return true;
+            if (!"Byte".equals(band.path("type").asText())
+                    || !colors.get(i).equals(band.path("colorInterpretation").asText())
+                    || !band.path("overviews").isEmpty()
+                    || band.has("noDataValue")) {
+                return true;
+            }
             JsonNode flags = band.path("mask").path("flags");
             if (!flags.isEmpty()) {
                 boolean valid = false;
                 for (JsonNode flag : flags) {
-                    if ("ALL_VALID".equals(flag.asText()) || (bands == 4 && i < 3 && "ALPHA".equals(flag.asText()))) valid = true;
+                    if ("ALL_VALID".equals(flag.asText())
+                            || (bands == 4 && i < 3 && "ALPHA".equals(flag.asText()))) {
+                        valid = true;
+                    }
                 }
-                if (!valid) return true;
+                if (!valid) {
+                    return true;
+                }
             }
         }
         // 留出更低层级、分块填充及编码开销的空间。
         int factor = 2;
-        while ((long) Math.ceilDiv(width, factor) * Math.ceilDiv(height, factor) > budget / (2 * bands)) factor *= 2;
+        while ((long) Math.ceilDiv(width, factor) * Math.ceilDiv(height, factor)
+                > budget / (2 * bands)) {
+            factor *= 2;
+        }
         List<Integer> levels = new ArrayList<>();
         levels.add(factor);
         while (Math.ceilDiv(Math.max(width, height), factor) > 256) {
             factor *= 2;
             levels.add(factor);
         }
-        boolean sparseRead = (long) width * height >= LARGE_OVERVIEW_PIXELS
-                && "NONE".equalsIgnoreCase(metadata.path("metadata").path("IMAGE_STRUCTURE").path("COMPRESSION").asText("NONE"));
+        boolean sparseRead =
+                (long) width * height >= LARGE_OVERVIEW_PIXELS
+                        && "NONE"
+                                .equalsIgnoreCase(
+                                        metadata.path("metadata")
+                                                .path("IMAGE_STRUCTURE")
+                                                .path("COMPRESSION")
+                                                .asText("NONE"));
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(OVERVIEW_BUILD_SECONDS);
-        ProgressCallback progress = new ProgressCallback() {
-            @Override public int run(double complete, String message) {
-                return System.nanoTime() < deadline ? 1 : 0;
-            }
-        };
+        ProgressCallback progress =
+                new ProgressCallback() {
+                    @Override
+                    public int run(double complete, String message) {
+                        return System.nanoTime() < deadline ? 1 : 0;
+                    }
+                };
         String previousBlockSize = gdal.GetThreadLocalConfigOption("GDAL_TIFF_OVR_BLOCKSIZE", null);
         boolean ready = false;
         try {
@@ -179,12 +244,22 @@ public final class GdalPreviewRenderer {
                 // 在稀疏采样生成的小图上补建后续层级，避免反复读取原始分辨率数据块。
                 buildReducedOverviews(input, overview, width, height, levels, progress);
             } else {
-                Dataset raster = gdal.OpenEx(input.toString(), gdalconstConstants.OF_RASTER | gdalconstConstants.OF_READONLY,
-                        new Vector<>(List.of("GTiff")), new Vector<>());
-                if (raster == null) return false;
+                Dataset raster =
+                        gdal.OpenEx(
+                                input.toString(),
+                                gdalconstConstants.OF_RASTER | gdalconstConstants.OF_READONLY,
+                                new Vector<>(List.of("GTiff")),
+                                new Vector<>());
+                if (raster == null) {
+                    return false;
+                }
                 try {
-                    check(raster.BuildOverviews("NEAREST", levels.stream().mapToInt(Integer::intValue).toArray(),
-                            progress, new Vector<>(List.of("COMPRESS=LZW"))));
+                    check(
+                            raster.BuildOverviews(
+                                    "NEAREST",
+                                    levels.stream().mapToInt(Integer::intValue).toArray(),
+                                    progress,
+                                    new Vector<>(List.of("COMPRESS=LZW"))));
                     check(raster.Close());
                 } finally {
                     raster.delete();
@@ -198,32 +273,68 @@ public final class GdalPreviewRenderer {
             gdal.SetThreadLocalConfigOption("GDAL_TIFF_OVR_BLOCKSIZE", previousBlockSize);
             progress.delete();
             if (!ready) {
-                try { Files.deleteIfExists(overview); }
-                catch (IOException ex) { throw new IllegalStateException("无法移除未完成的预览概览", ex); }
+                try {
+                    Files.deleteIfExists(overview);
+                } catch (IOException ex) {
+                    throw new IllegalStateException("无法移除未完成的预览概览", ex);
+                }
             }
         }
         return ready;
     }
 
-    private static void buildReducedOverviews(Path input, Path overview, int width, int height,
-                                              List<Integer> levels, ProgressCallback progress) throws IOException {
+    private static void buildReducedOverviews(
+            Path input,
+            Path overview,
+            int width,
+            int height,
+            List<Integer> levels,
+            ProgressCallback progress)
+            throws IOException {
         Path temporary = overview.resolveSibling(overview.getFileName() + ".tmp");
         int factor = levels.getFirst();
         String previous = gdal.GetThreadLocalConfigOption("GTIFF_DIRECT_IO", null);
-        TranslateOptions options = new TranslateOptions(new Vector<>(List.of("-of", "GTiff", "-r", "nearest",
-                "-outsize", Integer.toString(Math.ceilDiv(width, factor)), Integer.toString(Math.ceilDiv(height, factor)),
-                "-co", "TILED=YES", "-co", "BLOCKXSIZE=64", "-co", "BLOCKYSIZE=64", "-co", "COMPRESS=LZW")));
+        TranslateOptions options =
+                new TranslateOptions(
+                        new Vector<>(
+                                List.of(
+                                        "-of",
+                                        "GTiff",
+                                        "-r",
+                                        "nearest",
+                                        "-outsize",
+                                        Integer.toString(Math.ceilDiv(width, factor)),
+                                        Integer.toString(Math.ceilDiv(height, factor)),
+                                        "-co",
+                                        "TILED=YES",
+                                        "-co",
+                                        "BLOCKXSIZE=64",
+                                        "-co",
+                                        "BLOCKYSIZE=64",
+                                        "-co",
+                                        "COMPRESS=LZW")));
         try {
             gdal.SetThreadLocalConfigOption("GTIFF_DIRECT_IO", "YES");
-            Dataset original = gdal.OpenEx(input.toString(), gdalconstConstants.OF_RASTER | gdalconstConstants.OF_READONLY,
-                    new Vector<>(List.of("GTiff")), new Vector<>());
-            if (original == null) throw new IOException("无法打开概览来源");
+            Dataset original =
+                    gdal.OpenEx(
+                            input.toString(),
+                            gdalconstConstants.OF_RASTER | gdalconstConstants.OF_READONLY,
+                            new Vector<>(List.of("GTiff")),
+                            new Vector<>());
+            if (original == null) {
+                throw new IOException("无法打开概览来源");
+            }
             try {
                 Dataset reduced = gdal.Translate(temporary.toString(), original, options, progress);
-                if (reduced == null) throw new IOException("无法生成预览概览");
+                if (reduced == null) {
+                    throw new IOException("无法生成预览概览");
+                }
                 try {
-                    int[] smaller = levels.stream().skip(1).mapToInt(level -> level / factor).toArray();
-                    if (smaller.length > 0) check(reduced.BuildOverviews("NEAREST", smaller, progress));
+                    int[] smaller =
+                            levels.stream().skip(1).mapToInt(level -> level / factor).toArray();
+                    if (smaller.length > 0) {
+                        check(reduced.BuildOverviews("NEAREST", smaller, progress));
+                    }
                     check(reduced.Close());
                 } finally {
                     reduced.delete();
@@ -240,9 +351,14 @@ public final class GdalPreviewRenderer {
     }
 
     private static ObjectNode describe(
-            Dataset source, String key, JsonNode options, boolean preferImageryRgb, ObjectMapper json) {
-        if (source == null || source.GetRasterCount() == 0)
+            Dataset source,
+            String key,
+            JsonNode options,
+            boolean preferImageryRgb,
+            ObjectMapper json) {
+        if (source == null || source.GetRasterCount() == 0) {
             throw new IllegalArgumentException("集合没有可读取波段");
+        }
         JsonNode metadata = info(source, json);
         ObjectNode result =
                 json.createObjectNode()
@@ -252,16 +368,24 @@ public final class GdalPreviewRenderer {
                         .put("imageAvailable", false)
                         .put("mapAvailable", false);
         var bands = result.putArray("bands");
-        if (source.GetRasterCount() > 4096) throw new IllegalArgumentException("波段超过4096个预览上限");
+        if (source.GetRasterCount() > 4096) {
+            throw new IllegalArgumentException("波段超过4096个预览上限");
+        }
         for (JsonNode band : metadata.path("bands")) {
             ObjectNode item = bands.addObject();
-            for (String field : List.of("band", "description"))
-                if (band.has(field)) item.set(field, band.get(field));
+            for (String field : List.of("band", "description")) {
+                if (band.has(field)) {
+                    item.set(field, band.get(field));
+                }
+            }
             item.put("renderable", GdalDatasetReader.isRenderableBand(band));
             ObjectNode grib = item.putObject("grib");
             JsonNode values = band.path("metadata").path("");
-            for (String field : List.of("GRIB_ELEMENT", "GRIB_SHORT_NAME", "GRIB_VALID_TIME"))
-                if (values.has(field)) grib.set(field, values.get(field));
+            for (String field : List.of("GRIB_ELEMENT", "GRIB_SHORT_NAME", "GRIB_VALID_TIME")) {
+                if (values.has(field)) {
+                    grib.set(field, values.get(field));
+                }
+            }
         }
         try {
             bands(metadata.path("bands"), json.createObjectNode(), preferImageryRgb);
@@ -271,11 +395,14 @@ public final class GdalPreviewRenderer {
         }
         String crs = sourceCrs(source, options, metadata);
         result.put("sourceCrs", crs);
-        if (crs == null || crs.isBlank()) return result.put("mapReason", "缺少源坐标系，仅可查看图像");
+        if (crs == null || crs.isBlank()) {
+            return result.put("mapReason", "缺少源坐标系，仅可查看图像");
+        }
         if (!metadata.has("geoTransform")
                 && !metadata.has("gcps")
-                && metadata.path("metadata").path("RPC").isEmpty())
+                && metadata.path("metadata").path("RPC").isEmpty()) {
             return result.put("mapReason", "缺少仿射、GCP或RPC定位信息，仅可查看图像");
+        }
         Dataset projected = null;
         WarpOptions warp = null;
         try {
@@ -284,13 +411,16 @@ public final class GdalPreviewRenderer {
                             new Vector<>(
                                     List.of("-of", "VRT", "-s_srs", crs, "-t_srs", "EPSG:4326")));
             projected = gdal.Warp("", new Dataset[] {source}, warp);
-            if (projected == null) return result.put("mapReason", "坐标转换不可用");
+            if (projected == null) {
+                return result.put("mapReason", "坐标转换不可用");
+            }
             double[] t = projected.GetGeoTransform();
             double west = t[0], north = t[3];
             double east = west + projected.GetRasterXSize() * t[1];
             double south = north + projected.GetRasterYSize() * t[5];
-            if (!Double.isFinite(west + east + north + south) || west >= east || south >= north)
+            if (!Double.isFinite(west + east + north + south) || west >= east || south >= north) {
                 return result.put("mapReason", "转换后的地理范围无效");
+            }
             // 单个包围框无法表达跨日期变更线的两个区间，使用全经度范围避免截掉数据。
             double span = east - west;
             west -= 360 * Math.floor((west + 180) / 360);
@@ -301,8 +431,9 @@ public final class GdalPreviewRenderer {
             }
             south = Math.max(-90, south);
             north = Math.min(90, north);
-            if (!Double.isFinite(west + east + north + south) || west >= east || south >= north)
+            if (!Double.isFinite(west + east + north + south) || west >= east || south >= north) {
                 return result.put("mapReason", "转换后的地理范围无效");
+            }
             result.set(
                     "bounds",
                     json.valueToTree(
@@ -311,8 +442,12 @@ public final class GdalPreviewRenderer {
         } catch (RuntimeException ex) {
             result.put("mapReason", "坐标转换失败，请检查读取配置");
         } finally {
-            if (projected != null) projected.delete();
-            if (warp != null) warp.delete();
+            if (projected != null) {
+                projected.delete();
+            }
+            if (warp != null) {
+                warp.delete();
+            }
         }
         return result;
     }
@@ -320,30 +455,43 @@ public final class GdalPreviewRenderer {
     /** 与接入读取保持相同定位规则：显式坐标系、数据集投影、GCP投影、RPC经纬度。 */
     private static String sourceCrs(Dataset source, JsonNode options, JsonNode metadata) {
         String crs = options.path("sourceCrs").asText(source.GetProjection());
-        if (crs != null && !crs.isBlank()) return crs;
+        if (crs != null && !crs.isBlank()) {
+            return crs;
+        }
         crs = metadata.path("gcps").path("coordinateSystem").path("wkt").asText("");
-        if (!crs.isBlank()) return crs;
+        if (!crs.isBlank()) {
+            return crs;
+        }
         return metadata.path("metadata").path("RPC").isEmpty() ? "" : "EPSG:4326";
     }
 
-    private static List<Integer> bands(JsonNode sourceBands, JsonNode parameters, boolean preferImageryRgb) {
+    private static List<Integer> bands(
+            JsonNode sourceBands, JsonNode parameters, boolean preferImageryRgb) {
         if (!parameters.path("bands").isArray()) {
             var defaults = GdalDatasetReader.defaultImageryBands(sourceBands, preferImageryRgb);
             // 预览渲染单独附加源 Alpha，这里只返回颜色波段。
-            if (!defaults.isEmpty()) return defaults.subList(0, defaults.size() < 3 ? 1 : 3);
-            for (int index = 0; index < sourceBands.size(); index++)
-                if (GdalDatasetReader.isRenderableBand(sourceBands.get(index))) return List.of(index + 1);
+            if (!defaults.isEmpty()) {
+                return defaults.subList(0, defaults.size() < 3 ? 1 : 3);
+            }
+            for (int index = 0; index < sourceBands.size(); index++) {
+                if (GdalDatasetReader.isRenderableBand(sourceBands.get(index))) {
+                    return List.of(index + 1);
+                }
+            }
             throw new IllegalArgumentException("该集合没有可预览的数值波段");
         }
         List<Integer> selected = new ArrayList<>();
         parameters.path("bands").forEach(value -> selected.add(value.asInt()));
-        if (selected.size() != 1 && selected.size() != 3)
+        if (selected.size() != 1 && selected.size() != 3) {
             throw new IllegalArgumentException("请选择一个数值波段或三个RGB波段");
+        }
         for (int index : selected) {
-            if (index < 1 || index > sourceBands.size())
+            if (index < 1 || index > sourceBands.size()) {
                 throw new IllegalArgumentException("波段不存在");
-            if (sourceBands.get(index - 1).path("type").asText().startsWith("C"))
+            }
+            if (sourceBands.get(index - 1).path("type").asText().startsWith("C")) {
                 throw new IllegalArgumentException("复数波段需要先明确物理量转换");
+            }
         }
         return selected;
     }
@@ -358,8 +506,9 @@ public final class GdalPreviewRenderer {
             throws Exception {
         int width = parameters.path("width").asInt(1024),
                 height = parameters.path("height").asInt(768);
-        if (width < 1 || height < 1 || width > 2048 || height > 2048)
+        if (width < 1 || height < 1 || width > 2048 || height > 2048) {
             throw new IllegalArgumentException("预览尺寸须为1至2048");
+        }
         JsonNode metadata = info(source, json);
         List<Integer> selected = bands(metadata.path("bands"), parameters, preferImageryRgb);
         boolean indexedColor = false;
@@ -373,11 +522,14 @@ public final class GdalPreviewRenderer {
             }
         }
         Vector<String> selection = new Vector<>(List.of("-of", "VRT"));
-        for (int index : selected) selection.addAll(List.of("-b", Integer.toString(index)));
+        for (int index : selected) {
+            selection.addAll(List.of("-b", Integer.toString(index)));
+        }
         String crs = sourceCrs(source, options, metadata);
         // 像素查看不需要坐标转换，错误的定位配置不应阻断原始图像读取。
-        if (parameters.has("bbox") && crs != null && !crs.isBlank())
+        if (parameters.has("bbox") && crs != null && !crs.isBlank()) {
             selection.addAll(List.of("-a_srs", crs));
+        }
         // 明确携带Alpha，以便重投影后的无数据区域保持透明。
         for (int i = 1; i <= source.GetRasterCount(); i++) {
             Band band = source.GetRasterBand(i);
@@ -397,11 +549,14 @@ public final class GdalPreviewRenderer {
         Dataset display = null;
         try {
             if (parameters.has("bbox")) {
-                if (crs == null || crs.isBlank()) throw new IllegalArgumentException("缺少源坐标系");
+                if (crs == null || crs.isBlank()) {
+                    throw new IllegalArgumentException("缺少源坐标系");
+                }
                 double[] box = bounds(parameters.path("bbox"));
                 String target = parameters.path("crs").asText("EPSG:3857");
-                if (!Set.of("EPSG:3857", "EPSG:4326", "CRS:84").contains(target))
+                if (!Set.of("EPSG:3857", "EPSG:4326", "CRS:84").contains(target)) {
                     throw new IllegalArgumentException("目标坐标系不受支持");
+                }
                 Vector<String> args =
                         new Vector<>(
                                 List.of(
@@ -452,7 +607,9 @@ public final class GdalPreviewRenderer {
                     resize.delete();
                 }
             }
-            if (display == null) throw new IllegalArgumentException("图像生成失败");
+            if (display == null) {
+                throw new IllegalArgumentException("图像生成失败");
+            }
             int count = width * height;
             int[] pixels = new int[count];
             Arrays.fill(pixels, 0xff000000);
@@ -475,8 +632,9 @@ public final class GdalPreviewRenderer {
                                     : range(original, selected.size() == 3);
                     if (selected.size() == 1
                             && original.GetColorInterpretation()
-                                    == gdalconstConstants.GCI_PaletteIndex)
+                                    == gdalconstConstants.GCI_PaletteIndex) {
                         palette = original.GetRasterColorTable();
+                    }
                     for (int i = 0; i < count; i++) {
                         double value = values[i];
                         if (validity[i] == 0
@@ -495,17 +653,22 @@ public final class GdalPreviewRenderer {
                                                                 255
                                                                         * (value - range[0])
                                                                         / (range[1] - range[0]))));
-                        if (selected.size() == 3) pixels[i] |= color << (16 - 8 * channel);
-                        else if (palette != null && value >= 0 && value < palette.GetCount())
+                        if (selected.size() == 3) {
+                            pixels[i] |= color << (16 - 8 * channel);
+                        } else if (palette != null && value >= 0 && value < palette.GetCount()) {
                             pixels[i] =
                                     palette.GetColorEntry((int) value).getRGB()
                                             & (pixels[i] | 0x00ffffff);
-                        else pixels[i] |= color << 16 | color << 8 | color;
+                        } else {
+                            pixels[i] |= color << 16 | color << 8 | color;
+                        }
                         int alpha = Math.min(pixels[i] >>> 24, Byte.toUnsignedInt(validity[i]));
                         pixels[i] = (pixels[i] & 0x00ffffff) | alpha << 24;
                     }
                 } finally {
-                    if (palette != null) palette.delete();
+                    if (palette != null) {
+                        palette.delete();
+                    }
                     mask.delete();
                     band.delete();
                     original.delete();
@@ -515,8 +678,9 @@ public final class GdalPreviewRenderer {
             for (int index = 1; index <= display.GetRasterCount(); index++) {
                 Band alphaBand = display.GetRasterBand(index);
                 try {
-                    if (alphaBand.GetColorInterpretation() != gdalconstConstants.GCI_AlphaBand)
+                    if (alphaBand.GetColorInterpretation() != gdalconstConstants.GCI_AlphaBand) {
                         continue;
+                    }
                     double[] alpha = new double[count];
                     check(alphaBand.ReadRaster(0, 0, width, height, alpha));
                     double maximum =
@@ -540,14 +704,20 @@ public final class GdalPreviewRenderer {
             ImageIO.write(image, "PNG", directory.resolve("preview.png").toFile());
             return result;
         } finally {
-            if (display != null) display.delete();
-            if (chosen != null) chosen.delete();
+            if (display != null) {
+                display.delete();
+            }
+            if (chosen != null) {
+                chosen.delete();
+            }
         }
     }
 
     /** 非Byte的RGB采用2%至98%累计裁剪；统计限定在源波段的65536个抽样像元内。 */
     private static double[] range(Band band, boolean cumulativeCut) {
-        if (band.GetRasterDataType() == gdalconstConstants.GDT_Byte) return new double[] {0, 255};
+        if (band.GetRasterDataType() == gdalconstConstants.GDT_Byte) {
+            return new double[] {0, 255};
+        }
         int width = Math.min(256, band.GetXSize()), height = Math.min(256, band.GetYSize());
         double[] values = new double[width * height];
         byte[] valid = new byte[values.length];
@@ -583,12 +753,16 @@ public final class GdalPreviewRenderer {
         for (int i = 0; i < values.length; i++) {
             if (valid[i] == 0
                     || !Double.isFinite(values[i])
-                    || noData[0] != null && Double.compare(values[i], noData[0]) == 0) continue;
+                    || noData[0] != null && Double.compare(values[i], noData[0]) == 0) {
+                continue;
+            }
             min = Math.min(min, values[i]);
             max = Math.max(max, values[i]);
             values[validCount++] = values[i];
         }
-        if (validCount == 0) return new double[] {0, 1};
+        if (validCount == 0) {
+            return new double[] {0, 1};
+        }
         if (cumulativeCut) {
             Arrays.sort(values, 0, validCount);
             double lower = values[(int) Math.floor((validCount - 1) * 0.02)];
@@ -606,32 +780,43 @@ public final class GdalPreviewRenderer {
     public static ObjectNode vector(JsonNode request, ObjectMapper json) {
         String table = request.path("table").asText();
         boolean describe = request.path("view").asText().equals("describe");
-        if (!describe && !table.matches("l_[0-9]+")) throw new IllegalArgumentException("来源集合无效");
+        if (!describe && !table.matches("l_[0-9]+")) {
+            throw new IllegalArgumentException("来源集合无效");
+        }
         long after = request.path("after").asLong();
         int limit = request.path("limit").asInt();
         if (!describe
                 && (!request.path("view").asText().equals("page")
                         || after < 0
                         || limit < 1
-                        || limit > 50)) throw new IllegalArgumentException("预览分页参数无效");
+                        || limit > 50)) {
+            throw new IllegalArgumentException("预览分页参数无效");
+        }
         DataSource data = ogr.Open(request.path("input").asText(), 0);
-        if (data == null) throw new IllegalArgumentException("原始快照不可读取");
+        if (data == null) {
+            throw new IllegalArgumentException("原始快照不可读取");
+        }
         SpatialReference geographic = reference("EPSG:4326");
         CoordinateTransformation forward = null;
         Layer rows = null;
         try {
             if (describe) {
                 ObjectNode result = json.createObjectNode();
-                if (data.GetLayerCount() > 128) throw new IllegalArgumentException("主文件集合超过预览上限");
+                if (data.GetLayerCount() > 128) {
+                    throw new IllegalArgumentException("主文件集合超过预览上限");
+                }
                 for (int i = 0; i < data.GetLayerCount(); i++) {
                     Layer item = data.GetLayer(i);
-                    if (item.GetName().matches("l_[0-9]+"))
+                    if (item.GetName().matches("l_[0-9]+")) {
                         result.set(item.GetName(), describeVector(item, json));
+                    }
                 }
                 return result;
             }
             Layer layer = data.GetLayerByName(table);
-            if (layer == null) throw new IllegalArgumentException("原始集合不存在");
+            if (layer == null) {
+                throw new IllegalArgumentException("原始集合不存在");
+            }
             SpatialReference source = layer.GetSpatialRef();
             if (source != null && (source.IsGeographic() == 1 || source.IsProjected() == 1)) {
                 try {
@@ -660,7 +845,9 @@ public final class GdalPreviewRenderer {
                                     + (limit + 1),
                             null,
                             "SQLITE");
-            if (rows == null) throw new IllegalArgumentException("预览分页读取失败");
+            if (rows == null) {
+                throw new IllegalArgumentException("预览分页读取失败");
+            }
             ObjectNode result = json.createObjectNode();
             var items = result.putArray("rows");
             Feature row;
@@ -681,14 +868,17 @@ public final class GdalPreviewRenderer {
                                             ? "{}"
                                             : attributes)
                                     + "}");
-                    if (row.GetFieldAsInteger64("property_bytes") > 16384)
+                    if (row.GetFieldAsInteger64("property_bytes") > 16384) {
                         item.put("propertyNotice", "属性内容过大，未在预览中展开");
+                    }
                     item.putNull("geometry")
                             .putNull("mapGeometry")
                             .put("geometryStatus", "EMPTY")
                             .put("mapStatus", "EMPTY");
                     long geometryBytes = row.GetFieldAsInteger64("geometry_bytes");
-                    if (geometryBytes == 0) continue;
+                    if (geometryBytes == 0) {
+                        continue;
+                    }
                     if (geometryBytes > 8 * 1024 * 1024) {
                         item.put("geometryStatus", "LIMIT").put("mapStatus", "LIMIT");
                         continue;
@@ -702,15 +892,22 @@ public final class GdalPreviewRenderer {
                                         "SELECT geom FROM " + table + " WHERE fid=" + last,
                                         null,
                                         "SQLITE");
-                        if (shapes == null) throw new IllegalArgumentException("图形不可读取");
+                        if (shapes == null) {
+                            throw new IllegalArgumentException("图形不可读取");
+                        }
                         shape = shapes.GetNextFeature();
-                        if (shape != null)
+                        if (shape != null) {
                             previewGeometry(shape.GetGeometryRef(), forward, item, json);
+                        }
                     } catch (RuntimeException ex) {
                         item.put("geometryStatus", "UNAVAILABLE").put("mapStatus", "UNAVAILABLE");
                     } finally {
-                        if (shape != null) shape.delete();
-                        if (shapes != null) data.ReleaseResultSet(shapes);
+                        if (shape != null) {
+                            shape.delete();
+                        }
+                        if (shapes != null) {
+                            data.ReleaseResultSet(shapes);
+                        }
                     }
                 } finally {
                     row.delete();
@@ -718,8 +915,12 @@ public final class GdalPreviewRenderer {
             }
             return result;
         } finally {
-            if (rows != null) data.ReleaseResultSet(rows);
-            if (forward != null) forward.delete();
+            if (rows != null) {
+                data.ReleaseResultSet(rows);
+            }
+            if (forward != null) {
+                forward.delete();
+            }
             geographic.delete();
             data.delete();
         }
@@ -731,7 +932,9 @@ public final class GdalPreviewRenderer {
             CoordinateTransformation forward,
             ObjectNode item,
             ObjectMapper json) {
-        if (original == null || original.IsEmpty()) return;
+        if (original == null || original.IsEmpty()) {
+            return;
+        }
         Geometry linear = original.GetLinearGeometry();
         Geometry display = linear;
         String encoded = null;
@@ -751,8 +954,12 @@ public final class GdalPreviewRenderer {
                         break;
                     }
                 }
-                if (attempt == 8 || !Double.isFinite(span) || span <= 0) break;
-                if (display != linear && display != null) display.delete();
+                if (attempt == 8 || !Double.isFinite(span) || span <= 0) {
+                    break;
+                }
+                if (display != linear && display != null) {
+                    display.delete();
+                }
                 display = null;
                 display = linear.SimplifyPreserveTopology(span / 65536 * Math.pow(4, attempt));
                 simplified = true;
@@ -764,7 +971,9 @@ public final class GdalPreviewRenderer {
             item.set("geometry", json.readTree(encoded));
             String status = simplified ? "SIMPLIFIED" : "READY";
             item.put("geometryStatus", status).put("mapStatus", "UNAVAILABLE");
-            if (forward == null) return;
+            if (forward == null) {
+                return;
+            }
             Geometry projected = display.Clone();
             try {
                 check(projected.Transform(forward));
@@ -774,7 +983,9 @@ public final class GdalPreviewRenderer {
                         || bounds[0] < -180
                         || bounds[1] > 180
                         || bounds[2] < -90
-                        || bounds[3] > 90) return;
+                        || bounds[3] > 90) {
+                    return;
+                }
                 String map = projected.ExportToJson();
                 if (map.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 32768) {
                     item.put("mapStatus", "LIMIT");
@@ -788,7 +999,9 @@ public final class GdalPreviewRenderer {
                 projected.delete();
             }
         } finally {
-            if (display != linear && display != null) display.delete();
+            if (display != linear && display != null) {
+                display.delete();
+            }
             linear.delete();
         }
     }
@@ -816,15 +1029,18 @@ public final class GdalPreviewRenderer {
                     || extent.length != 4
                     || !java.util.Arrays.stream(extent).allMatch(Double::isFinite)
                     || extent[0] > extent[1]
-                    || extent[2] > extent[3]) return result;
+                    || extent[2] > extent[3]) {
+                return result;
+            }
             result.put("drawingAvailable", true)
                     .set(
                             "drawingBounds",
                             json.valueToTree(
                                     new double[] {extent[0], extent[2], extent[1], extent[3]}));
             SpatialReference source = layer.GetSpatialRef();
-            if (source == null || (source.IsGeographic() == 0 && source.IsProjected() == 0))
+            if (source == null || (source.IsGeographic() == 0 && source.IsProjected() == 0)) {
                 return result;
+            }
             source.SetAxisMappingStrategy(0);
             SpatialReference target = reference("EPSG:4326");
             CoordinateTransformation conversion = null;
@@ -835,14 +1051,18 @@ public final class GdalPreviewRenderer {
                 if (!java.util.Arrays.stream(box).allMatch(Double::isFinite)
                         || box[1] > box[3]
                         || box[1] < -90
-                        || box[3] > 90) return result;
+                        || box[3] > 90) {
+                    return result;
+                }
                 if (box[0] > box[2] || box[0] < -180 || box[2] > 180) {
                     box[0] = -180;
                     box[2] = 180;
                 }
                 result.put("mapAvailable", true).set("bounds", json.valueToTree(box));
             } finally {
-                if (conversion != null) conversion.delete();
+                if (conversion != null) {
+                    conversion.delete();
+                }
                 target.delete();
             }
         } catch (RuntimeException ex) {
@@ -853,14 +1073,19 @@ public final class GdalPreviewRenderer {
     }
 
     public static double[] bounds(JsonNode node) {
-        if (!node.isArray() || node.size() != 4) throw new IllegalArgumentException("范围须包含四个坐标");
+        if (!node.isArray() || node.size() != 4) {
+            throw new IllegalArgumentException("范围须包含四个坐标");
+        }
         double[] box = new double[4];
         for (int i = 0; i < 4; i++) {
-            if (!node.get(i).isNumber() || !Double.isFinite(node.get(i).asDouble()))
+            if (!node.get(i).isNumber() || !Double.isFinite(node.get(i).asDouble())) {
                 throw new IllegalArgumentException("范围坐标无效");
+            }
             box[i] = node.get(i).asDouble();
         }
-        if (box[0] >= box[2] || box[1] >= box[3]) throw new IllegalArgumentException("范围最小值须小于最大值");
+        if (box[0] >= box[2] || box[1] >= box[3]) {
+            throw new IllegalArgumentException("范围最小值须小于最大值");
+        }
         return box;
     }
 
@@ -877,6 +1102,8 @@ public final class GdalPreviewRenderer {
     }
 
     private static void check(int code) {
-        if (code != 0) throw new IllegalArgumentException("原始数据读取或坐标转换失败");
+        if (code != 0) {
+            throw new IllegalArgumentException("原始数据读取或坐标转换失败");
+        }
     }
 }

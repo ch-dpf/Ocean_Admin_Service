@@ -32,8 +32,9 @@ public class PublicationCatalog {
 
     private static final String PUBLISHED = "PUBLISHED";
     private static final String READY = "READY";
-    private static final double[] WORLD_BOUNDS =
-            {-180d, -85.05112877980659d, 180d, 85.05112877980659d};
+    private static final double[] WORLD_BOUNDS = {
+        -180D, -85.05112877980659D, 180D, 85.05112877980659D
+    };
 
     private final GisPublicationMapper publicationMapper;
     private final GisTileSetMapper tileSetMapper;
@@ -42,9 +43,13 @@ public class PublicationCatalog {
     private final GisProcessingStorageService storageService;
     private final ObjectMapper objectMapper;
 
-    public PublicationCatalog(GisPublicationMapper publicationMapper,
-            GisTileSetMapper tileSetMapper, GisVectorFeatureMapper gisVectorFeatureMapper, GisVectorResourceMapper gisVectorResourceMapper,
-            GisProcessingStorageService storageService, ObjectMapper objectMapper) {
+    public PublicationCatalog(
+            GisPublicationMapper publicationMapper,
+            GisTileSetMapper tileSetMapper,
+            GisVectorFeatureMapper gisVectorFeatureMapper,
+            GisVectorResourceMapper gisVectorResourceMapper,
+            GisProcessingStorageService storageService,
+            ObjectMapper objectMapper) {
         this.publicationMapper = publicationMapper;
         this.tileSetMapper = tileSetMapper;
         this.gisVectorFeatureMapper = gisVectorFeatureMapper;
@@ -121,10 +126,19 @@ public class PublicationCatalog {
                 continue;
             }
             for (TileMatrixSetDefinition matrixSet : TileMatrixSetDefinition.values()) {
-                views.add(new PublicationLayer.VectorLayerView(layer.serviceCode(),
-                        layer.serviceName(), layer.wgs84Bounds(),
-                        minZoom, maxZoom, "png", "image/png", matrixSet,
-                        layer.styles(), layer.styleId(), layer.releaseVersion()));
+                views.add(
+                        new PublicationLayer.VectorLayerView(
+                                layer.serviceCode(),
+                                layer.serviceName(),
+                                layer.wgs84Bounds(),
+                                minZoom,
+                                maxZoom,
+                                "png",
+                                "image/png",
+                                matrixSet,
+                                layer.styles(),
+                                layer.styleId(),
+                                layer.releaseVersion()));
             }
         }
         return List.copyOf(views);
@@ -139,9 +153,10 @@ public class PublicationCatalog {
         if (parts.length > 2 || parts[0].isBlank()) {
             return null;
         }
-        TileMatrixSetDefinition matrixSet = parts.length == 1
-                ? TileMatrixSetDefinition.WEB_MERCATOR_QUAD
-                : TileMatrixSetDefinition.resolve(parts[1].trim());
+        TileMatrixSetDefinition matrixSet =
+                parts.length == 1
+                        ? TileMatrixSetDefinition.WEB_MERCATOR_QUAD
+                        : TileMatrixSetDefinition.resolve(parts[1].trim());
         if (matrixSet == null) {
             return null;
         }
@@ -174,11 +189,20 @@ public class PublicationCatalog {
         }
         try {
             JsonNode descriptor = objectMapper.readTree(descriptorPath.toFile());
-            String crs = descriptor.path("crs").asText(
-                    descriptor.path("targetCrs").asText(
-                            descriptor.path("projection").asText(tileSet.getTargetCrs())));
-            String declaredMatrixSet = descriptor.path("tileMatrixSet").asText(
-                    descriptor.path("matrixSet").asText(""));
+            String crs =
+                    descriptor
+                            .path("crs")
+                            .asText(
+                                    descriptor
+                                            .path("targetCrs")
+                                            .asText(
+                                                    descriptor
+                                                            .path("projection")
+                                                            .asText(tileSet.getTargetCrs())));
+            String declaredMatrixSet =
+                    descriptor
+                            .path("tileMatrixSet")
+                            .asText(descriptor.path("matrixSet").asText(""));
             TileMatrixSetDefinition matrixSet = TileMatrixSetDefinition.resolve(declaredMatrixSet);
             if (matrixSet == null) {
                 matrixSet = TileMatrixSetDefinition.resolveByCrs(crs);
@@ -186,8 +210,11 @@ public class PublicationCatalog {
             if (matrixSet == null) {
                 throw new IllegalStateException("切片产物坐标系没有对应的瓦片矩阵集: " + crs);
             }
-            String format = descriptor.path("format").asText(tileSet.getOutputFormat())
-                    .toLowerCase(Locale.ROOT);
+            String format =
+                    descriptor
+                            .path("format")
+                            .asText(tileSet.getOutputFormat())
+                            .toLowerCase(Locale.ROOT);
             if (tileSet.getTileType() == GisProcessingType.TERRAIN
                     && "HEIGHTMAP_PNG16".equals(tileSet.getOutputFormat())) {
                 JsonNode encoding = descriptor.path("heightEncoding");
@@ -216,10 +243,26 @@ public class PublicationCatalog {
                 extension = "png";
                 mediaType = "image/png";
             }
-            int minZoom = descriptor.path("minZoom").asInt(descriptor.path("minzoom")
-                    .asInt(tileSet.getMinZoom() == null ? 0 : tileSet.getMinZoom()));
-            int maxZoom = descriptor.path("maxZoom").asInt(descriptor.path("maxzoom")
-                    .asInt(tileSet.getMaxZoom() == null ? 0 : tileSet.getMaxZoom()));
+            int minZoom =
+                    descriptor
+                            .path("minZoom")
+                            .asInt(
+                                    descriptor
+                                            .path("minzoom")
+                                            .asInt(
+                                                    tileSet.getMinZoom() == null
+                                                            ? 0
+                                                            : tileSet.getMinZoom()));
+            int maxZoom =
+                    descriptor
+                            .path("maxZoom")
+                            .asInt(
+                                    descriptor
+                                            .path("maxzoom")
+                                            .asInt(
+                                                    tileSet.getMaxZoom() == null
+                                                            ? 0
+                                                            : tileSet.getMaxZoom()));
             // 地形 layer.json 不写层级字段，由 available 的非空层级推导。
             if (descriptor.path("available").isArray()) {
                 int first = -1;
@@ -239,8 +282,8 @@ public class PublicationCatalog {
                     maxZoom = last;
                 }
             }
-            return new PublicationLayer.TileArtifact(matrixSet, crs, extension, mediaType,
-                    minZoom, maxZoom, boundsOf(descriptor));
+            return new PublicationLayer.TileArtifact(
+                    matrixSet, crs, extension, mediaType, minZoom, maxZoom, boundsOf(descriptor));
         } catch (IllegalStateException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -272,9 +315,10 @@ public class PublicationCatalog {
     }
 
     private List<GisPublication> listPublished(OgcProtocol protocol) {
-        LambdaQueryWrapper<GisPublication> query = new LambdaQueryWrapper<GisPublication>()
-                .eq(GisPublication::getStatus, PUBLISHED)
-                .orderByDesc(GisPublication::getPublishTime);
+        LambdaQueryWrapper<GisPublication> query =
+                new LambdaQueryWrapper<GisPublication>()
+                        .eq(GisPublication::getStatus, PUBLISHED)
+                        .orderByDesc(GisPublication::getPublishTime);
         if (protocol != null) {
             query.eq(GisPublication::getServiceProtocol, protocol.name());
         }
@@ -285,10 +329,11 @@ public class PublicationCatalog {
         if (serviceCode == null || serviceCode.isBlank()) {
             return null;
         }
-        GisPublication publication = publicationMapper.selectOne(
-                new LambdaQueryWrapper<GisPublication>()
-                        .eq(GisPublication::getServiceCode, serviceCode.trim())
-                        .eq(GisPublication::getStatus, PUBLISHED));
+        GisPublication publication =
+                publicationMapper.selectOne(
+                        new LambdaQueryWrapper<GisPublication>()
+                                .eq(GisPublication::getServiceCode, serviceCode.trim())
+                                .eq(GisPublication::getStatus, PUBLISHED));
         if (publication == null) {
             return null;
         }
@@ -306,8 +351,7 @@ public class PublicationCatalog {
         }
         try {
             PublicationLayer.TileArtifact artifact = readTileArtifact(tileSet);
-            double[] bounds = parseBounds(publication.getBoundsWgs84Json(),
-                    artifact.wgs84Bounds());
+            double[] bounds = parseBounds(publication.getBoundsWgs84Json(), artifact.wgs84Bounds());
             String gpkg = null;
             JsonNode taskDefinition = null;
             JsonNode taskScheme = null;
@@ -324,20 +368,34 @@ public class PublicationCatalog {
                     if (scheme.isObject()) {
                         taskScheme = scheme;
                     } else {
-                        Path style = storageService.resolveTiles(tileSet.getOutputKey())
-                                .resolve("style.json");
+                        Path style =
+                                storageService
+                                        .resolveTiles(tileSet.getOutputKey())
+                                        .resolve("style.json");
                         if (Files.isRegularFile(style)) {
                             taskScheme = objectMapper.readTree(style.toFile());
                         }
                     }
                 }
             }
-            return new PublicationLayer.RasterLayer(publication.getServiceCode(),
-                    publication.getServiceName(), artifact.matrixSet(), tileSet.getTileProfile(),
-                    artifact.extension(), artifact.mediaType(),
-                    publication.getMinZoom() == null ? artifact.minZoom() : publication.getMinZoom(),
-                    publication.getMaxZoom() == null ? artifact.maxZoom() : publication.getMaxZoom(),
-                    bounds, tileSet, gpkg, taskDefinition, taskScheme);
+            return new PublicationLayer.RasterLayer(
+                    publication.getServiceCode(),
+                    publication.getServiceName(),
+                    artifact.matrixSet(),
+                    tileSet.getTileProfile(),
+                    artifact.extension(),
+                    artifact.mediaType(),
+                    publication.getMinZoom() == null
+                            ? artifact.minZoom()
+                            : publication.getMinZoom(),
+                    publication.getMaxZoom() == null
+                            ? artifact.maxZoom()
+                            : publication.getMaxZoom(),
+                    bounds,
+                    tileSet,
+                    gpkg,
+                    taskDefinition,
+                    taskScheme);
         } catch (RuntimeException ex) {
             log.debug("[OGC] 跳过不可用静态图层 {}: {}", publication.getServiceCode(), ex.getMessage());
             return null;
@@ -365,8 +423,12 @@ public class PublicationCatalog {
         if (!boundsNode.isArray() || boundsNode.size() != 4) {
             return WORLD_BOUNDS.clone();
         }
-        return new double[]{boundsNode.get(0).asDouble(), boundsNode.get(1).asDouble(),
-                boundsNode.get(2).asDouble(), boundsNode.get(3).asDouble()};
+        return new double[] {
+            boundsNode.get(0).asDouble(),
+            boundsNode.get(1).asDouble(),
+            boundsNode.get(2).asDouble(),
+            boundsNode.get(3).asDouble()
+        };
     }
 
     private double[] parseBounds(String value, double[] fallback) {
@@ -378,8 +440,12 @@ public class PublicationCatalog {
             if (!node.isArray() || node.size() != 4) {
                 return fallback;
             }
-            return new double[]{node.get(0).asDouble(), node.get(1).asDouble(),
-                    node.get(2).asDouble(), node.get(3).asDouble()};
+            return new double[] {
+                node.get(0).asDouble(),
+                node.get(1).asDouble(),
+                node.get(2).asDouble(),
+                node.get(3).asDouble()
+            };
         } catch (RuntimeException ex) {
             return fallback;
         }
@@ -392,8 +458,10 @@ public class PublicationCatalog {
             return loadTaskVectorLayer(publication);
         }
         try {
-            GisVectorResource resource = gisVectorResourceMapper.resource(publication.getVectorResourceId());
-            if (resource == null || !READY.equals(resource.getStatus())
+            GisVectorResource resource =
+                    gisVectorResourceMapper.resource(publication.getVectorResourceId());
+            if (resource == null
+                    || !READY.equals(resource.getStatus())
                     || !"GPKG".equals(resource.getStorageType())) {
                 return null;
             }
@@ -402,8 +470,10 @@ public class PublicationCatalog {
             if (!contract.path("layers").isArray() || contract.path("layers").isEmpty()) {
                 return null;
             }
-            String chosenId = styleId == null || styleId.isBlank()
-                    ? binding.path("defaultStyleId").asText() : styleId.trim();
+            String chosenId =
+                    styleId == null || styleId.isBlank()
+                            ? binding.path("defaultStyleId").asText()
+                            : styleId.trim();
             JsonNode scheme = null;
             for (JsonNode candidate : binding.path("styles")) {
                 if (chosenId.equals(candidate.path("id").asText())) {
@@ -415,21 +485,34 @@ public class PublicationCatalog {
                 return null;
             }
             JsonNode cartography = scheme.path("definition").path("cartography");
-            if (!cartography.path("groups").isObject() || !cartography.path("layers").isObject()
+            if (!cartography.path("groups").isObject()
+                    || !cartography.path("layers").isObject()
                     || !cartography.path("defaults").path("styles").isArray()) {
                 return null;
             }
             List<PublicationLayer.StyleOption> styles = new ArrayList<>();
             for (JsonNode candidate : binding.path("styles")) {
-                styles.add(new PublicationLayer.StyleOption(
-                        candidate.path("id").asText(), candidate.path("name").asText("")));
+                styles.add(
+                        new PublicationLayer.StyleOption(
+                                candidate.path("id").asText(), candidate.path("name").asText("")));
             }
-            return new PublicationLayer.VectorLayer(publication.getServiceCode(),
-                    publication.getServiceName(), binding.path("releaseVersion").asText(), resource,
-                    parseBounds(publication.getBoundsWgs84Json(), vectorBounds(publication.getDataSetId())),
-                    binding, contract, scheme, cartography, List.copyOf(styles), chosenId);
+            return new PublicationLayer.VectorLayer(
+                    publication.getServiceCode(),
+                    publication.getServiceName(),
+                    binding.path("releaseVersion").asText(),
+                    resource,
+                    parseBounds(
+                            publication.getBoundsWgs84Json(),
+                            vectorBounds(publication.getDataSetId())),
+                    binding,
+                    contract,
+                    scheme,
+                    cartography,
+                    List.copyOf(styles),
+                    chosenId);
         } catch (RuntimeException ex) {
-            log.debug("[OGC][VECTOR] 跳过不可用图层 {}: {}", publication.getServiceCode(), ex.getMessage());
+            log.debug(
+                    "[OGC][VECTOR] 跳过不可用图层 {}: {}", publication.getServiceCode(), ex.getMessage());
             return null;
         }
     }
@@ -451,8 +534,7 @@ public class PublicationCatalog {
             if (!contract.path("layers").isArray() || contract.path("layers").isEmpty()) {
                 return null;
             }
-            Path style = storageService.resolveTiles(tileSet.getOutputKey())
-                    .resolve("style.json");
+            Path style = storageService.resolveTiles(tileSet.getOutputKey()).resolve("style.json");
             if (!Files.isRegularFile(style)) {
                 return null;
             }
@@ -469,20 +551,31 @@ public class PublicationCatalog {
             resource.setStorageType("GPKG");
             resource.setStatus(READY);
             resource.setDefinitionJson(contract.toString());
-            PublicationLayer.StyleOption option = new PublicationLayer.StyleOption(
-                    scheme.path("id").asText(publication.getStyleId()),
-                    scheme.path("name").asText("默认配图方案"));
+            PublicationLayer.StyleOption option =
+                    new PublicationLayer.StyleOption(
+                            scheme.path("id").asText(publication.getStyleId()),
+                            scheme.path("name").asText("默认配图方案"));
             List<PublicationLayer.StyleOption> styles = List.of(option);
-            JsonNode binding = objectMapper.createObjectNode()
-                    .put("defaultStyleId", option.id())
-                    .put("releaseVersion", "task-" + publication.getSourceTaskId());
-            return new PublicationLayer.VectorLayer(publication.getServiceCode(),
-                    publication.getServiceName(), binding.path("releaseVersion").asText(),
-                    resource, parseBounds(publication.getBoundsWgs84Json(), WORLD_BOUNDS.clone()),
-                    binding, contract, scheme, cartography, styles, option.id());
+            JsonNode binding =
+                    objectMapper
+                            .createObjectNode()
+                            .put("defaultStyleId", option.id())
+                            .put("releaseVersion", "task-" + publication.getSourceTaskId());
+            return new PublicationLayer.VectorLayer(
+                    publication.getServiceCode(),
+                    publication.getServiceName(),
+                    binding.path("releaseVersion").asText(),
+                    resource,
+                    parseBounds(publication.getBoundsWgs84Json(), WORLD_BOUNDS.clone()),
+                    binding,
+                    contract,
+                    scheme,
+                    cartography,
+                    styles,
+                    option.id());
         } catch (RuntimeException ex) {
-            log.debug("[OGC][WMS] 任务 GPKG 不可用 {}: {}",
-                    publication.getServiceCode(), ex.getMessage());
+            log.debug(
+                    "[OGC][WMS] 任务 GPKG 不可用 {}: {}", publication.getServiceCode(), ex.getMessage());
             return null;
         }
     }
@@ -493,8 +586,10 @@ public class PublicationCatalog {
         }
         try {
             String extent = gisVectorFeatureMapper.dataSetExtent(dataSetId);
-            JsonNode ring = extent == null || extent.isBlank() ? null
-                    : objectMapper.readTree(extent).path("coordinates").get(0);
+            JsonNode ring =
+                    extent == null || extent.isBlank()
+                            ? null
+                            : objectMapper.readTree(extent).path("coordinates").get(0);
             if (ring == null || !ring.isArray() || ring.isEmpty()) {
                 return WORLD_BOUNDS.clone();
             }
@@ -508,12 +603,15 @@ public class PublicationCatalog {
                 maxX = Math.max(maxX, point.get(0).asDouble());
                 maxY = Math.max(maxY, point.get(1).asDouble());
             }
-            if (!Double.isFinite(minX) || !Double.isFinite(minY)
-                    || !Double.isFinite(maxX) || !Double.isFinite(maxY)
-                    || minX >= maxX || minY >= maxY) {
+            if (!Double.isFinite(minX)
+                    || !Double.isFinite(minY)
+                    || !Double.isFinite(maxX)
+                    || !Double.isFinite(maxY)
+                    || minX >= maxX
+                    || minY >= maxY) {
                 return WORLD_BOUNDS.clone();
             }
-            return new double[]{minX, minY, maxX, maxY};
+            return new double[] {minX, minY, maxX, maxY};
         } catch (RuntimeException ex) {
             return WORLD_BOUNDS.clone();
         }

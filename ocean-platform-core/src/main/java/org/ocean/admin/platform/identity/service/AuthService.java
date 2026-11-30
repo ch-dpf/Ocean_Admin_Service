@@ -49,7 +49,6 @@ public class AuthService {
 
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
-
     /**
      * 用户登录
      *
@@ -57,38 +56,59 @@ public class AuthService {
      * @param password 密码
      * @return 登录结果（包含token和用户信息）
      */
-    public Map<String, Object> login(String username,
-                                     String password,
-                                     String platform,
-                                     String deviceId,
-                                     String browser,
-                                     String os,
-                                     String userAgent,
-                                     String ipAddress,
-                                     boolean forceLogin,
-                                     String currentToken) {
+    public Map<String, Object> login(
+            String username,
+            String password,
+            String platform,
+            String deviceId,
+            String browser,
+            String os,
+            String userAgent,
+            String ipAddress,
+            boolean forceLogin,
+            String currentToken) {
         String resolvedUserAgent = resolveUserAgent(userAgent);
         String resolvedIpAddress = resolveIpAddress(ipAddress);
         try {
-            return doLogin(username, password, platform, deviceId, browser, os, resolvedUserAgent, resolvedIpAddress,
-                    forceLogin, currentToken);
+            return doLogin(
+                    username,
+                    password,
+                    platform,
+                    deviceId,
+                    browser,
+                    os,
+                    resolvedUserAgent,
+                    resolvedIpAddress,
+                    forceLogin,
+                    currentToken);
         } catch (RuntimeException e) {
-            publishLoginEvent(null, username, false, e.getMessage(), null, platform, deviceId,
-                    browser, os, resolvedUserAgent, resolvedIpAddress);
+            publishLoginEvent(
+                    null,
+                    username,
+                    false,
+                    e.getMessage(),
+                    null,
+                    platform,
+                    deviceId,
+                    browser,
+                    os,
+                    resolvedUserAgent,
+                    resolvedIpAddress);
             throw e;
         }
     }
 
-    private Map<String, Object> doLogin(String username,
-                                        String password,
-                                        String platform,
-                                        String deviceId,
-                                        String browser,
-                                        String os,
-                                        String userAgent,
-                                         String ipAddress,
-                                         boolean forceLogin,
-                                         String currentToken) {
+    private Map<String, Object> doLogin(
+            String username,
+            String password,
+            String platform,
+            String deviceId,
+            String browser,
+            String os,
+            String userAgent,
+            String ipAddress,
+            boolean forceLogin,
+            String currentToken) {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw new RuntimeException("用户名和密码不能为空");
         }
@@ -125,7 +145,8 @@ public class AuthService {
         int maxConcurrentSessions = resolveMaxConcurrentSessions(user);
 
         String requestedPlatformCode = resolvePlatformCode(platform);
-        String resolvedDeviceId = resolveDeviceId(deviceId, requestedPlatformCode, userAgent, ipAddress);
+        String resolvedDeviceId =
+                resolveDeviceId(deviceId, requestedPlatformCode, userAgent, ipAddress);
         String resolvedUserAgent = userAgent;
         String resolvedBrowser = normalizeOptional(browser);
         String resolvedOs = normalizeOptional(os);
@@ -143,16 +164,17 @@ public class AuthService {
             throw new RuntimeException("当前用户未授权登录该平台");
         }
 
-        String replaceSessionId = authSessionContractService.resolveOwnedSessionId(currentToken, user.getId());
+        String replaceSessionId =
+                authSessionContractService.resolveOwnedSessionId(currentToken, user.getId());
         // 生成 Token 并原子注册并发登录会话
-        AuthSessionContractService.LoginSession loginSession = authSessionContractService.createLoginSession(
-                user.getUsername(),
-                user.getId(),
-                resolvedDeviceId,
-                maxConcurrentSessions,
-                forceLogin,
-                replaceSessionId
-        );
+        AuthSessionContractService.LoginSession loginSession =
+                authSessionContractService.createLoginSession(
+                        user.getUsername(),
+                        user.getId(),
+                        resolvedDeviceId,
+                        maxConcurrentSessions,
+                        forceLogin,
+                        replaceSessionId);
         publishLogoutEvent(loginSession.getReplacedSessionId());
         publishLogoutEvent(loginSession.getEvictedSessionId());
 
@@ -183,26 +205,49 @@ public class AuthService {
         result.put("evictedSessionId", loginSession.getEvictedSessionId());
         result.put("authProvider", "OCEAN_CLOUD");
 
-        publishLoginEvent(user.getId(), user.getUsername(), true, "登录成功", loginSession.getSessionId(),
-                requestedPlatformCode, resolvedDeviceId, resolvedBrowser, resolvedOs, resolvedUserAgent, resolvedIpAddress);
+        publishLoginEvent(
+                user.getId(),
+                user.getUsername(),
+                true,
+                "登录成功",
+                loginSession.getSessionId(),
+                requestedPlatformCode,
+                resolvedDeviceId,
+                resolvedBrowser,
+                resolvedOs,
+                resolvedUserAgent,
+                resolvedIpAddress);
         log.info("用户登录成功: {}", username);
         return result;
     }
 
-    private void publishLoginEvent(Long userId,
-                                   String username,
-                                   boolean success,
-                                   String message,
-                                   String sessionId,
-                                   String platform,
-                                   String deviceId,
-                                   String browser,
-                                   String os,
-                                   String userAgent,
-                                   String ipAddress) {
+    private void publishLoginEvent(
+            Long userId,
+            String username,
+            boolean success,
+            String message,
+            String sessionId,
+            String platform,
+            String deviceId,
+            String browser,
+            String os,
+            String userAgent,
+            String ipAddress) {
         try {
-            eventPublisher.publishEvent(new UserLoginEvent(userId, username, success, message, sessionId,
-                    platform, deviceId, browser, os, userAgent, ipAddress, LocalDateTime.now()));
+            eventPublisher.publishEvent(
+                    new UserLoginEvent(
+                            userId,
+                            username,
+                            success,
+                            message,
+                            sessionId,
+                            platform,
+                            deviceId,
+                            browser,
+                            os,
+                            userAgent,
+                            ipAddress,
+                            LocalDateTime.now()));
         } catch (Exception e) {
             log.error("发布用户登录事件失败: {}", e.getMessage(), e);
         }
@@ -237,7 +282,8 @@ public class AuthService {
         if (userAgent != null && !userAgent.isBlank()) {
             return userAgent.trim();
         }
-        ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        ServletRequestAttributes attributes =
+                (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
         if (attributes == null || attributes.getRequest() == null) {
             return null;
         }
@@ -255,12 +301,14 @@ public class AuthService {
         return platform.trim().toUpperCase();
     }
 
-    private String resolveDeviceId(String deviceId, String platform, String userAgent, String ipAddress) {
+    private String resolveDeviceId(
+            String deviceId, String platform, String userAgent, String ipAddress) {
         if (deviceId != null && !deviceId.isBlank()) {
             return deviceId.trim();
         }
 
-        ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        ServletRequestAttributes attributes =
+                (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
         if (attributes == null) {
             return "anonymous-device";
         }
@@ -268,19 +316,28 @@ public class AuthService {
         if (request == null) {
             return "anonymous-device";
         }
-        String resolvedUserAgent = userAgent != null && !userAgent.isBlank() ? userAgent : request.getHeader("User-Agent");
+        String resolvedUserAgent =
+                userAgent != null && !userAgent.isBlank()
+                        ? userAgent
+                        : request.getHeader("User-Agent");
         String remoteAddr = RequestIpResolver.resolveOrFallback(ipAddress, request);
-        String source = String.format("%s|%s|%s", remoteAddr == null ? "-" : remoteAddr,
-                resolvedUserAgent == null ? "-" : resolvedUserAgent,
-                platform == null ? "-" : platform);
-        return "fp-" + Base64.getUrlEncoder().withoutPadding().encodeToString(source.getBytes(StandardCharsets.UTF_8));
+        String source =
+                String.format(
+                        "%s|%s|%s",
+                        remoteAddr == null ? "-" : remoteAddr,
+                        resolvedUserAgent == null ? "-" : resolvedUserAgent,
+                        platform == null ? "-" : platform);
+        return "fp-"
+                + Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(source.getBytes(StandardCharsets.UTF_8));
     }
 
     private HttpServletRequest currentRequest() {
-        ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        ServletRequestAttributes attributes =
+                (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
         return attributes == null ? null : attributes.getRequest();
     }
-
 
     /**
      * 验证Token是否有效
@@ -345,7 +402,8 @@ public class AuthService {
     }
 
     public void logout(String token) {
-        AuthSessionContractService.AuthenticatedSession session = authSessionContractService.authenticate(token);
+        AuthSessionContractService.AuthenticatedSession session =
+                authSessionContractService.authenticate(token);
         if (session == null) {
             return;
         }
@@ -375,7 +433,8 @@ public class AuthService {
         }
 
         SysUser currentUser = userMapper.selectById(userId);
-        if (currentUser == null || currentUser.getDeleted() != null && currentUser.getDeleted() == 1) {
+        if (currentUser == null
+                || currentUser.getDeleted() != null && currentUser.getDeleted() == 1) {
             throw new RuntimeException("当前用户不存在或已删除");
         }
         if (currentUser.getStatus() == null || currentUser.getStatus() != 1) {
@@ -388,7 +447,6 @@ public class AuthService {
             throw new RuntimeException("当前账号无管理员权限");
         }
     }
-
 
     /**
      * 根据Token获取用户信息
@@ -403,7 +461,4 @@ public class AuthService {
         }
         return userMapper.selectById(userId);
     }
-
-
-
 }

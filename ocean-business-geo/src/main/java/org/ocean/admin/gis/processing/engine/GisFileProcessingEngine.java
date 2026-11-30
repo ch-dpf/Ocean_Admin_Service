@@ -12,8 +12,20 @@ import java.util.function.Consumer;
 /** 将多个文件或目录输入处理为统一瓦片集的引擎契约。 */
 public interface GisFileProcessingEngine {
 
+    /**
+     * 返回当前引擎负责的任务类型。
+     *
+     * @return 引擎支持的处理类型
+     */
     GisProcessingType type();
 
+    /**
+     * 校验任务输入的文件名、扩展名以及实际内容。
+     *
+     * @param originalName 上传时的原始文件名
+     * @param extension 输入文件的扩展名
+     * @param inputPath 实际输入文件的路径
+     */
     void validate(String originalName, String extension, Path inputPath);
 
     /** 使用任务参数处理多个输入文件并生成一个统一瓦片集。 */

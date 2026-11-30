@@ -46,7 +46,8 @@ public class PublicationService {
     private final PublicationCatalog catalog;
     private final ObjectMapper objectMapper;
 
-    public PublicationService(PublicationRecordService recordService,
+    public PublicationService(
+            PublicationRecordService recordService,
             ProcessingTaskRecordService taskService,
             GisDataSetMapper dataSetMapper,
             GisProcessingInputMapper inputMapper,
@@ -65,19 +66,38 @@ public class PublicationService {
     }
 
     public PageResult<List<GisPublicationVO>> getPublicationPage(
-            Integer current, Integer size, String processingType, String serviceCode,
-            String status, Long dataSetId, Long sourceTaskId,
-            LocalDateTime publishTimeStart, LocalDateTime publishTimeEnd) {
-        PageResult<List<GisPublication>> page = recordService.getPublicationPage(
-                normalizeProcessingType(processingType), current, size, serviceCode,
-                status, dataSetId, sourceTaskId, publishTimeStart, publishTimeEnd);
-        return new PageResult<>(page.getCurrent(), page.getSize(), page.getTotal(),
+            Integer current,
+            Integer size,
+            String processingType,
+            String serviceCode,
+            String status,
+            Long dataSetId,
+            Long sourceTaskId,
+            LocalDateTime publishTimeStart,
+            LocalDateTime publishTimeEnd) {
+        PageResult<List<GisPublication>> page =
+                recordService.getPublicationPage(
+                        normalizeProcessingType(processingType),
+                        current,
+                        size,
+                        serviceCode,
+                        status,
+                        dataSetId,
+                        sourceTaskId,
+                        publishTimeStart,
+                        publishTimeEnd);
+        return new PageResult<>(
+                page.getCurrent(),
+                page.getSize(),
+                page.getTotal(),
                 page.getRecords().stream().map(this::toVO).toList());
     }
 
     /** 按任务产物发布一条单协议记录；同一任务同一协议重发覆盖原记录，换协议则生成独立新记录。 */
     @Transactional(rollbackFor = Exception.class)
-    public GisPublicationVO publish(GisProcessingType processingType, Long sourceTaskId,
+    public GisPublicationVO publish(
+            GisProcessingType processingType,
+            Long sourceTaskId,
             UnifiedPublicationRequest request) {
         GisProcessingTask task = taskService.getRequiredForUpdate(sourceTaskId);
         if (task.getProcessingType() != processingType) {
@@ -92,27 +112,32 @@ public class PublicationService {
             throw new IllegalArgumentException("TERRAIN 协议仅用于地形任务发布");
         }
         // 仅匹配同任务同协议的记录，保证各协议独立成条互不覆盖。
-        GisPublication existing = publicationMapper.selectOne(
-                new LambdaQueryWrapper<GisPublication>()
-                        .eq(GisPublication::getSourceTaskId, task.getId())
-                        .eq(GisPublication::getServiceProtocol, protocol.name()));
+        GisPublication existing =
+                publicationMapper.selectOne(
+                        new LambdaQueryWrapper<GisPublication>()
+                                .eq(GisPublication::getSourceTaskId, task.getId())
+                                .eq(GisPublication::getServiceProtocol, protocol.name()));
 
         Long dataSetId = commonDataSetId(task.getId());
         GisTileSet tileSet = tileSetMapper.selectByTaskId(task.getId());
-        if (tileSet == null || tileSet.getTileType() != processingType
+        if (tileSet == null
+                || tileSet.getTileType() != processingType
                 || !READY.equals(tileSet.getTileSetStatus())) {
             throw new IllegalStateException("任务没有对应类型且已就绪的瓦片集");
         }
         PublicationLayer.TileArtifact artifact = catalog.readTileArtifact(tileSet);
-        boolean heightmap = processingType == GisProcessingType.TERRAIN
-                && "HEIGHTMAP_PNG16".equals(tileSet.getOutputFormat());
+        boolean heightmap =
+                processingType == GisProcessingType.TERRAIN
+                        && "HEIGHTMAP_PNG16".equals(tileSet.getOutputFormat());
         if (processingType == GisProcessingType.TERRAIN) {
             OgcProtocol expected = heightmap ? OgcProtocol.TMS : OgcProtocol.TERRAIN;
-            if (protocol != expected)
-                throw new IllegalArgumentException(heightmap
-                        ? "PNG16 高程仅支持 TMS 协议发布" : "量化网格地形仅支持 TERRAIN 协议发布");
-            if (!(heightmap ? "png" : "terrain").equals(artifact.extension()))
+            if (protocol != expected) {
+                throw new IllegalArgumentException(
+                        heightmap ? "PNG16 高程仅支持 TMS 协议发布" : "量化网格地形仅支持 TERRAIN 协议发布");
+            }
+            if (!(heightmap ? "png" : "terrain").equals(artifact.extension())) {
                 throw new IllegalStateException("地形成果格式与任务声明不一致");
+            }
         }
         int minZoom = request.minZoom() == null ? artifact.minZoom() : request.minZoom();
         int maxZoom = request.maxZoom() == null ? artifact.maxZoom() : request.maxZoom();
@@ -144,23 +169,28 @@ public class PublicationService {
         Map<String, String> tileUrlTemplates = new LinkedHashMap<>();
         serviceUrls.put(protocol.name(), serviceRoot);
         if (protocol == OgcProtocol.WMTS) {
-            capabilitiesUrls.put(protocol.name(), serviceRoot
-                    + "?SERVICE=WMTS&REQUEST=GetCapabilities");
-            tileUrlTemplates.put(protocol.name(), serviceRoot + "/rest/" + spec
-                    + "/default/" + matrixSetId
-                    + "/{TileMatrix}/{TileRow}/{TileCol}." + extension);
+            capabilitiesUrls.put(
+                    protocol.name(), serviceRoot + "?SERVICE=WMTS&REQUEST=GetCapabilities");
+            tileUrlTemplates.put(
+                    protocol.name(),
+                    serviceRoot
+                            + "/rest/"
+                            + spec
+                            + "/default/"
+                            + matrixSetId
+                            + "/{TileMatrix}/{TileRow}/{TileCol}."
+                            + extension);
         } else if (protocol == OgcProtocol.TMS) {
             // 高程服务编码已唯一确定瓦片集，文档与瓦片直接放在服务目录下。
-            capabilitiesUrls.put(protocol.name(), heightmap
-                    ? serviceRoot + "/tilemapresource.xml" : serviceRoot);
+            capabilitiesUrls.put(
+                    protocol.name(),
+                    heightmap ? serviceRoot + "/tilemapresource.xml" : serviceRoot);
             String tileRoot = heightmap ? serviceRoot : serviceRoot + "/" + tileMapSpec;
-            tileUrlTemplates.put(protocol.name(), tileRoot
-                    + "/{z}/{x}/{y}." + extension);
+            tileUrlTemplates.put(protocol.name(), tileRoot + "/{z}/{x}/{y}." + extension);
         } else {
             // TERRAIN 的能力地址即量化地形元数据 layer.json，客户端直接以此为入口。
             capabilitiesUrls.put(protocol.name(), serviceRoot + "/layer.json");
-            tileUrlTemplates.put(protocol.name(), serviceRoot
-                    + "/{z}/{x}/{y}." + extension);
+            tileUrlTemplates.put(protocol.name(), serviceRoot + "/{z}/{x}/{y}." + extension);
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -197,8 +227,8 @@ public class PublicationService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public GisPublicationVO rename(GisProcessingType processingType,
-            String serviceCode, String serviceName) {
+    public GisPublicationVO rename(
+            GisProcessingType processingType, String serviceCode, String serviceName) {
         return toVO(recordService.rename(processingType, serviceCode, serviceName));
     }
 
@@ -227,29 +257,41 @@ public class PublicationService {
     /** 统一发布视图：JSON 文本列反序列化，单值地址字段从单协议 URL 映射派生。 */
     private GisPublicationVO toVO(GisPublication publication) {
         String protocol = publication.getServiceProtocol();
-        Map<String, String> capabilitiesUrls = new LinkedHashMap<>(readStringMap(publication.getCapabilitiesUrlsJson()));
+        Map<String, String> capabilitiesUrls =
+                new LinkedHashMap<>(readStringMap(publication.getCapabilitiesUrlsJson()));
         Map<String, String> serviceUrls = readStringMap(publication.getServiceUrlsJson());
-        Map<String, String> tileUrlTemplates = new LinkedHashMap<>(readStringMap(publication.getTileUrlTemplatesJson()));
+        Map<String, String> tileUrlTemplates =
+                new LinkedHashMap<>(readStringMap(publication.getTileUrlTemplatesJson()));
         List<Double> bounds = readDoubleList(publication.getBoundsWgs84Json());
-        TileMatrixSetDefinition matrixSet = TileMatrixSetDefinition.resolve(publication.getTileMatrixSet());
+        TileMatrixSetDefinition matrixSet =
+                TileMatrixSetDefinition.resolve(publication.getTileMatrixSet());
         if (matrixSet != null && bounds.size() == 4) {
-            double[] normalized = matrixSet.normalizeWgs84Bounds(new double[]{
-                    bounds.get(0), bounds.get(1), bounds.get(2), bounds.get(3)});
+            double[] normalized =
+                    matrixSet.normalizeWgs84Bounds(
+                            new double[] {
+                                bounds.get(0), bounds.get(1), bounds.get(2), bounds.get(3)
+                            });
             bounds = List.of(normalized[0], normalized[1], normalized[2], normalized[3]);
         }
-        GisTileSet tileSet = publication.getTileSetId() == null ? null
-                : tileSetMapper.selectById(publication.getTileSetId());
-        if ("TMS".equals(protocol) && tileSet != null
+        GisTileSet tileSet =
+                publication.getTileSetId() == null
+                        ? null
+                        : tileSetMapper.selectById(publication.getTileSetId());
+        if ("TMS".equals(protocol)
+                && tileSet != null
                 && "HEIGHTMAP_PNG16".equals(tileSet.getOutputFormat())) {
             // 文档和瓦片地址统一由服务根地址派生，避免重复存储的链接产生分歧。
             String serviceRoot = serviceUrls.get("TMS");
-            if (serviceRoot == null || serviceRoot.isBlank())
+            if (serviceRoot == null || serviceRoot.isBlank()) {
                 throw new IllegalStateException("PNG16 发布缺少有效的 TMS 服务地址");
+            }
             capabilitiesUrls.put("TMS", serviceRoot + "/tilemapresource.xml");
             tileUrlTemplates.put("TMS", serviceRoot + "/{z}/{x}/{y}.png");
         }
-        GisDataSet dataSet = publication.getDataSetId() == null ? null
-                : dataSetMapper.selectById(publication.getDataSetId());
+        GisDataSet dataSet =
+                publication.getDataSetId() == null
+                        ? null
+                        : dataSetMapper.selectById(publication.getDataSetId());
         String taskName = null;
         if (publication.getSourceTaskId() != null) {
             GisProcessingTask task = taskService.getRequired(publication.getSourceTaskId());
@@ -268,12 +310,17 @@ public class PublicationService {
                 .capabilitiesUrls(capabilitiesUrls)
                 .serviceUrls(serviceUrls)
                 .tileUrlTemplates(tileUrlTemplates)
-                .serviceUrl(serviceUrls.getOrDefault(protocol,
-                        serviceUrls.values().stream().findFirst().orElse("")))
-                .descriptorUrl(capabilitiesUrls.getOrDefault(protocol,
-                        capabilitiesUrls.values().stream().findFirst().orElse(null)))
-                .tileUrlTemplate(tileUrlTemplates.getOrDefault(protocol,
-                        tileUrlTemplates.values().stream().findFirst().orElse(null)))
+                .serviceUrl(
+                        serviceUrls.getOrDefault(
+                                protocol, serviceUrls.values().stream().findFirst().orElse("")))
+                .descriptorUrl(
+                        capabilitiesUrls.getOrDefault(
+                                protocol,
+                                capabilitiesUrls.values().stream().findFirst().orElse(null)))
+                .tileUrlTemplate(
+                        tileUrlTemplates.getOrDefault(
+                                protocol,
+                                tileUrlTemplates.values().stream().findFirst().orElse(null)))
                 .tmsUrl(capabilitiesUrls.get("TMS"))
                 .tmsTileUrlTemplate(tileUrlTemplates.get("TMS"))
                 .tileSetId(publication.getTileSetId())
@@ -289,8 +336,12 @@ public class PublicationService {
                 .maxZoom(publication.getMaxZoom())
                 .releaseVersion(releaseVersion(publication))
                 .defaultStyleId(publication.getStyleId())
-                .styles(publication.getVectorDefinition() == null ? null
-                        : objectMapper.readTree(publication.getVectorDefinition()).path("styles"))
+                .styles(
+                        publication.getVectorDefinition() == null
+                                ? null
+                                : objectMapper
+                                        .readTree(publication.getVectorDefinition())
+                                        .path("styles"))
                 .publishTime(publication.getPublishTime())
                 .updateTime(publication.getUpdateTime())
                 .build();
@@ -320,8 +371,10 @@ public class PublicationService {
             return null;
         }
         try {
-            return objectMapper.readTree(publication.getVectorDefinition())
-                    .path("releaseVersion").asText(null);
+            return objectMapper
+                    .readTree(publication.getVectorDefinition())
+                    .path("releaseVersion")
+                    .asText(null);
         } catch (RuntimeException ex) {
             return null;
         }
@@ -332,13 +385,18 @@ public class PublicationService {
         if (existing != null) {
             return existing.getServiceCode();
         }
-        String prefix = switch (tileSet.getTileType()) {
-            case IMAGERY -> "IMG_";
-            case VECTOR -> "VEC_";
-            case TERRAIN -> "TRN_";
-        };
-        return prefix + UUID.randomUUID().toString()
-                .replace("-", "").substring(0, 20).toUpperCase(Locale.ROOT);
+        String prefix =
+                switch (tileSet.getTileType()) {
+                    case IMAGERY -> "IMG_";
+                    case VECTOR -> "VEC_";
+                    case TERRAIN -> "TRN_";
+                };
+        return prefix
+                + UUID.randomUUID()
+                        .toString()
+                        .replace("-", "")
+                        .substring(0, 20)
+                        .toUpperCase(Locale.ROOT);
     }
 
     private Long commonDataSetId(Long taskId) {

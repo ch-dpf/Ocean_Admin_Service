@@ -43,17 +43,24 @@ public class SysUserController {
         return ResponseResult.success(userService.listActiveSessions(id));
     }
 
-    @PostMapping({"/{id}/active-sessions/{sessionId}/revoke", "/{id}/online-devices/{sessionId}/kickout"})
+    @PostMapping({
+        "/{id}/active-sessions/{sessionId}/revoke",
+        "/{id}/online-devices/{sessionId}/kickout"
+    })
     @Operation(summary = "撤销用户指定登录会话")
     @OperationLog(module = "USER_MANAGEMENT", type = OperationType.UPDATE, description = "撤销用户登录会话")
-    public ResponseResult<Boolean> revokeActiveSession(@PathVariable Long id, @PathVariable String sessionId) {
+    public ResponseResult<Boolean> revokeActiveSession(
+            @PathVariable Long id, @PathVariable String sessionId) {
         boolean success = userService.revokeActiveSession(id, sessionId);
         return success ? ResponseResult.success(true) : ResponseResult.error("踢出失败");
     }
 
     @PostMapping("/create")
     @Operation(summary = "创建用户")
-    @OperationLog(module = "USER_MANAGEMENT", type = OperationType.INSERT, description = "创建用户",
+    @OperationLog(
+            module = "USER_MANAGEMENT",
+            type = OperationType.INSERT,
+            description = "创建用户",
             excludeFields = {"password"})
     public ResponseResult<Boolean> createUser(@RequestBody SysUser user) {
         boolean success = userService.createUser(user);
@@ -62,7 +69,10 @@ public class SysUserController {
 
     @PutMapping("/update")
     @Operation(summary = "更新用户")
-    @OperationLog(module = "USER_MANAGEMENT", type = OperationType.UPDATE, description = "更新用户",
+    @OperationLog(
+            module = "USER_MANAGEMENT",
+            type = OperationType.UPDATE,
+            description = "更新用户",
             excludeFields = {"password"})
     public ResponseResult<Boolean> updateUser(@RequestBody SysUser user) {
         boolean success = userService.updateUser(user);
@@ -79,9 +89,13 @@ public class SysUserController {
 
     @PutMapping("/reset-password/{id}")
     @Operation(summary = "重置密码")
-    @OperationLog(module = "USER_MANAGEMENT", type = OperationType.UPDATE, description = "重置用户密码",
+    @OperationLog(
+            module = "USER_MANAGEMENT",
+            type = OperationType.UPDATE,
+            description = "重置用户密码",
             recordRequest = false)
-    public ResponseResult<Boolean> resetPassword(@PathVariable Long id, @RequestBody PasswordRequest request) {
+    public ResponseResult<Boolean> resetPassword(
+            @PathVariable Long id, @RequestBody PasswordRequest request) {
         boolean success = userService.resetPassword(id, request.getNewPassword());
         return success ? ResponseResult.success(true) : ResponseResult.error("重置失败");
     }
@@ -89,7 +103,8 @@ public class SysUserController {
     @PutMapping("/unlock/{id}")
     @Operation(summary = "手动解锁用户")
     @OperationLog(module = "USER_MANAGEMENT", type = OperationType.UPDATE, description = "手动解锁用户")
-    public ResponseResult<Boolean> unlockUser(@PathVariable Long id, @RequestBody(required = false) UnlockRequest request) {
+    public ResponseResult<Boolean> unlockUser(
+            @PathVariable Long id, @RequestBody(required = false) UnlockRequest request) {
         String operatorName = request == null ? null : request.getOperatorName();
         boolean success = userService.unlockUser(id, operatorName);
         return success ? ResponseResult.success(true) : ResponseResult.error("解锁失败");
@@ -105,7 +120,9 @@ public class SysUserController {
             @RequestParam(required = false) String endTime,
             @RequestParam(defaultValue = "1") Integer current,
             @RequestParam(defaultValue = "10") Integer size) {
-        return ResponseResult.success(lockRecordService.queryLockRecords(username, recordType, userId, startTime, endTime, current, size));
+        return ResponseResult.success(
+                lockRecordService.queryLockRecords(
+                        username, recordType, userId, startTime, endTime, current, size));
     }
 
     @Data

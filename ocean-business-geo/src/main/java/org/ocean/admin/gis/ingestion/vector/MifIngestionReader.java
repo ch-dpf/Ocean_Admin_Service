@@ -16,19 +16,26 @@ import java.util.regex.Pattern;
 public final class MifIngestionReader implements VectorIngestionReader {
     private static final Pattern NO_COLUMNS = Pattern.compile("(?im)^\\s*Columns\\s+0\\s*$");
 
-    @Override public GisFileFormat format() { return GisFileFormat.MIF; }
+    @Override
+    public GisFileFormat format() {
+        return GisFileFormat.MIF;
+    }
 
-    @Override public Set<String> requiredCompanions(Path entry) {
+    @Override
+    public Set<String> requiredCompanions(Path entry) {
         try (InputStream stream = Files.newInputStream(entry)) {
             String header = new String(stream.readNBytes(65536), StandardCharsets.ISO_8859_1);
-            if (NO_COLUMNS.matcher(header).find()) return Set.of();
+            if (NO_COLUMNS.matcher(header).find()) {
+                return Set.of();
+            }
             return format().requiredExtensions();
         } catch (IOException ex) {
             throw new ReadException("SOURCE_READ_FAILED", "无法读取 MIF 结构头");
         }
     }
 
-    @Override public ReadOptions readOptions(JsonNode options, String explicitSourceCrs) {
+    @Override
+    public ReadOptions readOptions(JsonNode options, String explicitSourceCrs) {
         return new ReadOptions(explicitSourceCrs);
     }
 }

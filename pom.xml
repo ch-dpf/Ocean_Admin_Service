@@ -30,6 +30,8 @@
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven-enforcer-plugin.version>3.6.2</maven-enforcer-plugin.version>
+        <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
+        <checkstyle.version>10.26.1</checkstyle.version>
         <mybatis-plus.version>3.5.17</mybatis-plus.version>
         <knife4j-openapi.version>5.4.0</knife4j-openapi.version>
         <hutool.version>5.8.25</hutool.version>
@@ -123,6 +125,68 @@
                         </configuration>
                     </execution>
                 </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+                <version>${maven-checkstyle-plugin.version}</version>
+                <dependencies>
+                    <dependency>
+                        <groupId>com.puppycrawl.tools</groupId>
+                        <artifactId>checkstyle</artifactId>
+                        <version>${checkstyle.version}</version>
+                    </dependency>
+                </dependencies>
+                <executions>
+                    <execution>
+                        <id>enforce-huangshan-1.7.1</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <includeResources>false</includeResources>
+                    <includeTestResources>false</includeTestResources>
+                    <includeTestSourceDirectory>true</includeTestSourceDirectory>
+                    <consoleOutput>true</consoleOutput>
+                    <failOnViolation>true</failOnViolation>
+                    <checkstyleRules>
+                        <module name="Checker">
+                            <property name="charset" value="${project.build.sourceEncoding}"/>
+                            <property name="fileExtensions" value="java"/>
+                            <module name="FileTabCharacter"/>
+                            <module name="LineLength">
+                                <property name="max" value="120"/>
+                                <property name="ignorePattern" value="^$"/>
+                            </module>
+                            <module name="TreeWalker">
+                                <module name="NeedBraces"/>
+                                <module name="LeftCurly">
+                                    <property name="ignoreEnums" value="false"/>
+                                </module>
+                                <module name="RightCurly">
+                                    <property name="option" value="same"/>
+                                </module>
+                                <module name="IllegalTokenText">
+                                    <property name="tokens" value="NUM_FLOAT, NUM_DOUBLE, NUM_LONG"/>
+                                    <property name="format" value="[dfl]$"/>
+                                    <property name="message" value="浮点数与长整型字面量的类型后缀须使用大写。"/>
+                                </module>
+                                <module name="MissingJavadocMethod">
+                                    <property name="scope" value="private"/>
+                                    <property name="tokens" value="METHOD_DEF"/>
+                                    <property name="allowedAnnotations" value=""/>
+                                </module>
+                                <module name="SuppressionXpathSingleFilter">
+                                    <property name="checks" value="MissingJavadocMethod"/>
+                                    <property name="query" value="//METHOD_DEF[not(MODIFIERS/ABSTRACT) and (SLIST or not(parent::OBJBLOCK/parent::INTERFACE_DEF))]"/>
+                                </module>
+                            </module>
+                        </module>
+                    </checkstyleRules>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.flywaydb</groupId>

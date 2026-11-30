@@ -43,7 +43,9 @@ public class ProcessingWorker {
 
     /** 静态矢量任务使用独立的单线程队列，避免占满交互服务所需资源。 */
     @Async("vectorTileExecutor")
-    public void processVector(Long taskId) { process(taskId); }
+    public void processVector(Long taskId) {
+        process(taskId);
+    }
 
     @Async("taskExecutor")
     public void process(Long taskId) {
@@ -55,20 +57,31 @@ public class ProcessingWorker {
             throw new IllegalStateException("处理任务对应的瓦片集不存在: " + taskId);
         }
         List<GisProcessingInput> inputs = inputMapper.selectByTaskId(taskId);
-        var reporter = ProgressStage.throttled(stage -> taskLifecycle.reportProgress(progressHandle, stage));
+        var reporter =
+                ProgressStage.throttled(
+                        stage -> taskLifecycle.reportProgress(progressHandle, stage));
         try {
             GisProcessingType processingType = task.getProcessingType();
             GisInputSourceType sourceType = task.getSourceType();
             GisProcessingParameters parameters = taskService.readParameters(task);
-            GisProcessingWorkspace workspace = storageService.workspaceFromOutputKey(
-                    tileSet.getOutputKey(), taskNo);
+            GisProcessingWorkspace workspace =
+                    storageService.workspaceFromOutputKey(tileSet.getOutputKey(), taskNo);
             GisFileProcessingEngine engine = engineRegistry.require(processingType);
 
             taskLifecycle.start(taskId, progressHandle, "开始执行切片引擎");
             inputMapper.updateTaskStatus(taskId, "RUNNING", null);
-            try (var runtime = inputResolverRegistry.require(sourceType).openRuntime(inputs, parameters, () -> {
-                if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("切片任务已中断");
-            }, reporter)) {
+            try (var runtime =
+                    inputResolverRegistry
+                            .require(sourceType)
+                            .openRuntime(
+                                    inputs,
+                                    parameters,
+                                    () -> {
+                                        if (Thread.currentThread().isInterrupted()) {
+                                            throw new IllegalStateException("切片任务已中断");
+                                        }
+                                    },
+                                    reporter)) {
                 List<Path> paths = runtime.paths();
                 if (sourceType == GisInputSourceType.MANAGED_FILE) {
                     for (Path path : paths) {
@@ -77,11 +90,9 @@ public class ProcessingWorker {
                     }
                 }
                 if (inputs.size() == 1 && "DIRECTORY".equals(inputs.get(0).getInputKind())) {
-                    engine.processFolder(paths.get(0), workspace, parameters,
-                            reporter);
+                    engine.processFolder(paths.get(0), workspace, parameters, reporter);
                 } else {
-                    engine.process(paths, workspace, parameters,
-                            reporter);
+                    engine.process(paths, workspace, parameters, reporter);
                 }
                 runtime.verifySources();
             }
@@ -94,8 +105,7 @@ public class ProcessingWorker {
             for (int i = 0; i < inputs.size(); i++) {
                 taskLifecycle.recordResult(taskId, progressHandle, true);
             }
-            taskLifecycle.finish(taskId, progressHandle,
-                    finished -> "处理结束，已生成一个静态瓦片集");
+            taskLifecycle.finish(taskId, progressHandle, finished -> "处理结束，已生成一个静态瓦片集");
         } catch (Exception ex) {
             String error = abbreviate(ex.getMessage());
             inputMapper.updateTaskStatus(taskId, "FAILED", error);
@@ -109,11 +119,15 @@ public class ProcessingWorker {
     }
 
     /** 成果保存稳定的输入定位，不记录任务结束后会被清理的原生临时路径。 */
-    private void writeSourceReferences(GisTileSet tileSet, GisProcessingWorkspace workspace,
-            List<GisProcessingInput> inputs) throws java.io.IOException {
-        if (tileSet.getTileType() != GisProcessingType.IMAGERY) return;
+    private void writeSourceReferences(
+            GisTileSet tileSet, GisProcessingWorkspace workspace, List<GisProcessingInput> inputs)
+            throws java.io.IOException {
+        if (tileSet.getTileType() != GisProcessingType.IMAGERY) {
+            return;
+        }
         Path path = workspace.outputPath().resolve("manifest.json");
-        var manifest = (tools.jackson.databind.node.ObjectNode) objectMapper.readTree(path.toFile());
+        var manifest =
+                (tools.jackson.databind.node.ObjectNode) objectMapper.readTree(path.toFile());
         var references = manifest.putArray("inputs");
         for (GisProcessingInput input : inputs) {
             var reference = references.addObject();
@@ -123,8 +137,13 @@ public class ProcessingWorker {
                 reference.put("workspaceCode", input.getWorkspaceCode());
                 reference.put("relativePath", input.getRelativePath());
             } else {
-                String key = input.getSourceStorageKey() == null ? input.getStorageKey() : input.getSourceStorageKey();
-                if (key == null || key.isBlank()) throw new IllegalStateException("影像成果缺少持久输入定位");
+                String key =
+                        input.getSourceStorageKey() == null
+                                ? input.getStorageKey()
+                                : input.getSourceStorageKey();
+                if (key == null || key.isBlank()) {
+                    throw new IllegalStateException("影像成果缺少持久输入定位");
+                }
                 reference.put("storageKey", key);
             }
         }
@@ -132,7 +151,8 @@ public class ProcessingWorker {
     }
 
     private void refreshTileMetadata(GisTileSet tileSet, GisProcessingWorkspace workspace) {
-        if (tileSet.getTileType() == GisProcessingType.IMAGERY || tileSet.getTileType() == GisProcessingType.VECTOR) {
+        if (tileSet.getTileType() == GisProcessingType.IMAGERY
+                || tileSet.getTileType() == GisProcessingType.VECTOR) {
             refreshImageryMetadata(tileSet, workspace.outputPath());
         } else if (tileSet.getTileType() == GisProcessingType.TERRAIN) {
             refreshTerrainMetadata(tileSet, workspace.outputPath());
@@ -149,10 +169,14 @@ public class ProcessingWorker {
             tileSet.setTargetCrs(json.path("targetCrs").asText(tileSet.getTargetCrs()));
             tileSet.setTileProfile(json.path("tileProfile").asText(tileSet.getTileProfile()));
             tileSet.setOutputFormat(json.path("format").asText(tileSet.getOutputFormat()));
-            tileSet.setMinZoom(json.path("minZoom").isNumber()
-                    ? json.path("minZoom").asInt() : tileSet.getMinZoom());
-            tileSet.setMaxZoom(json.path("maxZoom").isNumber()
-                    ? json.path("maxZoom").asInt() : tileSet.getMaxZoom());
+            tileSet.setMinZoom(
+                    json.path("minZoom").isNumber()
+                            ? json.path("minZoom").asInt()
+                            : tileSet.getMinZoom());
+            tileSet.setMaxZoom(
+                    json.path("maxZoom").isNumber()
+                            ? json.path("maxZoom").asInt()
+                            : tileSet.getMaxZoom());
         } catch (Exception ex) {
             throw new IllegalStateException("无法读取切片产物元数据", ex);
         }

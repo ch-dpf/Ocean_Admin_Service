@@ -31,18 +31,36 @@ public interface VectorIngestionReader {
         };
     }
 
+    /**
+     * 返回当前读取器支持的矢量格式。
+     *
+     * @return 支持的矢量文件格式
+     */
     GisFileFormat format();
 
-    default boolean readsGeoJsonDirectly() { return false; }
+    default boolean readsGeoJsonDirectly() {
+        return false;
+    }
 
-    default Set<String> requiredCompanions(Path entry) { return format().requiredExtensions(); }
+    default Set<String> requiredCompanions(Path entry) {
+        return format().requiredExtensions();
+    }
 
+    /**
+     * 从接入配置解析坐标参考系和矢量驱动参数。
+     *
+     * @param options 接入请求中的矢量格式配置
+     * @param explicitSourceCrs 调用方指定的来源坐标参考系
+     * @return 传给矢量读取器的格式参数
+     */
     ReadOptions readOptions(JsonNode options, String explicitSourceCrs);
 
-    default void validateLayer(JsonNode description, ReadOptions options) { }
+    default void validateLayer(JsonNode description, ReadOptions options) {}
 
     record ReadOptions(String sourceCrs, List<String> openOptions, String xField, String yField) {
-        public ReadOptions(String sourceCrs) { this(sourceCrs, List.of(), null, null); }
+        public ReadOptions(String sourceCrs) {
+            this(sourceCrs, List.of(), null, null);
+        }
     }
 
     final class ReadException extends IllegalArgumentException {
@@ -53,6 +71,8 @@ public interface VectorIngestionReader {
             this.code = code;
         }
 
-        public String code() { return code; }
+        public String code() {
+            return code;
+        }
     }
 }

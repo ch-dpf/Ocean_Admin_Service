@@ -28,13 +28,19 @@ public class VectorResourceInputResolver implements GisProcessingInputResolver {
     private final TransactionTemplate transactions;
     private final ObjectMapper json;
 
-    @Override public GisInputSourceType type() { return GisInputSourceType.VECTOR_RESOURCE; }
+    @Override
+    public GisInputSourceType type() {
+        return GisInputSourceType.VECTOR_RESOURCE;
+    }
 
-    @Override public List<GisProcessingInput> prepare(GisSubmitProcessingCommand command, String taskNo, long tileSetId) {
+    @Override
+    public List<GisProcessingInput> prepare(
+            GisSubmitProcessingCommand command, String taskNo, long tileSetId) {
         var parameters = (VectorProcessingParameters) command.parameters();
         var state = styles.require(parameters.dataSetId(), false);
-        if (!state.getDataRevision().equals(parameters.dataRevision()))
+        if (!state.getDataRevision().equals(parameters.dataRevision())) {
             throw new IllegalArgumentException("工作数据已变化，请刷新地图后重新生成");
+        }
         var input = new GisProcessingInput();
         input.setSequenceNo(1);
         input.setInputKind("FILE");
@@ -46,34 +52,48 @@ public class VectorResourceInputResolver implements GisProcessingInputResolver {
         return List.of(input);
     }
 
-    @Override public List<Path> resolveRuntime(List<GisProcessingInput> inputs) {
-        if (inputs.size() != 1) throw new IllegalArgumentException("矢量任务只接受一个工作数据快照");
-        return List.of(storage.resolveSources(inputs.getFirst().getStorageKey()).resolve("source.gpkg"));
+    @Override
+    public List<Path> resolveRuntime(List<GisProcessingInput> inputs) {
+        if (inputs.size() != 1) {
+            throw new IllegalArgumentException("矢量任务只接受一个工作数据快照");
+        }
+        return List.of(
+                storage.resolveSources(inputs.getFirst().getStorageKey()).resolve("source.gpkg"));
     }
 
-    @Override public RuntimeInputs openRuntime(List<GisProcessingInput> inputs,
-            org.ocean.admin.gis.dto.GisProcessingParameters processingParameters, Runnable heartbeat, Consumer<ProgressStage> progress) {
+    @Override
+    public RuntimeInputs openRuntime(
+            List<GisProcessingInput> inputs,
+            org.ocean.admin.gis.dto.GisProcessingParameters processingParameters,
+            Runnable heartbeat,
+            Consumer<ProgressStage> progress) {
         var paths = resolveRuntime(inputs);
         var parameters = (VectorProcessingParameters) processingParameters;
         progress.accept(ProgressStage.indeterminate("VECTOR_SNAPSHOT", "固定工作数据及分类规则"));
-        transactions.executeWithoutResult(tx -> {
-            var state = styles.require(parameters.dataSetId(), true);
-            if (!state.getDataRevision().equals(parameters.dataRevision()))
-                throw new IllegalArgumentException("任务排队期间工作数据已变化，请按最新数据重新生成");
-            schemes.validateScheme(state, parameters.schemeSnapshot().path("definition"));
-            heartbeat.run();
-            try {
-                var frozen = resources.freeze(parameters.dataSetId(), "PUBLICATION", heartbeat, progress);
-                Path input = paths.getFirst();
-                Files.createDirectories(input.getParent());
-                Files.copy(store.path(frozen.getStorageKey()), input);
-                json.writeValue(input.resolveSibling("source.json").toFile(), json.readTree(frozen.getDefinitionJson()));
-                // 任务持有专属物理副本；临时登记的共享资源随后由既有回收流程清理。
-                resources.retire(frozen.getId());
-            } catch (IOException ex) {
-                throw new IllegalStateException("固定矢量工作数据失败", ex);
-            }
-        });
+        transactions.executeWithoutResult(
+                tx -> {
+                    var state = styles.require(parameters.dataSetId(), true);
+                    if (!state.getDataRevision().equals(parameters.dataRevision())) {
+                        throw new IllegalArgumentException("任务排队期间工作数据已变化，请按最新数据重新生成");
+                    }
+                    schemes.validateScheme(state, parameters.schemeSnapshot().path("definition"));
+                    heartbeat.run();
+                    try {
+                        var frozen =
+                                resources.freeze(
+                                        parameters.dataSetId(), "PUBLICATION", heartbeat, progress);
+                        Path input = paths.getFirst();
+                        Files.createDirectories(input.getParent());
+                        Files.copy(store.path(frozen.getStorageKey()), input);
+                        json.writeValue(
+                                input.resolveSibling("source.json").toFile(),
+                                json.readTree(frozen.getDefinitionJson()));
+                        // 任务持有专属物理副本；临时登记的共享资源随后由既有回收流程清理。
+                        resources.retire(frozen.getId());
+                    } catch (IOException ex) {
+                        throw new IllegalStateException("固定矢量工作数据失败", ex);
+                    }
+                });
         heartbeat.run();
         return new RuntimeInputs(paths, null, null);
     }

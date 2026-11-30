@@ -45,12 +45,17 @@ public class DataSetController {
     private final FileDownloadUtil downloads;
 
     @PostMapping("/{id}/process")
-    @Operation(summary = "按数据集生成静态瓦片",
-            description = "服务端收集整个数据集的输入；影像生成 PNG/JPEG，地形生成 Quantized Mesh，矢量按已保存样式生成 PNG。返回任务及进度引用")
-    @OperationLog(module = "GIS_PROCESSING_TASK", type = OperationType.SUBMIT,
-            description = "提交数据集静态瓦片任务", recordResponse = true)
-    public ResponseResult<GisBatchProcessingTaskVO> processDataSet(@PathVariable Long id,
-            @Valid @RequestBody GisDataSetProcessingRequest request) {
+    @Operation(
+            summary = "按数据集生成静态瓦片",
+            description =
+                    "服务端收集整个数据集的输入；影像生成 PNG/JPEG，地形生成 Quantized Mesh，矢量按已保存样式生成 PNG。返回任务及进度引用")
+    @OperationLog(
+            module = "GIS_PROCESSING_TASK",
+            type = OperationType.SUBMIT,
+            description = "提交数据集静态瓦片任务",
+            recordResponse = true)
+    public ResponseResult<GisBatchProcessingTaskVO> processDataSet(
+            @PathVariable Long id, @Valid @RequestBody GisDataSetProcessingRequest request) {
         return ResponseResult.success("数据集处理任务已提交", processingService.submitDataSet(id, request));
     }
 
@@ -68,22 +73,23 @@ public class DataSetController {
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) String dataSetName) {
         return ResponseResult.success(
-                dataSetService.getDataSetPage(current, size, categoryId, dataSetName)
-        );
+                dataSetService.getDataSetPage(current, size, categoryId, dataSetName));
     }
+
     @GetMapping("/query")
     @Operation(summary = "获取全部数据集列表")
     public ResponseResult<List<GisDataSetVO>> getDataSets(
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) String dataSetName) {
-        return ResponseResult.success(
-                dataSetService.getDataSets(categoryId, dataSetName)
-        );
+        return ResponseResult.success(dataSetService.getDataSets(categoryId, dataSetName));
     }
 
     @PostMapping("/create")
     @Operation(summary = "创建数据集")
-    @OperationLog(module = "GIS_DATASET", type = OperationType.INSERT, description = "创建数据集",
+    @OperationLog(
+            module = "GIS_DATASET",
+            type = OperationType.INSERT,
+            description = "创建数据集",
             recordResponse = true)
     public ResponseResult<GisDataSetVO> createDataset(@RequestBody GisDataSetVO reqVO) {
         GisDataSetVO created = dataSetService.createDataset(reqVO);
@@ -127,29 +133,36 @@ public class DataSetController {
             @RequestParam(required = false) Double south,
             @RequestParam(required = false) Double east,
             @RequestParam(required = false) Double north,
-            HttpServletRequest request) throws Exception {
-        return ResponseResult.success(clipExports.preview(id, operatorId(request), clipFile, west, south, east, north));
+            HttpServletRequest request)
+            throws Exception {
+        return ResponseResult.success(
+                clipExports.preview(id, operatorId(request), clipFile, west, south, east, north));
     }
 
     @PostMapping("/{id}/clip-export")
-    @Operation(summary = "按预览结果裁剪导出数据集",
-            description = "提交命中文件预览令牌。栅格按所选 EPSG 裁剪，多组 GeoTIFF 打包为 ZIP。"
-                    + "矢量上传线提取重合线段，上传面裁剪相交面，结果汇总为单个 WGS84 GeoJSON。"
-                    + "返回一次性下载令牌。")
+    @Operation(
+            summary = "按预览结果裁剪导出数据集",
+            description =
+                    "提交命中文件预览令牌。栅格按所选 EPSG 裁剪，多组 GeoTIFF 打包为 ZIP。"
+                            + "矢量上传线提取重合线段，上传面裁剪相交面，结果汇总为单个 WGS84 GeoJSON。"
+                            + "返回一次性下载令牌。")
     @OperationLog(module = "GIS_DATA_SET", type = OperationType.EXPORT, description = "数据集按范围裁剪导出")
     public ResponseResult<?> clipExport(
             @PathVariable Long id,
             @RequestParam String previewToken,
-            @Parameter(description = "栅格输出 EPSG 编码，矢量使用 WGS84，无需传入")
-            @RequestParam(required = false) String targetCrs,
-            HttpServletRequest request) throws Exception {
-        return ResponseResult.success("裁剪导出完成",
-                clipExports.clipExport(id, operatorId(request), previewToken, targetCrs));
+            @Parameter(description = "栅格输出 EPSG 编码，矢量使用 WGS84，无需传入") @RequestParam(required = false)
+                    String targetCrs,
+            HttpServletRequest request)
+            throws Exception {
+        return ResponseResult.success(
+                "裁剪导出完成", clipExports.clipExport(id, operatorId(request), previewToken, targetCrs));
     }
 
     private static Long operatorId(HttpServletRequest request) {
-        if (request.getAttribute(CurrentOperator.REQUEST_ATTRIBUTE) instanceof CurrentOperator operator)
+        if (request.getAttribute(CurrentOperator.REQUEST_ATTRIBUTE)
+                instanceof CurrentOperator operator) {
             return operator.userId();
+        }
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录");
     }
 
@@ -158,10 +171,10 @@ public class DataSetController {
     @Operation(summary = "下载裁剪导出的 GeoTIFF 或 GeoJSON", description = "令牌由裁剪导出接口返回，仅可使用一次。")
     @OperationLog(module = "GIS_DATA_SET", type = OperationType.EXPORT, description = "下载裁剪导出文件")
     public void downloadClip(
-            @Parameter(description = "裁剪导出令牌", required = true)
-            @PathVariable String token,
+            @Parameter(description = "裁剪导出令牌", required = true) @PathVariable String token,
             HttpServletRequest request,
-            HttpServletResponse response) throws Exception {
+            HttpServletResponse response)
+            throws Exception {
         var clip = clipExports.take(token);
         try {
             downloads.writeTemporaryPathToResponse(clip.file(), clip.fileName(), request, response);
@@ -169,5 +182,4 @@ public class DataSetController {
             clipExports.discard(clip);
         }
     }
-
 }

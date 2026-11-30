@@ -22,13 +22,22 @@ public class RedisConnectionConfig {
     LettuceClientConfigurationBuilderCustomizer redisClientOptions(
             @Value("${spring.data.redis.connect-timeout:2s}") Duration connectTimeout,
             @Value("${app.redis.request-queue-size:128}") int queueSize) {
-        if (connectTimeout.isNegative() || connectTimeout.isZero() || queueSize < 1)
+        if (connectTimeout.isNegative() || connectTimeout.isZero() || queueSize < 1) {
             throw new IllegalArgumentException("Redis连接超时和队列容量必须为正数");
-        return builder -> builder.clientOptions(ClientOptions.builder()
-                .socketOptions(SocketOptions.builder().connectTimeout(connectTimeout).keepAlive(true).build())
-                .timeoutOptions(TimeoutOptions.enabled())
-                .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
-                .requestQueueSize(queueSize).build());
+        }
+        return builder ->
+                builder.clientOptions(
+                        ClientOptions.builder()
+                                .socketOptions(
+                                        SocketOptions.builder()
+                                                .connectTimeout(connectTimeout)
+                                                .keepAlive(true)
+                                                .build())
+                                .timeoutOptions(TimeoutOptions.enabled())
+                                .disconnectedBehavior(
+                                        ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+                                .requestQueueSize(queueSize)
+                                .build());
     }
 
     // 非默认候选不会使 Boot 的自动配置退让，认证仍使用原有 redisConnectionFactory。
@@ -58,23 +67,37 @@ public class RedisConnectionConfig {
         return new StringRedisTemplate(factory);
     }
 
-    private LettuceConnectionFactory isolatedFactory(LettuceConnectionFactory primary, String name, Duration timeout) {
-        if (timeout.isNegative() || timeout.isZero()) throw new IllegalArgumentException("Redis命令超时必须为正数");
+    private LettuceConnectionFactory isolatedFactory(
+            LettuceConnectionFactory primary, String name, Duration timeout) {
+        if (timeout.isNegative() || timeout.isZero()) {
+            throw new IllegalArgumentException("Redis命令超时必须为正数");
+        }
         var source = primary.getClientConfiguration();
-        var builder = LettuceClientConfiguration.builder().commandTimeout(timeout).clientName(name)
-                .shutdownTimeout(source.getShutdownTimeout()).shutdownQuietPeriod(source.getShutdownQuietPeriod());
+        var builder =
+                LettuceClientConfiguration.builder()
+                        .commandTimeout(timeout)
+                        .clientName(name)
+                        .shutdownTimeout(source.getShutdownTimeout())
+                        .shutdownQuietPeriod(source.getShutdownQuietPeriod());
         source.getClientOptions().ifPresent(builder::clientOptions);
         source.getClientResources().ifPresent(builder::clientResources);
         source.getReadFrom().ifPresent(builder::readFrom);
-        source.getRedisCredentialsProviderFactory().ifPresent(builder::redisCredentialsProviderFactory);
+        source.getRedisCredentialsProviderFactory()
+                .ifPresent(builder::redisCredentialsProviderFactory);
         if (source.isUseSsl()) {
             var ssl = builder.useSsl().verifyPeer(source.getVerifyMode());
-            if (source.isStartTls()) ssl.startTls();
+            if (source.isStartTls()) {
+                ssl.startTls();
+            }
         }
         RedisConfiguration server = primary.getStandaloneConfiguration();
-        if (primary.getSentinelConfiguration() != null) server = primary.getSentinelConfiguration();
-        else if (primary.getClusterConfiguration() != null) server = primary.getClusterConfiguration();
-        else if (primary.getSocketConfiguration() != null) server = primary.getSocketConfiguration();
+        if (primary.getSentinelConfiguration() != null) {
+            server = primary.getSentinelConfiguration();
+        } else if (primary.getClusterConfiguration() != null) {
+            server = primary.getClusterConfiguration();
+        } else if (primary.getSocketConfiguration() != null) {
+            server = primary.getSocketConfiguration();
+        }
         return new LettuceConnectionFactory(server, builder.build());
     }
 }

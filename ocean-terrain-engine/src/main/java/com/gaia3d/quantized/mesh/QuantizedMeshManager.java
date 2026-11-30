@@ -24,13 +24,25 @@ public class QuantizedMeshManager {
     private final List<TerrainHalfEdge> listHalfEdges = new ArrayList<>();
     private List<TerrainVertex> listVertices = new ArrayList<>();
 
-    public GeographicTerrainTile getGeographicTerrainTileFromQuantizedMesh(QuantizedMesh quantizedMesh, TileIndices tileIndices, TerrainTilesetGenerator tileManager) {
+    public GeographicTerrainTile getGeographicTerrainTileFromQuantizedMesh(
+            QuantizedMesh quantizedMesh,
+            TileIndices tileIndices,
+            TerrainTilesetGenerator tileManager) {
 
         QuantizedMeshHeader header = quantizedMesh.getHeader();
-        if (header == null) {return null;}
+        if (header == null) {
+            return null;
+        }
 
         String imaginaryType = tileManager.getImaginaryType();
-        GeographicExtension geoExtension = GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(tileIndices.getL(), tileIndices.getX(), tileIndices.getY(), null, imaginaryType, tileManager.originIsLeftUp());
+        GeographicExtension geoExtension =
+                GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
+                        tileIndices.getL(),
+                        tileIndices.getX(),
+                        tileIndices.getY(),
+                        null,
+                        imaginaryType,
+                        tileManager.originIsLeftUp());
         if (geoExtension == null) {
             return null;
         }
@@ -48,7 +60,9 @@ public class QuantizedMeshManager {
         double minHeight = header.getMinimumHeight();
         double maxHeight = header.getMaximumHeight();
         double heightRange = maxHeight - minHeight;
-        if (heightRange == 0.0) {heightRange = 1.0;}
+        if (heightRange == 0.0) {
+            heightRange = 1.0;
+        }
         double minLonDeg = geoExtension.getMinLongitudeDeg();
         double maxLonDeg = geoExtension.getMaxLongitudeDeg();
         double minLatDeg = geoExtension.getMinLatitudeDeg();
@@ -178,16 +192,21 @@ public class QuantizedMeshManager {
         return resultTile;
     }
 
-    public QuantizedMesh getQuantizedMeshFromTile(GeographicTerrainTile tile, boolean calculateNormals) {
+    public QuantizedMesh getQuantizedMeshFromTile(
+            GeographicTerrainTile tile, boolean calculateNormals) {
 
         QuantizedMeshHeader header = new QuantizedMeshHeader();
         TerrainMesh mesh = tile.getMesh();
 
-        if (mesh == null) {return null;}
+        if (mesh == null) {
+            return null;
+        }
 
         List<TerrainVertex> vertices = mesh.vertices;
         int vertexCount = vertices.size();
-        if (vertexCount == 0) {return null;}
+        if (vertexCount == 0) {
+            return null;
+        }
 
         mesh.setObjectsIdInList();
 
@@ -198,10 +217,16 @@ public class QuantizedMeshManager {
         for (int i = 0; i < vertexCount; i++) {
             TerrainVertex vertex = vertices.get(i);
             double height = vertex.getPosition().z;
-            if (height < minimumHeight) {minimumHeight = height;}
-            if (height > maximumHeight) {maximumHeight = height;}
+            if (height < minimumHeight) {
+                minimumHeight = height;
+            }
+            if (height > maximumHeight) {
+                maximumHeight = height;
+            }
 
-            double[] posWC = GlobeUtils.geographicToCartesian(vertex.getPosition().x, vertex.getPosition().y, height, body);
+            double[] posWC =
+                    GlobeUtils.geographicToCartesian(
+                            vertex.getPosition().x, vertex.getPosition().y, height, body);
             bboxWC.addPoint(posWC[0], posWC[1], posWC[2]);
         }
         double midHeight = (minimumHeight + maximumHeight) / 2.0;
@@ -210,7 +235,8 @@ public class QuantizedMeshManager {
         double midLonDeg = geographicExtension.getMidLongitudeDeg();
         double midLatDeg = geographicExtension.getMidLatitudeDeg();
 
-        double[] cartesianWC = GlobeUtils.geographicToCartesian(midLonDeg, midLatDeg, midHeight, body);
+        double[] cartesianWC =
+                GlobeUtils.geographicToCartesian(midLonDeg, midLatDeg, midHeight, body);
 
         header.setCenterX(cartesianWC[0]);
         header.setCenterY(cartesianWC[1]);
@@ -252,7 +278,9 @@ public class QuantizedMeshManager {
         double lonRange = maxLonDeg - minLonDeg;
         double latRange = maxLatDeg - minLatDeg;
         double heightRange = maximumHeight - minimumHeight;
-        if (heightRange == 0.0) {heightRange = 1.0;}
+        if (heightRange == 0.0) {
+            heightRange = 1.0;
+        }
 
         double lonScale = lonRange / 32767.0;
         double latScale = latRange / 32767.0;
@@ -349,7 +377,9 @@ public class QuantizedMeshManager {
         centerCartesian[2] = centerWC.z;
 
         CelestialBody body = com.gaia3d.util.CelestialBody.EARTH;
-        Vector3d centerCartographic = GlobeUtils.cartesianToGeographic(centerCartesian[0], centerCartesian[1], centerCartesian[2], body);
+        Vector3d centerCartographic =
+                GlobeUtils.cartesianToGeographic(
+                        centerCartesian[0], centerCartesian[1], centerCartesian[2], body);
         double centerLonDeg = centerCartographic.x;
         double centerLatDeg = centerCartographic.y;
 

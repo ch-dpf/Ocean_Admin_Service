@@ -21,7 +21,7 @@ public class VectorTileCache {
     private static final long MAX_BYTES = 128L * 1024 * 1024;
     private static final int MAX_ENTRIES = 4096;
 
-    private final Map<String, byte[]> tiles = new LinkedHashMap<>(256, 0.75f, true);
+    private final Map<String, byte[]> tiles = new LinkedHashMap<>(256, 0.75F, true);
     private final AtomicLong bytes = new AtomicLong();
 
     /** 命中返回缓存字节，未命中返回 null；访问顺序用于 LRU 淘汰。 */
@@ -38,8 +38,7 @@ public class VectorTileCache {
             byte[] previous = tiles.put(key, body.clone());
             bytes.addAndGet(body.length - (previous == null ? 0 : previous.length));
             var iterator = tiles.entrySet().iterator();
-            while ((bytes.get() > MAX_BYTES || tiles.size() > MAX_ENTRIES)
-                    && iterator.hasNext()) {
+            while ((bytes.get() > MAX_BYTES || tiles.size() > MAX_ENTRIES) && iterator.hasNext()) {
                 Map.Entry<String, byte[]> entry = iterator.next();
                 bytes.addAndGet(-entry.getValue().length);
                 iterator.remove();
@@ -48,11 +47,18 @@ public class VectorTileCache {
     }
 
     /** 缓存键；坐标、样式和发布版本任一变化都不会复用旧瓦片。 */
-    public String key(VectorLayerView view, String styleId, String protocol,
-            int zoom, int row, int column) {
-        return String.join("|", protocol, view.serviceCode(), view.releaseVersion(),
-                view.matrixSet().id(), styleId, Integer.toString(zoom),
-                Integer.toString(row), Integer.toString(column));
+    public String key(
+            VectorLayerView view, String styleId, String protocol, int zoom, int row, int column) {
+        return String.join(
+                "|",
+                protocol,
+                view.serviceCode(),
+                view.releaseVersion(),
+                view.matrixSet().id(),
+                styleId,
+                Integer.toString(zoom),
+                Integer.toString(row),
+                Integer.toString(column));
     }
 
     /** 生成透明画布；动态矢量瓦片固定为 256×256 PNG。 */
@@ -62,7 +68,10 @@ public class VectorTileCache {
 
     /** 瓦片内容的 ETag：内容摘要加长度，避免不同长度的同摘要碰撞。 */
     public String etag(byte[] body) {
-        return "\"" + Integer.toHexString(Arrays.hashCode(body))
-                + "-" + Integer.toHexString(body.length) + "\"";
+        return "\""
+                + Integer.toHexString(Arrays.hashCode(body))
+                + "-"
+                + Integer.toHexString(body.length)
+                + "\"";
     }
 }

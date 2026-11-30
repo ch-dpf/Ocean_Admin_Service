@@ -37,7 +37,9 @@ public class AvailableTileAnalyzer {
 
         if (rasterFileNames.isEmpty()) {
             log.error("No GeoTiff files found in input paths: {}", resolveConfiguredInputPaths());
-            throw new RuntimeException("Error: No GeoTiff files found in input paths: " + resolveConfiguredInputPaths());
+            throw new RuntimeException(
+                    "Error: No GeoTiff files found in input paths: "
+                            + resolveConfiguredInputPaths());
         }
 
         int geoTiffFilesSize = rasterFileNames.size();
@@ -50,23 +52,38 @@ public class AvailableTileAnalyzer {
         tilesRange.setMinTileY(0);
         tilesRange.setMaxTileY(0);
         AvailableTileSet availableTileSet = context.getAvailableTileSet();
-        List<TileRange> tileRanges = availableTileSet.getMapDepthAvailableTileRanges().computeIfAbsent(0, k -> new java.util.ArrayList<>());
+        List<TileRange> tileRanges =
+                availableTileSet
+                        .getMapDepthAvailableTileRanges()
+                        .computeIfAbsent(0, k -> new java.util.ArrayList<>());
         tileRanges.add(tilesRange);
 
         GeoTiffCoverageStore geoTiffCoverageStore = context.getGeoTiffCoverageStore();
         for (String geoTiffFileName : rasterFileNames) {
             context.checkCancelled();
-            log.info("[Pre][Resize GeoTiff][{}/{}] resizing geoTiff : {} ", ++geoTiffFilesCount, geoTiffFilesSize, geoTiffFileName);
+            log.info(
+                    "[Pre][Resize GeoTiff][{}/{}] resizing geoTiff : {} ",
+                    ++geoTiffFilesCount,
+                    geoTiffFilesSize,
+                    geoTiffFileName);
             if (context.getMapNoUsableGeotiffPaths().containsKey(geoTiffFileName)) {
                 context.advanceWork();
                 continue;
             }
 
-            GridCoverage2D originalGridCoverage2D = geoTiffCoverageStore.loadGeoTiffGridCoverage2D(geoTiffFileName);
-            CoordinateReferenceSystem crsTarget = originalGridCoverage2D.getCoordinateReferenceSystem2D();
+            GridCoverage2D originalGridCoverage2D =
+                    geoTiffCoverageStore.loadGeoTiffGridCoverage2D(geoTiffFileName);
+            CoordinateReferenceSystem crsTarget =
+                    originalGridCoverage2D.getCoordinateReferenceSystem2D();
             if (!(crsTarget instanceof ProjectedCRS || crsTarget instanceof GeographicCRS)) {
-                log.error("The supplied grid coverage uses an unsupported crs! You are allowed to use only projected and geographic coordinate reference systems");
-                throw new GeoTiffException(null, "The supplied grid coverage uses an unsupported crs! You are allowed to use only projected and geographic coordinate reference systems", null);
+                log.error(
+                        "The supplied grid coverage uses an unsupported crs! You are allowed to use"
+                            + " only projected and geographic coordinate reference systems");
+                throw new GeoTiffException(
+                        null,
+                        "The supplied grid coverage uses an unsupported crs! You are allowed to use"
+                            + " only projected and geographic coordinate reference systems",
+                        null);
             }
 
             Vector2d pixelSizeMeters = GaiaGeoTiffUtils.getPixelSizeMeters(originalGridCoverage2D);
@@ -77,9 +94,13 @@ public class AvailableTileAnalyzer {
 
             GeographicExtension geographicExtension = new GeographicExtension();
             try {
-                GaiaGeoTiffUtils.getGeographicExtension(originalGridCoverage2D, gf, targetToWgs, geographicExtension);
+                GaiaGeoTiffUtils.getGeographicExtension(
+                        originalGridCoverage2D, gf, targetToWgs, geographicExtension);
             } catch (Exception ex) {
-                log.error("Error calculating geographic extension for geotiff: {}", geoTiffFileName, ex);
+                log.error(
+                        "Error calculating geographic extension for geotiff: {}",
+                        geoTiffFileName,
+                        ex);
                 context.advanceWork();
                 continue;
             }
@@ -92,7 +113,6 @@ public class AvailableTileAnalyzer {
         if (context.getMaximumTileDepth() < 0) {
             context.setMaximumTileDepth(availableTileSet.getMaxAvailableDepth());
         }
-
     }
 
     public List<String> resolveInputRasterFileNames() {
@@ -106,7 +126,8 @@ public class AvailableTileAnalyzer {
                 rasterFileNames.addAll(paths);
 
                 paths.clear();
-                FileUtils.getFilePathsByExtension(inputFile.getAbsolutePath(), ".tiff", paths, true);
+                FileUtils.getFilePathsByExtension(
+                        inputFile.getAbsolutePath(), ".tiff", paths, true);
                 rasterFileNames.addAll(paths);
             } else if (inputFile.exists() && inputFile.isFile()) {
                 String lowerName = inputFile.getName().toLowerCase(Locale.ROOT);
@@ -115,7 +136,8 @@ public class AvailableTileAnalyzer {
                 }
             } else {
                 log.error("Input path is not exist or not a directory: {}", inputPath);
-                throw new RuntimeException("Error: Input path is not exist or not a directory: " + inputPath);
+                throw new RuntimeException(
+                        "Error: Input path is not exist or not a directory: " + inputPath);
             }
         }
         return new ArrayList<>(rasterFileNames);

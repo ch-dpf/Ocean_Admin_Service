@@ -19,8 +19,8 @@ public class QuantizedMeshHeader {
     private double CenterY = 0.0;
     private double CenterZ = 0.0;
 
-    private float MinimumHeight = 0.0f;
-    private float MaximumHeight = 0.0f;
+    private float MinimumHeight = 0.0F;
+    private float MaximumHeight = 0.0F;
 
     private double BoundingSphereCenterX = 0.0;
     private double BoundingSphereCenterY = 0.0;
@@ -31,7 +31,8 @@ public class QuantizedMeshHeader {
     private double HorizonOcclusionPointY = 0.0;
     private double HorizonOcclusionPointZ = 0.0;
 
-    public void loadDataInputStream(LittleEndianDataInputStream dataInputStream) throws IOException {
+    public void loadDataInputStream(LittleEndianDataInputStream dataInputStream)
+            throws IOException {
         CenterX = dataInputStream.readDouble();
         CenterY = dataInputStream.readDouble();
         CenterZ = dataInputStream.readDouble();
@@ -49,7 +50,8 @@ public class QuantizedMeshHeader {
         HorizonOcclusionPointZ = dataInputStream.readDouble();
     }
 
-    public void saveDataOutputStream(LittleEndianDataOutputStream dataOutputStream) throws IOException {
+    public void saveDataOutputStream(LittleEndianDataOutputStream dataOutputStream)
+            throws IOException {
         dataOutputStream.writeDouble(CenterX);
         dataOutputStream.writeDouble(CenterY);
         dataOutputStream.writeDouble(CenterZ);

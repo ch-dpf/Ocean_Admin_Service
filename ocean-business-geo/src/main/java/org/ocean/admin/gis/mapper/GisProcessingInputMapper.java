@@ -11,16 +11,36 @@ import java.util.List;
 
 @Mapper
 public interface GisProcessingInputMapper extends BaseMapper<GisProcessingInput> {
+    /**
+     * 读取指定处理任务登记的输入。
+     *
+     * @param taskId 处理任务编号
+     * @return 符合查询条件的记录列表
+     */
     @Select("SELECT * FROM ocean_gis.gis_processing_input "
             + "WHERE task_id = #{taskId} ORDER BY sequence_no")
     List<GisProcessingInput> selectByTaskId(@Param("taskId") Long taskId);
 
+    /**
+     * 同步处理任务输入记录的处理状态与错误信息。
+     *
+     * @param taskId 处理任务编号
+     * @param status 目标处理状态
+     * @param error 任务失败原因
+     * @return 受影响的记录数
+     */
     @Update("UPDATE ocean_gis.gis_processing_input SET input_status = #{status}, "
             + "error_message = #{error}, update_time = CURRENT_TIMESTAMP "
             + "WHERE task_id = #{taskId}")
     int updateTaskStatus(@Param("taskId") Long taskId, @Param("status") String status,
             @Param("error") String error);
 
+    /**
+     * 查询仍在引用指定文件的活动任务。
+     *
+     * @param fileMetaId 文件元数据编号
+     * @return 符合查询条件的记录列表
+     */
     @Select("""
             SELECT t.id AS task_id, t.task_no, t.task_name, t.task_status
             FROM ocean_gis.gis_processing_input i
@@ -36,6 +56,12 @@ public interface GisProcessingInputMapper extends BaseMapper<GisProcessingInput>
             """)
     List<ActiveTaskReference> selectActiveByFileMetaId(@Param("fileMetaId") Long fileMetaId);
 
+    /**
+     * 查找仍在引用指定数据集的首个活动任务。
+     *
+     * @param dataSetId 数据集编号
+     * @return 符合条件的记录，未找到时返回 null
+     */
     @Select("""
             SELECT t.id AS task_id, t.task_no, t.task_name, t.task_status
             FROM ocean_gis.gis_processing_task t
@@ -50,6 +76,12 @@ public interface GisProcessingInputMapper extends BaseMapper<GisProcessingInput>
             """)
     ActiveTaskReference selectFirstActiveByDataSetId(@Param("dataSetId") Long dataSetId);
 
+    /**
+     * 解除已结束任务对指定文件的直接引用。
+     *
+     * @param fileMetaId 文件元数据编号
+     * @return 受影响的记录数
+     */
     @Update("""
             UPDATE ocean_gis.gis_processing_input i
             SET file_meta_id = NULL, update_time = CURRENT_TIMESTAMP
@@ -60,6 +92,12 @@ public interface GisProcessingInputMapper extends BaseMapper<GisProcessingInput>
             """)
     int detachTerminalByFileMetaId(@Param("fileMetaId") Long fileMetaId);
 
+    /**
+     * 解除已结束任务对指定数据集的输入引用。
+     *
+     * @param dataSetId 数据集编号
+     * @return 受影响的记录数
+     */
     @Update("""
             UPDATE ocean_gis.gis_processing_input i
             SET file_meta_id = NULL, update_time = CURRENT_TIMESTAMP
@@ -71,6 +109,12 @@ public interface GisProcessingInputMapper extends BaseMapper<GisProcessingInput>
             """)
     int detachTerminalByDataSetId(@Param("dataSetId") Long dataSetId);
 
+    /**
+     * 解除指定处理任务输入中保存的文件引用。
+     *
+     * @param taskId 处理任务编号
+     * @return 受影响的记录数
+     */
     @Update("""
             UPDATE ocean_gis.gis_processing_input
             SET file_meta_id = NULL, update_time = CURRENT_TIMESTAMP

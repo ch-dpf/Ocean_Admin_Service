@@ -27,7 +27,13 @@ import org.locationtech.jts.geom.Point;
 
 @UtilityClass
 public class GaiaGeoTiffUtils {
-    public static Vector2d getLongitudeLatitudeDegree(GridCoverage2D coverage, int coordX, int coordY, GeometryFactory gf, MathTransform targetToWgs) throws TransformException {
+    public static Vector2d getLongitudeLatitudeDegree(
+            GridCoverage2D coverage,
+            int coordX,
+            int coordY,
+            GeometryFactory gf,
+            MathTransform targetToWgs)
+            throws TransformException {
         GridCoordinates2D coord = new GridCoordinates2D(coordX, coordY);
         Position p = coverage.getGridGeometry().gridToWorld(coord);
         Point point = gf.createPoint(new Coordinate(p.getOrdinate(0), p.getOrdinate(1)));
@@ -37,9 +43,11 @@ public class GaiaGeoTiffUtils {
         return new Vector2d(coordinate.x, coordinate.y);
     }
 
-    public static boolean isGridCoverageInTargetCRS(GridCoverage2D coverage) throws FactoryException {
+    public static boolean isGridCoverageInTargetCRS(GridCoverage2D coverage)
+            throws FactoryException {
         CoordinateReferenceSystem crsTarget = coverage.getCoordinateReferenceSystem2D();
-        CoordinateReferenceSystem crsOutput = org.geotools.referencing.crs.DefaultGeographicCRS.WGS84;
+        CoordinateReferenceSystem crsOutput =
+                org.geotools.referencing.crs.DefaultGeographicCRS.WGS84;
         MathTransform targetToOutput = CRS.findMathTransform(crsTarget, crsOutput, true);
         return targetToOutput.isIdentity();
     }
@@ -48,7 +56,8 @@ public class GaiaGeoTiffUtils {
         return isGridCoverageInTargetCRS(coverage);
     }
 
-    public static void getEnvelopeSpanInMetersOfGridCoverage2D(GridCoverage2D coverage, double[] resultEnvelopeSpanMeters) throws FactoryException {
+    public static void getEnvelopeSpanInMetersOfGridCoverage2D(
+            GridCoverage2D coverage, double[] resultEnvelopeSpanMeters) throws FactoryException {
         CelestialBody body = com.gaia3d.util.CelestialBody.EARTH;
         if (isGridCoverageInTargetCRS(coverage)) {
             ReferencedEnvelope envelope = coverage.getEnvelope2D();
@@ -81,7 +90,12 @@ public class GaiaGeoTiffUtils {
         return new Vector2d(pixelSizeX, pixelSizeY);
     }
 
-    public static GeographicExtension getGeographicExtension(GridCoverage2D coverage, GeometryFactory gf, MathTransform targetToWgs, GeographicExtension resultGeoExtension) throws TransformException {
+    public static GeographicExtension getGeographicExtension(
+            GridCoverage2D coverage,
+            GeometryFactory gf,
+            MathTransform targetToWgs,
+            GeographicExtension resultGeoExtension)
+            throws TransformException {
 
         ReferencedEnvelope envelope = coverage.getEnvelope2D();
 
@@ -102,13 +116,20 @@ public class GaiaGeoTiffUtils {
             int gridSpanX = originalGridGeometry.getGridRange().getSpan(0);
             int gridSpanY = originalGridGeometry.getGridRange().getSpan(1);
 
-            Vector2d lonLatLeftUp = GaiaGeoTiffUtils.getLongitudeLatitudeDegree(coverage, 0, gridSpanY - 1, gf, targetToWgs);
+            Vector2d lonLatLeftUp =
+                    GaiaGeoTiffUtils.getLongitudeLatitudeDegree(
+                            coverage, 0, gridSpanY - 1, gf, targetToWgs);
 
-            Vector2d lonLatRightDown = GaiaGeoTiffUtils.getLongitudeLatitudeDegree(coverage, gridSpanX - 1, 0, gf, targetToWgs);
+            Vector2d lonLatRightDown =
+                    GaiaGeoTiffUtils.getLongitudeLatitudeDegree(
+                            coverage, gridSpanX - 1, 0, gf, targetToWgs);
 
-            Vector2d lonLatLeftDown = GaiaGeoTiffUtils.getLongitudeLatitudeDegree(coverage, 0, 0, gf, targetToWgs);
+            Vector2d lonLatLeftDown =
+                    GaiaGeoTiffUtils.getLongitudeLatitudeDegree(coverage, 0, 0, gf, targetToWgs);
 
-            Vector2d lonLatRightUp = GaiaGeoTiffUtils.getLongitudeLatitudeDegree(coverage, gridSpanX - 1, gridSpanY - 1, gf, targetToWgs);
+            Vector2d lonLatRightUp =
+                    GaiaGeoTiffUtils.getLongitudeLatitudeDegree(
+                            coverage, gridSpanX - 1, gridSpanY - 1, gf, targetToWgs);
 
             minLon = Math.min(lonLatLeftUp.x, lonLatRightDown.x);
             minLon = Math.min(minLon, lonLatLeftDown.x);
@@ -134,5 +155,4 @@ public class GaiaGeoTiffUtils {
         resultGeoExtension.setDegrees(minLon, minLat, 0.0, maxLon, maxLat, 0.0);
         return resultGeoExtension;
     }
-
 }

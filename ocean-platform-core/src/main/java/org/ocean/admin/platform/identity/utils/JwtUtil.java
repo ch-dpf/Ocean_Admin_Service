@@ -135,7 +135,8 @@ public class JwtUtil {
         try {
             Claims claims = parseTokenStrict(token);
             if (claims == null || isTokenExpired(claims)) {
-                return "expired";   // 	已过期
+                // 令牌已过期。
+                return "expired";
             }
             return "ok";    //  解析成功且未过期
         } catch (ExpiredJwtException e) {

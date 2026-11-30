@@ -17,14 +17,19 @@ public record ImageryTileOptions(
     public static final int TILE_SIZE = 256;
     public static final int MAX_ZOOM = 22;
     public static final double WEB_MERCATOR_WORLD_SPAN = 40_075_016.685578488;
-    public static final double WEB_MERCATOR_METERS_PER_DEGREE = WEB_MERCATOR_WORLD_SPAN / 360d;
+    public static final double WEB_MERCATOR_METERS_PER_DEGREE = WEB_MERCATOR_WORLD_SPAN / 360D;
+
     /** 坐标转换与大坐标相减可能使整层边界出现微小误差，容差单位为缩放层级。 */
     public static final double ZOOM_BOUNDARY_TOLERANCE = 1e-7;
 
     /** 按目标瓦片矩阵的零级跨度和像素间距计算不进行上采样的最大层级。 */
-    public static int calculateNativeMaxZoom(double resolution, double levelZeroSpan, int tilePixels) {
-        if (!Double.isFinite(resolution) || resolution <= 0 || !Double.isFinite(levelZeroSpan)
-                || levelZeroSpan <= 0 || tilePixels < 1) {
+    public static int calculateNativeMaxZoom(
+            double resolution, double levelZeroSpan, int tilePixels) {
+        if (!Double.isFinite(resolution)
+                || resolution <= 0
+                || !Double.isFinite(levelZeroSpan)
+                || levelZeroSpan <= 0
+                || tilePixels < 1) {
             throw new IllegalArgumentException("分辨率和瓦片矩阵尺寸必须为正数");
         }
         double zoom = Math.log(levelZeroSpan / (tilePixels * resolution)) / Math.log(2);
@@ -92,13 +97,11 @@ public record ImageryTileOptions(
         }
 
         public static TargetCrs fromCode(String value) {
-            String code = value == null
-                    ? "EPSG:3857" : value.trim().toUpperCase(Locale.ROOT);
+            String code = value == null ? "EPSG:3857" : value.trim().toUpperCase(Locale.ROOT);
             return switch (code) {
                 case "EPSG:3857" -> EPSG_3857;
                 case "EPSG:4326" -> EPSG_4326;
-                default -> throw new IllegalArgumentException(
-                        "影像目标坐标系仅支持 EPSG:3857 或 EPSG:4326");
+                default -> throw new IllegalArgumentException("影像目标坐标系仅支持 EPSG:3857 或 EPSG:4326");
             };
         }
     }
@@ -147,8 +150,13 @@ public record ImageryTileOptions(
 
     public static ImageryTileOptions defaults() {
         return new ImageryTileOptions(
-                null, null, TargetCrs.EPSG_3857, TileProfile.XYZ,
-                OutputFormat.PNG, Resampling.BILINEAR, true);
+                null,
+                null,
+                TargetCrs.EPSG_3857,
+                TileProfile.XYZ,
+                OutputFormat.PNG,
+                Resampling.BILINEAR,
+                true);
     }
 
     public static ImageryTileOptions from(ImageryProcessingParameters parameters) {
@@ -156,31 +164,43 @@ public record ImageryTileOptions(
             return defaults();
         }
         TargetCrs targetCrs = TargetCrs.fromCode(parameters.targetCrs());
-        String format = parameters.outputFormat() == null
-                ? "PNG" : parameters.outputFormat().toUpperCase(Locale.ROOT);
-        OutputFormat outputFormat = switch (format) {
-            case "PNG" -> OutputFormat.PNG;
-            case "JPG", "JPEG" -> OutputFormat.JPEG;
-            default -> throw new IllegalArgumentException("影像输出格式仅支持 PNG 或 JPEG");
-        };
+        String format =
+                parameters.outputFormat() == null
+                        ? "PNG"
+                        : parameters.outputFormat().toUpperCase(Locale.ROOT);
+        OutputFormat outputFormat =
+                switch (format) {
+                    case "PNG" -> OutputFormat.PNG;
+                    case "JPG", "JPEG" -> OutputFormat.JPEG;
+                    default -> throw new IllegalArgumentException("影像输出格式仅支持 PNG 或 JPEG");
+                };
         Resampling resampling;
         try {
-            resampling = parameters.resampling() == null
-                    ? Resampling.BILINEAR
-                    : Resampling.valueOf(parameters.resampling().toUpperCase(Locale.ROOT));
+            resampling =
+                    parameters.resampling() == null
+                            ? Resampling.BILINEAR
+                            : Resampling.valueOf(parameters.resampling().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("影像重采样仅支持 NEAREST 或 BILINEAR", ex);
         }
         TileProfile tileProfile;
         try {
-            tileProfile = parameters.tileProfile() == null
-                    ? TileProfile.XYZ
-                    : TileProfile.valueOf(parameters.tileProfile().toUpperCase(Locale.ROOT));
+            tileProfile =
+                    parameters.tileProfile() == null
+                            ? TileProfile.XYZ
+                            : TileProfile.valueOf(
+                                    parameters.tileProfile().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("影像瓦片坐标方案仅支持 XYZ 或 TMS", ex);
         }
         boolean transparent = parameters.transparent() == null || parameters.transparent();
-        return new ImageryTileOptions(parameters.minZoom(), parameters.maxZoom(), targetCrs,
-                tileProfile, outputFormat, resampling, transparent);
+        return new ImageryTileOptions(
+                parameters.minZoom(),
+                parameters.maxZoom(),
+                targetCrs,
+                tileProfile,
+                outputFormat,
+                resampling,
+                transparent);
     }
 }

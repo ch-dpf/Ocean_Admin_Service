@@ -43,7 +43,10 @@ import java.util.Map;
 @Setter
 @Slf4j
 public class TerrainElevationModeler {
-    public TerrainElevationModeler(TerrainTilingContext context) { this.context = context; }
+    public TerrainElevationModeler(TerrainTilingContext context) {
+        this.context = context;
+    }
+
     private static final boolean PRELOAD_TERRAIN_RASTERS = true;
 
     private final TerrainTilingContext context;
@@ -82,11 +85,13 @@ public class TerrainElevationModeler {
         return geoTiffManager;
     }
 
-    public GeographicTerrainTileRaster getGeographicTerrainTileRaster(TileIndices tileIndices, TerrainTilesetGenerator terrainTilesetGenerator) {
+    public GeographicTerrainTileRaster getGeographicTerrainTileRaster(
+            TileIndices tileIndices, TerrainTilesetGenerator terrainTilesetGenerator) {
         long tileKey = tileIndices.toCacheKey();
         GeographicTerrainTileRaster GeographicTerrainTileRaster = mapIndicesTileRaster.get(tileKey);
         if (GeographicTerrainTileRaster == null) {
-            GeographicTerrainTileRaster = new GeographicTerrainTileRaster(tileIndices, terrainTilesetGenerator);
+            GeographicTerrainTileRaster =
+                    new GeographicTerrainTileRaster(tileIndices, terrainTilesetGenerator);
             int tileRasterWidth = terrainTilesetGenerator.getRasterTileSize();
             int tileRasterHeight = terrainTilesetGenerator.getRasterTileSize();
             GeographicTerrainTileRaster.generateElevations(this, tileRasterWidth, tileRasterHeight);
@@ -95,7 +100,8 @@ public class TerrainElevationModeler {
         return GeographicTerrainTileRaster;
     }
 
-    public void prepareTileRastersForRange(TileRange tileRange, TerrainTilesetGenerator terrainTilesetGenerator) {
+    public void prepareTileRastersForRange(
+            TileRange tileRange, TerrainTilesetGenerator terrainTilesetGenerator) {
         List<TileIndices> tileIndicesList = tileRange.getTileIndices(null);
 
         List<Long> tileIndicesKeyList = new ArrayList<>(mapIndicesTileRaster.keySet());
@@ -112,7 +118,8 @@ public class TerrainElevationModeler {
             if (requestedTileKeys.containsKey(tileKey)) {
                 reusedRasterTilesCount++;
             } else {
-                GeographicTerrainTileRaster GeographicTerrainTileRaster = mapIndicesTileRaster.get(tileKey);
+                GeographicTerrainTileRaster GeographicTerrainTileRaster =
+                        mapIndicesTileRaster.get(tileKey);
                 GeographicTerrainTileRaster.deleteObjects();
                 mapIndicesTileRaster.remove(tileKey);
             }
@@ -125,7 +132,14 @@ public class TerrainElevationModeler {
             context.checkCancelled();
             String imageryType = terrainTilesetGenerator.getImaginaryType();
             boolean originIsLeftUp = terrainTilesetGenerator.isOriginIsLeftUp();
-            GeographicExtension geoExtension = GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(tileIndices.getL(), tileIndices.getX(), tileIndices.getY(), null, imageryType, originIsLeftUp);
+            GeographicExtension geoExtension =
+                    GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
+                            tileIndices.getL(),
+                            tileIndices.getX(),
+                            tileIndices.getY(),
+                            null,
+                            imageryType,
+                            originIsLeftUp);
             if (geoExtensionTotal == null) {
                 geoExtensionTotal = new GeographicExtension();
                 geoExtensionTotal.copyFrom(geoExtension);
@@ -134,32 +148,36 @@ public class TerrainElevationModeler {
             }
         }
         if (geoExtensionTotal != null) {
-            this.rootTerrainElevationDataQuadTree.deleteCoverageIfNoIntersectsGeoExtension(geoExtensionTotal);
+            this.rootTerrainElevationDataQuadTree.deleteCoverageIfNoIntersectsGeoExtension(
+                    geoExtensionTotal);
         }
 
         for (TileIndices tileIndices : tileIndicesList) {
             context.checkCancelled();
             long tileKey = tileIndices.toCacheKey();
-            GeographicTerrainTileRaster GeographicTerrainTileRaster = mapIndicesTileRaster.get(tileKey);
+            GeographicTerrainTileRaster GeographicTerrainTileRaster =
+                    mapIndicesTileRaster.get(tileKey);
             if (GeographicTerrainTileRaster == null) {
-                GeographicTerrainTileRaster = new GeographicTerrainTileRaster(tileIndices, terrainTilesetGenerator);
+                GeographicTerrainTileRaster =
+                        new GeographicTerrainTileRaster(tileIndices, terrainTilesetGenerator);
                 int tileRasterWidth = terrainTilesetGenerator.getRasterTileSize();
                 int tileRasterHeight = terrainTilesetGenerator.getRasterTileSize();
-                GeographicTerrainTileRaster.generateElevations(this, tileRasterWidth, tileRasterHeight);
+                GeographicTerrainTileRaster.generateElevations(
+                        this, tileRasterWidth, tileRasterHeight);
                 mapIndicesTileRaster.put(tileKey, GeographicTerrainTileRaster);
-                enforceLiveRasterBudget(geoExtensionTotal, GeographicTerrainTileRaster.getGeographicExtension());
+                enforceLiveRasterBudget(
+                        geoExtensionTotal, GeographicTerrainTileRaster.getGeographicExtension());
             }
         }
-
     }
 
     public void deleteTileRaster() {
-        for (GeographicTerrainTileRaster GeographicTerrainTileRaster : mapIndicesTileRaster.values()) {
+        for (GeographicTerrainTileRaster GeographicTerrainTileRaster :
+                mapIndicesTileRaster.values()) {
             GeographicTerrainTileRaster.deleteObjects();
         }
 
         mapIndicesTileRaster.clear();
-
     }
 
     public GeographicExtension getRootGeographicExtension() {
@@ -208,18 +226,29 @@ public class TerrainElevationModeler {
     }
 
     public void setTerrainElevationDataFiles(List<File> terrainElevationDataFiles) {
-        this.terrainElevationDataFiles = terrainElevationDataFiles == null ? new ArrayList<>() : new ArrayList<>(terrainElevationDataFiles);
+        this.terrainElevationDataFiles =
+                terrainElevationDataFiles == null
+                        ? new ArrayList<>()
+                        : new ArrayList<>(terrainElevationDataFiles);
     }
 
-    public double sampleBilinearElevation(TileIndices tileIndices, TerrainTilesetGenerator terrainTilesetGenerator, double lonDeg, double latDeg, byte[] intersectionType) {
+    public double sampleBilinearElevation(
+            TileIndices tileIndices,
+            TerrainTilesetGenerator terrainTilesetGenerator,
+            double lonDeg,
+            double latDeg,
+            byte[] intersectionType) {
         double resultElevation = 0.0;
         GeographicTerrainTileRaster GeographicTerrainTileRaster = null;
-        GeographicTerrainTileRaster = this.getGeographicTerrainTileRaster(tileIndices, terrainTilesetGenerator);
+        GeographicTerrainTileRaster =
+                this.getGeographicTerrainTileRaster(tileIndices, terrainTilesetGenerator);
         resultElevation = GeographicTerrainTileRaster.getElevationBilinear(lonDeg, latDeg);
         return resultElevation;
     }
 
-    public Map<TerrainElevationData, TerrainElevationData> collectTerrainElevationData(GeographicExtension geoExtension, Map<TerrainElevationData, TerrainElevationData> terrainElevDataMap) {
+    public Map<TerrainElevationData, TerrainElevationData> collectTerrainElevationData(
+            GeographicExtension geoExtension,
+            Map<TerrainElevationData, TerrainElevationData> terrainElevDataMap) {
         if (rootTerrainElevationDataQuadTree == null) {
             return terrainElevDataMap;
         }
@@ -228,11 +257,14 @@ public class TerrainElevationModeler {
             terrainElevDataMap = new HashMap<>();
         }
 
-        rootTerrainElevationDataQuadTree.getTerrainElevationDataArray(geoExtension, terrainElevDataMap);
+        rootTerrainElevationDataQuadTree.getTerrainElevationDataArray(
+                geoExtension, terrainElevDataMap);
         return terrainElevDataMap;
     }
 
-    public List<TerrainElevationData> collectTerrainElevationData(GeographicExtension geoExtension, List<TerrainElevationData> resultTerrainElevDataArray) {
+    public List<TerrainElevationData> collectTerrainElevationData(
+            GeographicExtension geoExtension,
+            List<TerrainElevationData> resultTerrainElevDataArray) {
         if (rootTerrainElevationDataQuadTree == null) {
             return resultTerrainElevDataArray;
         }
@@ -243,7 +275,8 @@ public class TerrainElevationModeler {
             resultTerrainElevDataArray.clear();
         }
 
-        rootTerrainElevationDataQuadTree.getTerrainElevationDataArray(geoExtension, resultTerrainElevDataArray, nextTerrainElevationDataQueryMark());
+        rootTerrainElevationDataQuadTree.getTerrainElevationDataArray(
+                geoExtension, resultTerrainElevDataArray, nextTerrainElevationDataQueryMark());
         return resultTerrainElevDataArray;
     }
 
@@ -255,7 +288,8 @@ public class TerrainElevationModeler {
         return terrainElevationDataQueryMark;
     }
 
-    public double getElevation(double lonDeg, double latDeg, List<TerrainElevationData> terrainElevDataArray) {
+    public double getElevation(
+            double lonDeg, double latDeg, List<TerrainElevationData> terrainElevDataArray) {
         double resultElevation = 0.0;
 
         if (rootTerrainElevationDataQuadTree == null) {
@@ -302,7 +336,8 @@ public class TerrainElevationModeler {
         }
 
         List<String> geoTiffFilePaths = new ArrayList<>();
-        FileUtils.getFilePathsByExtension(terrainElevationDataFolderPath, ".tif", geoTiffFilePaths, true);
+        FileUtils.getFilePathsByExtension(
+                terrainElevationDataFolderPath, ".tif", geoTiffFilePaths, true);
         for (String geoTiffFilePath : geoTiffFilePaths) {
             context.checkCancelled();
             result.add(new File(geoTiffFilePath));
@@ -310,19 +345,24 @@ public class TerrainElevationModeler {
         return result;
     }
 
-    private void loadTerrainElevationData(List<File> geoTiffFiles, List<File> standardizedGeoTiffFiles) throws FactoryException, TransformException {
+    private void loadTerrainElevationData(
+            List<File> geoTiffFiles, List<File> standardizedGeoTiffFiles)
+            throws FactoryException, TransformException {
         geoTiffFileNames.clear();
 
         Map<String, File> standardizedGeoTiffByName = new HashMap<>();
         for (File standardizedGeoTiffFile : standardizedGeoTiffFiles) {
             context.checkCancelled();
-            standardizedGeoTiffByName.putIfAbsent(standardizedGeoTiffFile.getName(), standardizedGeoTiffFile);
+            standardizedGeoTiffByName.putIfAbsent(
+                    standardizedGeoTiffFile.getName(), standardizedGeoTiffFile);
         }
 
         loadTerrainElevationData(geoTiffFiles, standardizedGeoTiffByName);
     }
 
-    private void loadTerrainElevationData(List<File> geoTiffFiles, Map<String, File> standardizedGeoTiffByName) throws FactoryException, TransformException {
+    private void loadTerrainElevationData(
+            List<File> geoTiffFiles, Map<String, File> standardizedGeoTiffByName)
+            throws FactoryException, TransformException {
         if (geoTiffManager == null) {
             geoTiffManager = this.getGaiaGeoTiffManager();
         }
@@ -349,7 +389,10 @@ public class TerrainElevationModeler {
                     geoTiffFilePath = standardizedGeoTiffFile.getAbsolutePath();
                 }
             }
-            String priorityReferenceGeoTiffPath = standardizedGeoTiffFile != null ? standardizedGeoTiffFile.getAbsolutePath() : geoTiffFilePath;
+            String priorityReferenceGeoTiffPath =
+                    standardizedGeoTiffFile != null
+                            ? standardizedGeoTiffFile.getAbsolutePath()
+                            : geoTiffFilePath;
 
             if (mapNoUsableGeotiffPaths.containsKey(geoTiffFilePath)) {
                 continue;
@@ -361,50 +404,72 @@ public class TerrainElevationModeler {
                 rootTerrainElevationDataQuadTree.addTerrainElevationData(terrainElevationData);
                 continue;
             }
-            GridCoverage2D gridCoverage2D = geoTiffManager.loadGeoTiffGridCoverage2D(geoTiffFilePath);
+            GridCoverage2D gridCoverage2D =
+                    geoTiffManager.loadGeoTiffGridCoverage2D(geoTiffFilePath);
             terrainElevationData.setGeotiffFilePath(geoTiffFilePath);
             terrainElevationData.setGeotiffFileName(geoTiffFileName);
 
             crsTarget = gridCoverage2D.getCoordinateReferenceSystem2D();
             targetToOutput = CRS.findMathTransform(crsTarget, crsOutput, true);
 
-            GaiaGeoTiffUtils.getGeographicExtension(gridCoverage2D, gf, targetToOutput, terrainElevationData.getGeographicExtension());
+            GaiaGeoTiffUtils.getGeographicExtension(
+                    gridCoverage2D,
+                    gf,
+                    targetToOutput,
+                    terrainElevationData.getGeographicExtension());
             Vector2d priorityPixelSize = priorityPixelSizeByGeoTiffName.get(geoTiffFileName);
             if (priorityPixelSize == null) {
                 if (priorityReferenceGeoTiffPath.equals(geoTiffFilePath)) {
                     priorityPixelSize = GaiaGeoTiffUtils.getPixelSizeMeters(gridCoverage2D);
                 } else {
-                    GridCoverage2D priorityReferenceCoverage = geoTiffManager.loadGeoTiffGridCoverage2D(priorityReferenceGeoTiffPath);
-                    priorityPixelSize = GaiaGeoTiffUtils.getPixelSizeMeters(priorityReferenceCoverage);
+                    GridCoverage2D priorityReferenceCoverage =
+                            geoTiffManager.loadGeoTiffGridCoverage2D(priorityReferenceGeoTiffPath);
+                    priorityPixelSize =
+                            GaiaGeoTiffUtils.getPixelSizeMeters(priorityReferenceCoverage);
                 }
-                priorityPixelSizeByGeoTiffName.put(geoTiffFileName, new Vector2d(priorityPixelSize));
+                priorityPixelSizeByGeoTiffName.put(
+                        geoTiffFileName, new Vector2d(priorityPixelSize));
             }
             terrainElevationData.setPixelSizeMeters(new Vector2d(priorityPixelSize));
 
             rootTerrainElevationDataQuadTree.addTerrainElevationData(terrainElevationData);
-
         }
     }
 
     private void loadTerrainRasterMetadata(File rasterFile, TerrainElevationData elevationData) {
         try {
-            TerrainRasterMetadata data = new TerrainRasterReader(context).readMetadata(rasterFile.toPath());
+            TerrainRasterMetadata data =
+                    new TerrainRasterReader(context).readMetadata(rasterFile.toPath());
             elevationData.setGeotiffFilePath(rasterFile.getAbsolutePath());
             elevationData.setGeotiffFileName(rasterFile.getName());
-            elevationData.getGeographicExtension().setDegrees(
-                    data.minLongitude(), data.minLatitude(), 0.0,
-                    data.maxLongitude(), data.maxLatitude(), 0.0);
+            elevationData
+                    .getGeographicExtension()
+                    .setDegrees(
+                            data.minLongitude(),
+                            data.minLatitude(),
+                            0.0,
+                            data.maxLongitude(),
+                            data.maxLatitude(),
+                            0.0);
 
             double middleLatitude = Math.toRadians((data.minLatitude() + data.maxLatitude()) * 0.5);
-            double pixelWidth = GlobeUtils.distanceBetweenLongitudesRad(middleLatitude,
-                    Math.toRadians(data.minLongitude()), Math.toRadians(data.maxLongitude())) / data.originalWidth();
-            double pixelHeight = GlobeUtils.distanceBetweenLatitudesRad(
-                    Math.toRadians(data.minLatitude()), Math.toRadians(data.maxLatitude())) / data.originalHeight();
+            double pixelWidth =
+                    GlobeUtils.distanceBetweenLongitudesRad(
+                                    middleLatitude,
+                                    Math.toRadians(data.minLongitude()),
+                                    Math.toRadians(data.maxLongitude()))
+                            / data.originalWidth();
+            double pixelHeight =
+                    GlobeUtils.distanceBetweenLatitudesRad(
+                                    Math.toRadians(data.minLatitude()),
+                                    Math.toRadians(data.maxLatitude()))
+                            / data.originalHeight();
             elevationData.setPixelSizeMeters(new Vector2d(pixelWidth, pixelHeight));
             elevationData.setGridCoverage2DSize(new org.joml.Vector2i(data.width(), data.height()));
             elevationData.setEstimatedRasterBytes(data.payloadSizeBytes());
         } catch (IOException e) {
-            throw new IllegalStateException("Failed to read terrain raster metadata: " + rasterFile, e);
+            throw new IllegalStateException(
+                    "Failed to read terrain raster metadata: " + rasterFile, e);
         }
     }
 
@@ -413,14 +478,15 @@ public class TerrainElevationModeler {
             return gridAreaMap.get(fileName);
         }
 
-        double pixelArea = 0.0d;
+        double pixelArea = 0.0D;
         File standardizationTempPath = new File(context.getStandardizeTempPath());
         File tempFile = new File(standardizationTempPath, fileName);
 
         if (tempFile.exists()) {
             try {
                 GeoTiffCoverageStore geoTiffCoverageStore = this.getGaiaGeoTiffManager();
-                GridCoverage2D coverage = geoTiffCoverageStore.loadGeoTiffGridCoverage2D(tempFile.getAbsolutePath());
+                GridCoverage2D coverage =
+                        geoTiffCoverageStore.loadGeoTiffGridCoverage2D(tempFile.getAbsolutePath());
                 Vector2d originalArea = GaiaGeoTiffUtils.getPixelSizeMeters(coverage);
                 pixelArea = originalArea.x * originalArea.y;
             } catch (FactoryException e) {
@@ -439,7 +505,9 @@ public class TerrainElevationModeler {
     }
 
     public void preloadTerrainElevationRasters(List<TerrainElevationData> terrainElevDataArray) {
-        if (!PRELOAD_TERRAIN_RASTERS || terrainElevDataArray == null || terrainElevDataArray.isEmpty()) {
+        if (!PRELOAD_TERRAIN_RASTERS
+                || terrainElevDataArray == null
+                || terrainElevDataArray.isEmpty()) {
             return;
         }
 
@@ -472,11 +540,15 @@ public class TerrainElevationModeler {
         }
 
         if (loadedCount > 0) {
-            log.debug("[Raster][Preload] Preloaded {} rasters (~{} MB) for current tile range.", loadedCount, loadedBytes / (1024 * 1024));
+            log.debug(
+                    "[Raster][Preload] Preloaded {} rasters (~{} MB) for current tile range.",
+                    loadedCount,
+                    loadedBytes / (1024 * 1024));
         }
     }
 
-    public void releaseTerrainElevationRastersOutsideGeographicExtension(List<TerrainElevationData> terrainElevDataArray, GeographicExtension retainArea) {
+    public void releaseTerrainElevationRastersOutsideGeographicExtension(
+            List<TerrainElevationData> terrainElevDataArray, GeographicExtension retainArea) {
         if (terrainElevDataArray == null || terrainElevDataArray.isEmpty() || retainArea == null) {
             return;
         }
@@ -500,11 +572,17 @@ public class TerrainElevationModeler {
         }
 
         if (releasedCount > 0) {
-            log.info("[Raster][Budget] Released {} tile rasters outside active block (~{} MB > budget {} MB).", releasedCount, loadedRasterBytes / (1024 * 1024), liveRasterBudgetBytes / (1024 * 1024));
+            log.info(
+                    "[Raster][Budget] Released {} tile rasters outside active block (~{} MB >"
+                        + " budget {} MB).",
+                    releasedCount,
+                    loadedRasterBytes / (1024 * 1024),
+                    liveRasterBudgetBytes / (1024 * 1024));
         }
     }
 
-    private void enforceLiveRasterBudget(GeographicExtension activeArea, GeographicExtension retainArea) {
+    private void enforceLiveRasterBudget(
+            GeographicExtension activeArea, GeographicExtension retainArea) {
         if (rootTerrainElevationDataQuadTree == null || activeArea == null || retainArea == null) {
             return;
         }
@@ -519,16 +597,23 @@ public class TerrainElevationModeler {
             return;
         }
 
-        log.warn("[Raster][Budget] Live raster working set {} MB exceeds budget {} MB. Releasing non-intersecting rasters outside current tile window.", loadedRasterBytes / (1024 * 1024), liveRasterBudgetBytes / (1024 * 1024));
+        log.warn(
+                "[Raster][Budget] Live raster working set {} MB exceeds budget {} MB. Releasing"
+                    + " non-intersecting rasters outside current tile window.",
+                loadedRasterBytes / (1024 * 1024),
+                liveRasterBudgetBytes / (1024 * 1024));
 
         rootTerrainElevationDataQuadTree.deleteCoverageIfNoIntersectsGeoExtension(retainArea);
 
         long remainingRasterBytes = estimateLoadedRasterBytes(activeArea);
-        log.info("[Raster][Budget] Live raster working set reduced to {} MB after trimming.", remainingRasterBytes / (1024 * 1024));
+        log.info(
+                "[Raster][Budget] Live raster working set reduced to {} MB after trimming.",
+                remainingRasterBytes / (1024 * 1024));
     }
 
     private long estimateLoadedRasterBytes(GeographicExtension geographicExtension) {
-        List<TerrainElevationData> terrainElevDataArray = collectTerrainElevationData(geographicExtension, (List<TerrainElevationData>) null);
+        List<TerrainElevationData> terrainElevDataArray =
+                collectTerrainElevationData(geographicExtension, (List<TerrainElevationData>) null);
         if (terrainElevDataArray == null || terrainElevDataArray.isEmpty()) {
             return 0L;
         }

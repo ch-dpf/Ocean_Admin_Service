@@ -11,7 +11,8 @@ import org.joml.Vector3d;
 public final class GeometryUtils {
     private GeometryUtils() {}
 
-    public static double cosineBetweenUnitaryVectors(double ax, double ay, double az, double bx, double by, double bz) {
+    public static double cosineBetweenUnitaryVectors(
+            double ax, double ay, double az, double bx, double by, double bz) {
         return ax * bx + ay * by + az * bz;
     }
 

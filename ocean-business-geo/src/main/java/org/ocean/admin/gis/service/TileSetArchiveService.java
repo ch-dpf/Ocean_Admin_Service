@@ -64,9 +64,13 @@ public class TileSetArchiveService {
         GisTileSet tileSet = requireArchivableTileSet(task);
         GisTileSetArchive existing = findByTileSetId(tileSet.getId());
         if (existing != null) {
-            log.info("复用已有静态瓦片集归档: processingTaskId={}, taskNo={}, "
+            log.info(
+                    "复用已有静态瓦片集归档: processingTaskId={}, taskNo={}, "
                             + "tileSetId={}, archiveNo={}, archiveStatus={}",
-                    task.getId(), task.getTaskNo(), tileSet.getId(), existing.getArchiveNo(),
+                    task.getId(),
+                    task.getTaskNo(),
+                    tileSet.getId(),
+                    existing.getArchiveNo(),
                     existing.getArchiveStatus());
             return getArchiveDetail(existing.getArchiveNo());
         }
@@ -96,33 +100,60 @@ public class TileSetArchiveService {
         }
         createProgressAfterCommit(archive.getArchiveNo(), archive.getArchiveName());
         eventPublisher.publishEvent(new TileSetArchiveRequestedEvent(archive.getId()));
-        log.info("静态瓦片集归档已入队: archiveId={}, archiveNo={}, processingTaskId={}, "
+        log.info(
+                "静态瓦片集归档已入队: archiveId={}, archiveNo={}, processingTaskId={}, "
                         + "taskNo={}, tileSetId={}, operatorId={}",
-                archive.getId(), archive.getArchiveNo(), task.getId(), task.getTaskNo(),
-                tileSet.getId(), archive.getOperatorId());
+                archive.getId(),
+                archive.getArchiveNo(),
+                task.getId(),
+                task.getTaskNo(),
+                tileSet.getId(),
+                archive.getOperatorId());
         return getArchiveDetail(archive.getArchiveNo());
     }
 
     public PageResult<List<GisTileSetArchiveVO>> getArchivePage(
-            Integer current, Integer size, String archiveNo, String taskNo, String taskName,
-            String processingType, String archiveStatus,
-            LocalDateTime createTimeStart, LocalDateTime createTimeEnd) {
+            Integer current,
+            Integer size,
+            String archiveNo,
+            String taskNo,
+            String taskName,
+            String processingType,
+            String archiveStatus,
+            LocalDateTime createTimeStart,
+            LocalDateTime createTimeEnd) {
         long currentPage = current == null || current < 1 ? 1L : current;
         long pageSize = size == null || size < 1 ? 10L : Math.min(size, 100);
-        if (createTimeStart != null && createTimeEnd != null
+        if (createTimeStart != null
+                && createTimeEnd != null
                 && createTimeStart.isAfter(createTimeEnd)) {
             throw new IllegalArgumentException("创建开始时间不能晚于创建结束时间");
         }
-        Page<GisTileSetArchiveVO> page = archiveMapper.selectArchivePage(
-                new Page<>(currentPage, pageSize), trimToNull(archiveNo), trimToNull(taskNo),
-                trimToNull(taskName), normalizeProcessingType(processingType),
-                normalizeArchiveStatus(archiveStatus), createTimeStart, createTimeEnd);
-        page.getRecords().forEach(r -> {
-            r.setProgress(ProgressSnapshot.reference(r.getArchiveNo(), "GIS_TILE_SET_ARCHIVE", r.getArchiveStatus()));
-            r.applyProgress(r.getArchiveStatus() == TaskStatus.COMPLETED ? null : progressService.getCached(r.getArchiveNo()));
-        });
-        return new PageResult<>(page.getCurrent(), page.getSize(), page.getTotal(),
-                page.getRecords());
+        Page<GisTileSetArchiveVO> page =
+                archiveMapper.selectArchivePage(
+                        new Page<>(currentPage, pageSize),
+                        trimToNull(archiveNo),
+                        trimToNull(taskNo),
+                        trimToNull(taskName),
+                        normalizeProcessingType(processingType),
+                        normalizeArchiveStatus(archiveStatus),
+                        createTimeStart,
+                        createTimeEnd);
+        page.getRecords()
+                .forEach(
+                        r -> {
+                            r.setProgress(
+                                    ProgressSnapshot.reference(
+                                            r.getArchiveNo(),
+                                            "GIS_TILE_SET_ARCHIVE",
+                                            r.getArchiveStatus()));
+                            r.applyProgress(
+                                    r.getArchiveStatus() == TaskStatus.COMPLETED
+                                            ? null
+                                            : progressService.getCached(r.getArchiveNo()));
+                        });
+        return new PageResult<>(
+                page.getCurrent(), page.getSize(), page.getTotal(), page.getRecords());
     }
 
     public GisTileSetArchiveVO getArchiveDetail(String archiveNo) {
@@ -131,16 +162,24 @@ public class TileSetArchiveService {
         if (archive == null) {
             throw new IllegalArgumentException("静态瓦片集归档不存在: " + normalizedArchiveNo);
         }
-        archive.setProgress(ProgressSnapshot.reference(archiveNo, "GIS_TILE_SET_ARCHIVE", archive.getArchiveStatus()));
-        archive.applyProgress(archive.getArchiveStatus() == TaskStatus.COMPLETED ? null : progressService.getCached(normalizedArchiveNo));
+        archive.setProgress(
+                ProgressSnapshot.reference(
+                        archiveNo, "GIS_TILE_SET_ARCHIVE", archive.getArchiveStatus()));
+        archive.applyProgress(
+                archive.getArchiveStatus() == TaskStatus.COMPLETED
+                        ? null
+                        : progressService.getCached(normalizedArchiveNo));
         return archive;
     }
 
     @Transactional(rollbackFor = Exception.class)
     public GisTileSetArchiveVO retryArchive(String archiveNo) {
         GisTileSetArchive archive = getRequiredByNo(archiveNo);
-        log.info("收到静态瓦片集归档重试请求: archiveId={}, archiveNo={}, currentStatus={}",
-                archive.getId(), archive.getArchiveNo(), archive.getArchiveStatus());
+        log.info(
+                "收到静态瓦片集归档重试请求: archiveId={}, archiveNo={}, currentStatus={}",
+                archive.getId(),
+                archive.getArchiveNo(),
+                archive.getArchiveStatus());
         if (archive.getArchiveStatus() != TaskStatus.FAILED) {
             throw new IllegalStateException("只有 FAILED 状态的归档可以重试");
         }
@@ -152,128 +191,160 @@ public class TileSetArchiveService {
             throw new IllegalStateException("归档关联的静态瓦片集已发生变化");
         }
         LocalDateTime now = LocalDateTime.now();
-        int updated = archiveMapper.update(null,
-                new LambdaUpdateWrapper<GisTileSetArchive>()
-                        .eq(GisTileSetArchive::getId, archive.getId())
-                        .eq(GisTileSetArchive::getArchiveStatus, TaskStatus.FAILED)
-                        .set(GisTileSetArchive::getArchiveStatus, TaskStatus.QUEUED)
-                        .set(GisTileSetArchive::getCurrentStage, "QUEUED")
-                        .set(GisTileSetArchive::getTotalFileCount, 0L)
-                        .set(GisTileSetArchive::getProcessedFileCount, 0L)
-                        .set(GisTileSetArchive::getTotalBytes, 0L)
-                        .set(GisTileSetArchive::getProcessedBytes, 0L)
-                        .set(GisTileSetArchive::getArchiveSizeBytes, 0L)
-                        .set(GisTileSetArchive::getStorageKey, null)
-                        .set(GisTileSetArchive::getSha256, null)
-                        .set(GisTileSetArchive::getErrorMessage, null)
-                        .set(GisTileSetArchive::getStartTime, null)
-                        .set(GisTileSetArchive::getFinishTime, null)
-                        .set(GisTileSetArchive::getUpdateTime, now)
-                        .setSql("version = version + 1"));
+        int updated =
+                archiveMapper.update(
+                        null,
+                        new LambdaUpdateWrapper<GisTileSetArchive>()
+                                .eq(GisTileSetArchive::getId, archive.getId())
+                                .eq(GisTileSetArchive::getArchiveStatus, TaskStatus.FAILED)
+                                .set(GisTileSetArchive::getArchiveStatus, TaskStatus.QUEUED)
+                                .set(GisTileSetArchive::getCurrentStage, "QUEUED")
+                                .set(GisTileSetArchive::getTotalFileCount, 0L)
+                                .set(GisTileSetArchive::getProcessedFileCount, 0L)
+                                .set(GisTileSetArchive::getTotalBytes, 0L)
+                                .set(GisTileSetArchive::getProcessedBytes, 0L)
+                                .set(GisTileSetArchive::getArchiveSizeBytes, 0L)
+                                .set(GisTileSetArchive::getStorageKey, null)
+                                .set(GisTileSetArchive::getSha256, null)
+                                .set(GisTileSetArchive::getErrorMessage, null)
+                                .set(GisTileSetArchive::getStartTime, null)
+                                .set(GisTileSetArchive::getFinishTime, null)
+                                .set(GisTileSetArchive::getUpdateTime, now)
+                                .setSql("version = version + 1"));
         if (updated != 1) {
             throw new IllegalStateException("静态瓦片集归档重试状态更新失败");
         }
         createProgressAfterCommit(archive.getArchiveNo(), archive.getArchiveName());
         eventPublisher.publishEvent(new TileSetArchiveRequestedEvent(archive.getId()));
-        log.info("静态瓦片集归档重试已入队: archiveId={}, archiveNo={}, processingTaskId={}, "
-                        + "tileSetId={}",
-                archive.getId(), archive.getArchiveNo(), archive.getProcessingTaskId(),
+        log.info(
+                "静态瓦片集归档重试已入队: archiveId={}, archiveNo={}, processingTaskId={}, " + "tileSetId={}",
+                archive.getId(),
+                archive.getArchiveNo(),
+                archive.getProcessingTaskId(),
                 archive.getTileSetId());
         return getArchiveDetail(archive.getArchiveNo());
     }
 
-    public void downloadArchive(String archiveNo, HttpServletRequest request,
-            HttpServletResponse response) {
+    public void downloadArchive(
+            String archiveNo, HttpServletRequest request, HttpServletResponse response) {
         GisTileSetArchive archive = getRequiredByNo(archiveNo);
         if (archive.getArchiveStatus() != TaskStatus.COMPLETED
                 || trimToNull(archive.getStorageKey()) == null) {
             throw new IllegalStateException("静态瓦片集归档尚未完成，不能下载");
         }
         Path archivePath = storageService.resolveArchive(archive.getStorageKey());
-        log.info("开始下载静态瓦片集归档: archiveId={}, archiveNo={}, rangeRequest={}",
-                archive.getId(), archive.getArchiveNo(), request.getHeader("Range") != null);
-        FileDownloadUtil.DownloadResult result = fileDownloadUtil.writePathToResponse(
-                archivePath, archive.getArchiveName(), request, response);
+        log.info(
+                "开始下载静态瓦片集归档: archiveId={}, archiveNo={}, rangeRequest={}",
+                archive.getId(),
+                archive.getArchiveNo(),
+                request.getHeader("Range") != null);
+        FileDownloadUtil.DownloadResult result =
+                fileDownloadUtil.writePathToResponse(
+                        archivePath, archive.getArchiveName(), request, response);
         if (result.transferAccepted()) {
             recordDownload(archive.getId());
-            log.info("静态瓦片集归档下载已接受: archiveId={}, archiveNo={}",
-                    archive.getId(), archive.getArchiveNo());
+            log.info(
+                    "静态瓦片集归档下载已接受: archiveId={}, archiveNo={}",
+                    archive.getId(),
+                    archive.getArchiveNo());
         }
     }
 
     @Transactional(rollbackFor = Exception.class)
     public GisTileSetArchive claimRunning(Long archiveId) {
         LocalDateTime now = LocalDateTime.now();
-        int updated = archiveMapper.update(null,
-                new LambdaUpdateWrapper<GisTileSetArchive>()
-                        .eq(GisTileSetArchive::getId, archiveId)
-                        .eq(GisTileSetArchive::getArchiveStatus, TaskStatus.QUEUED)
-                        .set(GisTileSetArchive::getArchiveStatus, TaskStatus.RUNNING)
-                        .set(GisTileSetArchive::getCurrentStage, "RUNNING")
-                        .set(GisTileSetArchive::getStartTime, now)
-                        .set(GisTileSetArchive::getUpdateTime, now)
-                        .setSql("version = version + 1"));
+        int updated =
+                archiveMapper.update(
+                        null,
+                        new LambdaUpdateWrapper<GisTileSetArchive>()
+                                .eq(GisTileSetArchive::getId, archiveId)
+                                .eq(GisTileSetArchive::getArchiveStatus, TaskStatus.QUEUED)
+                                .set(GisTileSetArchive::getArchiveStatus, TaskStatus.RUNNING)
+                                .set(GisTileSetArchive::getCurrentStage, "RUNNING")
+                                .set(GisTileSetArchive::getStartTime, now)
+                                .set(GisTileSetArchive::getUpdateTime, now)
+                                .setSql("version = version + 1"));
         if (updated != 1) {
             log.debug("归档任务领取已忽略: archiveId={}, reason=NOT_QUEUED", archiveId);
             return null;
         }
         GisTileSetArchive archive = archiveMapper.selectById(archiveId);
-        log.info("归档任务已领取: archiveId={}, archiveNo={}, status=RUNNING",
-                archiveId, archive == null ? null : archive.getArchiveNo());
+        log.info(
+                "归档任务已领取: archiveId={}, archiveNo={}, status=RUNNING",
+                archiveId,
+                archive == null ? null : archive.getArchiveNo());
         return archive;
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void markCompleted(Long archiveId, String storageKey, long archiveSizeBytes,
-            String sha256, long totalFileCount, long totalBytes) {
+    public void markCompleted(
+            Long archiveId,
+            String storageKey,
+            long archiveSizeBytes,
+            String sha256,
+            long totalFileCount,
+            long totalBytes) {
         if (totalFileCount < 1 || totalBytes < 0) {
             throw new IllegalArgumentException("归档文件统计结果不合法");
         }
         LocalDateTime now = LocalDateTime.now();
-        int updated = archiveMapper.update(null,
-                new LambdaUpdateWrapper<GisTileSetArchive>()
-                        .eq(GisTileSetArchive::getId, archiveId)
-                        .eq(GisTileSetArchive::getArchiveStatus, TaskStatus.RUNNING)
-                        .set(GisTileSetArchive::getArchiveStatus, TaskStatus.COMPLETED)
-                        .set(GisTileSetArchive::getCurrentStage, "COMPLETED")
-                        .set(GisTileSetArchive::getTotalFileCount, totalFileCount)
-                        .set(GisTileSetArchive::getTotalBytes, totalBytes)
-                        .set(GisTileSetArchive::getProcessedFileCount, totalFileCount)
-                        .set(GisTileSetArchive::getProcessedBytes, totalBytes)
-                        .set(GisTileSetArchive::getArchiveSizeBytes, archiveSizeBytes)
-                        .set(GisTileSetArchive::getStorageKey, storageKey)
-                        .set(GisTileSetArchive::getSha256, sha256)
-                        .set(GisTileSetArchive::getFinishTime, now)
-                        .set(GisTileSetArchive::getUpdateTime, now)
-                        .setSql("version = version + 1"));
+        int updated =
+                archiveMapper.update(
+                        null,
+                        new LambdaUpdateWrapper<GisTileSetArchive>()
+                                .eq(GisTileSetArchive::getId, archiveId)
+                                .eq(GisTileSetArchive::getArchiveStatus, TaskStatus.RUNNING)
+                                .set(GisTileSetArchive::getArchiveStatus, TaskStatus.COMPLETED)
+                                .set(GisTileSetArchive::getCurrentStage, "COMPLETED")
+                                .set(GisTileSetArchive::getTotalFileCount, totalFileCount)
+                                .set(GisTileSetArchive::getTotalBytes, totalBytes)
+                                .set(GisTileSetArchive::getProcessedFileCount, totalFileCount)
+                                .set(GisTileSetArchive::getProcessedBytes, totalBytes)
+                                .set(GisTileSetArchive::getArchiveSizeBytes, archiveSizeBytes)
+                                .set(GisTileSetArchive::getStorageKey, storageKey)
+                                .set(GisTileSetArchive::getSha256, sha256)
+                                .set(GisTileSetArchive::getFinishTime, now)
+                                .set(GisTileSetArchive::getUpdateTime, now)
+                                .setSql("version = version + 1"));
         if (updated != 1) {
             throw new IllegalStateException("静态瓦片集归档完成状态更新失败");
         }
-        log.info("静态瓦片集归档状态已完成: archiveId={}, archiveSizeBytes={}, "
+        log.info(
+                "静态瓦片集归档状态已完成: archiveId={}, archiveSizeBytes={}, "
                         + "totalFiles={}, totalBytes={}, sha256={}",
-                archiveId, archiveSizeBytes, totalFileCount, totalBytes, sha256);
+                archiveId,
+                archiveSizeBytes,
+                totalFileCount,
+                totalBytes,
+                sha256);
     }
 
     public void markFailed(Long archiveId, String errorMessage) {
         LocalDateTime now = LocalDateTime.now();
-        int updated = archiveMapper.update(null,
-                new LambdaUpdateWrapper<GisTileSetArchive>()
-                        .eq(GisTileSetArchive::getId, archiveId)
-                        .in(GisTileSetArchive::getArchiveStatus,
-                                TaskStatus.QUEUED, TaskStatus.RUNNING)
-                        .set(GisTileSetArchive::getArchiveStatus, TaskStatus.FAILED)
-                        .set(GisTileSetArchive::getCurrentStage, "FAILED")
-                        .set(GisTileSetArchive::getErrorMessage,
-                                abbreviate(errorMessage, 1000))
-                        .set(GisTileSetArchive::getFinishTime, now)
-                        .set(GisTileSetArchive::getUpdateTime, now)
-                        .setSql("version = version + 1"));
+        int updated =
+                archiveMapper.update(
+                        null,
+                        new LambdaUpdateWrapper<GisTileSetArchive>()
+                                .eq(GisTileSetArchive::getId, archiveId)
+                                .in(
+                                        GisTileSetArchive::getArchiveStatus,
+                                        TaskStatus.QUEUED,
+                                        TaskStatus.RUNNING)
+                                .set(GisTileSetArchive::getArchiveStatus, TaskStatus.FAILED)
+                                .set(GisTileSetArchive::getCurrentStage, "FAILED")
+                                .set(
+                                        GisTileSetArchive::getErrorMessage,
+                                        abbreviate(errorMessage, 1000))
+                                .set(GisTileSetArchive::getFinishTime, now)
+                                .set(GisTileSetArchive::getUpdateTime, now)
+                                .setSql("version = version + 1"));
         if (updated == 1) {
-            log.warn("静态瓦片集归档状态已标记失败: archiveId={}, error={}",
-                    archiveId, abbreviate(errorMessage, 1000));
+            log.warn(
+                    "静态瓦片集归档状态已标记失败: archiveId={}, error={}",
+                    archiveId,
+                    abbreviate(errorMessage, 1000));
         } else {
-            log.warn("静态瓦片集归档失败状态更新已忽略: archiveId={}, reason=NOT_ACTIVE",
-                    archiveId);
+            log.warn("静态瓦片集归档失败状态更新已忽略: archiveId={}, reason=NOT_ACTIVE", archiveId);
         }
     }
 
@@ -304,15 +375,17 @@ public class TileSetArchiveService {
     }
 
     private GisTileSetArchive findByTileSetId(Long tileSetId) {
-        return archiveMapper.selectOne(new LambdaQueryWrapper<GisTileSetArchive>()
-                .eq(GisTileSetArchive::getTileSetId, tileSetId));
+        return archiveMapper.selectOne(
+                new LambdaQueryWrapper<GisTileSetArchive>()
+                        .eq(GisTileSetArchive::getTileSetId, tileSetId));
     }
 
     private GisTileSetArchive getRequiredByNo(String archiveNo) {
         String normalizedArchiveNo = normalizeArchiveNo(archiveNo);
-        GisTileSetArchive archive = archiveMapper.selectOne(
-                new LambdaQueryWrapper<GisTileSetArchive>()
-                        .eq(GisTileSetArchive::getArchiveNo, normalizedArchiveNo));
+        GisTileSetArchive archive =
+                archiveMapper.selectOne(
+                        new LambdaQueryWrapper<GisTileSetArchive>()
+                                .eq(GisTileSetArchive::getArchiveNo, normalizedArchiveNo));
         if (archive == null) {
             throw new IllegalArgumentException("静态瓦片集归档不存在: " + normalizedArchiveNo);
         }
@@ -320,7 +393,8 @@ public class TileSetArchiveService {
     }
 
     private void recordDownload(Long archiveId) {
-        archiveMapper.update(null,
+        archiveMapper.update(
+                null,
                 new LambdaUpdateWrapper<GisTileSetArchive>()
                         .eq(GisTileSetArchive::getId, archiveId)
                         .eq(GisTileSetArchive::getArchiveStatus, TaskStatus.COMPLETED)
@@ -368,8 +442,7 @@ public class TileSetArchiveService {
             }
             return status;
         } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException(
-                    "归档状态只能为 QUEUED、RUNNING、COMPLETED 或 FAILED", ex);
+            throw new IllegalArgumentException("归档状态只能为 QUEUED、RUNNING、COMPLETED 或 FAILED", ex);
         }
     }
 
@@ -395,8 +468,7 @@ public class TileSetArchiveService {
     }
 
     private String abbreviate(String value, int maxLength) {
-        return value == null || value.length() <= maxLength
-                ? value : value.substring(0, maxLength);
+        return value == null || value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 
     private Long currentOperatorId() {
@@ -409,18 +481,25 @@ public class TileSetArchiveService {
     }
 
     private void createProgressAfterCommit(String archiveNo, String title) {
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override public void afterCommit() {
-                try {
-                    progressService.create(archiveNo, null, title, 1, "GIS_TILE_SET_ARCHIVE", ProgressUnit.FILE);
-                } catch (RuntimeException ex) {
-                    log.warn("归档初始进度通知失败，可通过查询重建: archiveNo={}", archiveNo, ex);
-                }
-            }
-        });
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            progressService.create(
+                                    archiveNo,
+                                    null,
+                                    title,
+                                    1,
+                                    "GIS_TILE_SET_ARCHIVE",
+                                    ProgressUnit.FILE);
+                        } catch (RuntimeException ex) {
+                            log.warn("归档初始进度通知失败，可通过查询重建: archiveNo={}", archiveNo, ex);
+                        }
+                    }
+                });
     }
 
     /** 事务提交后触发静态瓦片集归档。 */
-    public record TileSetArchiveRequestedEvent(Long archiveId) {
-    }
+    public record TileSetArchiveRequestedEvent(Long archiveId) {}
 }

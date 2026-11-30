@@ -71,7 +71,8 @@ public class FileUtils {
         }
     }
 
-    public static void getFilePathsByExtension(String folderPath, String extension, List<String> fileNames, boolean isRecursive) {
+    public static void getFilePathsByExtension(
+            String folderPath, String extension, List<String> fileNames, boolean isRecursive) {
         List<String> currfileNames = new ArrayList<>();
         FileUtils.getFileNames(folderPath, extension, currfileNames);
         for (String fileName : currfileNames) {

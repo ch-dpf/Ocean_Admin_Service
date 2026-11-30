@@ -44,21 +44,26 @@ public class MonitorService {
 
     private final SysOperationLogMapper sysOperationLogMapper;
     private final SysLoginLogMapper sysLoginLogMapper;
-    private static final DateTimeFormatter MONTH_LABEL_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM");
-    private final ExecutorService metricsCollector = Executors.newFixedThreadPool(4, runnable -> {
-        Thread thread = new Thread(runnable, "system-metrics-collector");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private static final DateTimeFormatter MONTH_LABEL_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM");
+    private final ExecutorService metricsCollector =
+            Executors.newFixedThreadPool(
+                    4,
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "system-metrics-collector");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
 
     public SystemMetricsDTO getRealtimeMetrics() {
-        CompletableFuture<Double> cpuUsage = CompletableFuture.supplyAsync(this::resolveCpuUsage, metricsCollector);
-        CompletableFuture<Double> gpuUsage = CompletableFuture.supplyAsync(this::resolveGpuUsage, metricsCollector);
-        CompletableFuture<MemorySnapshot> memoryUsage = CompletableFuture.supplyAsync(
-                this::resolveMemoryUsage,
-                metricsCollector
-        );
-        CompletableFuture<DiskUsageDTO> diskUsage = CompletableFuture.supplyAsync(this::getDiskUsage, metricsCollector);
+        CompletableFuture<Double> cpuUsage =
+                CompletableFuture.supplyAsync(this::resolveCpuUsage, metricsCollector);
+        CompletableFuture<Double> gpuUsage =
+                CompletableFuture.supplyAsync(this::resolveGpuUsage, metricsCollector);
+        CompletableFuture<MemorySnapshot> memoryUsage =
+                CompletableFuture.supplyAsync(this::resolveMemoryUsage, metricsCollector);
+        CompletableFuture<DiskUsageDTO> diskUsage =
+                CompletableFuture.supplyAsync(this::getDiskUsage, metricsCollector);
 
         MemorySnapshot memorySnapshot = memoryUsage.join();
         DiskUsageDTO diskSnapshot = diskUsage.join();
@@ -66,12 +71,12 @@ public class MonitorService {
                 roundTwoDecimals(cpuUsage.join()),
                 roundTwoDecimals(gpuUsage.join()),
                 roundTwoDecimals(memorySnapshot.usagePercent()),
-                roundTwoDecimals(calculateUsagePercent(diskSnapshot.getTotalGb(), diskSnapshot.getUsedGb())),
+                roundTwoDecimals(
+                        calculateUsagePercent(diskSnapshot.getTotalGb(), diskSnapshot.getUsedGb())),
                 roundTwoDecimals(bytesToGb(memorySnapshot.totalBytes())),
                 roundTwoDecimals(bytesToGb(memorySnapshot.usedBytes())),
                 roundTwoDecimals(bytesToGb(memorySnapshot.freeBytes())),
-                System.currentTimeMillis()
-        );
+                System.currentTimeMillis());
     }
 
     @PreDestroy
@@ -81,20 +86,21 @@ public class MonitorService {
 
     public DiskUsageDTO getDiskUsage() {
         try {
-            Path servicePath = Path.of(System.getProperty("user.dir", ".")).toAbsolutePath().normalize();
+            Path servicePath =
+                    Path.of(System.getProperty("user.dir", ".")).toAbsolutePath().normalize();
             FileStore store = Files.getFileStore(servicePath);
             long totalBytes = Math.max(0L, store.getTotalSpace());
             long freeBytes = Math.max(0L, Math.min(store.getUsableSpace(), totalBytes));
             long usedBytes = Math.max(0L, totalBytes - freeBytes);
-            String diskName = (store.name() == null || store.name().isBlank())
-                    ? String.valueOf(servicePath.getRoot())
-                    : store.name();
+            String diskName =
+                    (store.name() == null || store.name().isBlank())
+                            ? String.valueOf(servicePath.getRoot())
+                            : store.name();
             return new DiskUsageDTO(
                     diskName,
                     roundTwoDecimals(bytesToGb(totalBytes)),
                     roundTwoDecimals(bytesToGb(usedBytes)),
-                    roundTwoDecimals(bytesToGb(freeBytes))
-            );
+                    roundTwoDecimals(bytesToGb(freeBytes)));
         } catch (Exception e) {
             log.warn("获取磁盘使用情况失败: {}", e.getMessage());
             return new DiskUsageDTO("服务磁盘", 0D, 0D, 0D);
@@ -130,7 +136,8 @@ public class MonitorService {
         }
 
         List<ApiDailyFrequencyDTO> result = new ArrayList<>();
-        counter.forEach((date, count) -> result.add(new ApiDailyFrequencyDTO(date.toString(), count)));
+        counter.forEach(
+                (date, count) -> result.add(new ApiDailyFrequencyDTO(date.toString(), count)));
         return result;
     }
 
@@ -211,7 +218,10 @@ public class MonitorService {
         }
 
         List<TrendFrequencyDTO> result = new ArrayList<>();
-        counter.forEach((month, count) -> result.add(new TrendFrequencyDTO(month.format(MONTH_LABEL_FORMATTER), count)));
+        counter.forEach(
+                (month, count) ->
+                        result.add(
+                                new TrendFrequencyDTO(month.format(MONTH_LABEL_FORMATTER), count)));
         return result;
     }
 
@@ -273,13 +283,17 @@ public class MonitorService {
         }
 
         List<TrendFrequencyDTO> result = new ArrayList<>();
-        counter.forEach((month, count) -> result.add(new TrendFrequencyDTO(month.format(MONTH_LABEL_FORMATTER), count)));
+        counter.forEach(
+                (month, count) ->
+                        result.add(
+                                new TrendFrequencyDTO(month.format(MONTH_LABEL_FORMATTER), count)));
         return result;
     }
 
     private double resolveCpuUsage() {
         try {
-            OperatingSystemMXBean bean = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
+            OperatingSystemMXBean bean =
+                    ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
             if (bean == null) {
                 return 0D;
             }
@@ -297,14 +311,19 @@ public class MonitorService {
     private double resolveGpuUsage() {
         Process process = null;
         try {
-            process = new ProcessBuilder("nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits")
-                    .redirectErrorStream(true)
-                    .start();
+            process =
+                    new ProcessBuilder(
+                                    "nvidia-smi",
+                                    "--query-gpu=utilization.gpu",
+                                    "--format=csv,noheader,nounits")
+                            .redirectErrorStream(true)
+                            .start();
             boolean finished = process.waitFor(2, TimeUnit.SECONDS);
             if (!finished || process.exitValue() != 0) {
                 return 0D;
             }
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+            try (BufferedReader reader =
+                    new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 List<Double> values = new ArrayList<>();
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -343,7 +362,8 @@ public class MonitorService {
 
     private MemorySnapshot resolvePhysicalMemoryUsage() {
         try {
-            OperatingSystemMXBean bean = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
+            OperatingSystemMXBean bean =
+                    ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
             if (bean == null) {
                 return MemorySnapshot.empty();
             }
@@ -375,7 +395,6 @@ public class MonitorService {
         return Math.round(value * 100D) / 100D;
     }
 
-
     private record MemorySnapshot(long totalBytes, long usedBytes, long freeBytes) {
         static MemorySnapshot empty() {
             return new MemorySnapshot(0L, 0L, 0L);
@@ -389,4 +408,3 @@ public class MonitorService {
         }
     }
 }
-

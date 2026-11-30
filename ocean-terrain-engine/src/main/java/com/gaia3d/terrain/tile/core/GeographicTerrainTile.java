@@ -38,7 +38,8 @@ public class GeographicTerrainTile {
     private List<TerrainVertex> listVertices = new ArrayList<>();
     private List<TerrainHalfEdge> listHalfEdges = new ArrayList<>();
 
-    public GeographicTerrainTile(GeographicTerrainTile parentTile, TerrainTilesetGenerator manager) {
+    public GeographicTerrainTile(
+            GeographicTerrainTile parentTile, TerrainTilesetGenerator manager) {
         this.parentTile = parentTile;
         this.manager = manager;
     }
@@ -62,13 +63,17 @@ public class GeographicTerrainTile {
     public void saveFile(TerrainMesh mesh, String filePath) throws IOException {
         String foldersPath = FileUtils.removeFileNameFromPath(filePath);
         FileUtils.createAllFoldersIfNoExist(foldersPath);
-        try (BigEndianDataOutputStream dataOutputStream = new BigEndianDataOutputStream(new BufferedOutputStream(new FileOutputStream(filePath)))) {
+        try (BigEndianDataOutputStream dataOutputStream =
+                new BigEndianDataOutputStream(
+                        new BufferedOutputStream(new FileOutputStream(filePath)))) {
             mesh.saveDataOutputStream(dataOutputStream);
         }
     }
 
     public void loadFile(String filePath) throws IOException {
-        try (BigEndianDataInputStream dataInputStream = new BigEndianDataInputStream(new BufferedInputStream(new FileInputStream(filePath)))) {
+        try (BigEndianDataInputStream dataInputStream =
+                new BigEndianDataInputStream(
+                        new BufferedInputStream(new FileInputStream(filePath)))) {
             this.mesh = new TerrainMesh();
             this.mesh.loadDataInputStream(dataInputStream);
         }
@@ -92,10 +97,18 @@ public class GeographicTerrainTile {
 
         byte[] intersectionType = {0};
 
-        double elevMinLonMinLat = terrainElevationModeler.sampleBilinearElevation(this.tileIndices, this.manager, minLonDeg, minLatDeg, intersectionType);
-        double elevMaxLonMinLat = terrainElevationModeler.sampleBilinearElevation(this.tileIndices, this.manager, maxLonDeg, minLatDeg, intersectionType);
-        double elevMaxLonMaxLat = terrainElevationModeler.sampleBilinearElevation(this.tileIndices, this.manager, maxLonDeg, maxLatDeg, intersectionType);
-        double elevMinLonMaxLat = terrainElevationModeler.sampleBilinearElevation(this.tileIndices, this.manager, minLonDeg, maxLatDeg, intersectionType);
+        double elevMinLonMinLat =
+                terrainElevationModeler.sampleBilinearElevation(
+                        this.tileIndices, this.manager, minLonDeg, minLatDeg, intersectionType);
+        double elevMaxLonMinLat =
+                terrainElevationModeler.sampleBilinearElevation(
+                        this.tileIndices, this.manager, maxLonDeg, minLatDeg, intersectionType);
+        double elevMaxLonMaxLat =
+                terrainElevationModeler.sampleBilinearElevation(
+                        this.tileIndices, this.manager, maxLonDeg, maxLatDeg, intersectionType);
+        double elevMinLonMaxLat =
+                terrainElevationModeler.sampleBilinearElevation(
+                        this.tileIndices, this.manager, minLonDeg, maxLatDeg, intersectionType);
 
         vertexLD.setPosition(new Vector3d(minLonDeg, minLatDeg, elevMinLonMinLat));
         vertexRD.setPosition(new Vector3d(maxLonDeg, minLatDeg, elevMaxLonMinLat));
@@ -152,10 +165,10 @@ public class GeographicTerrainTile {
         this.refineMeshInitial(this.mesh);
 
         this.mesh.setObjectsIdInList();
-
     }
 
-    private boolean refineMeshOneIterationInitial(TerrainMesh mesh) throws TransformException, IOException {
+    private boolean refineMeshOneIterationInitial(TerrainMesh mesh)
+            throws TransformException, IOException {
 
         boolean refined = false;
         int trianglesCount = mesh.triangles.size();
@@ -171,7 +184,13 @@ public class GeographicTerrainTile {
             log.debug("[RefineMesh] FAST-Check : TRIANGLE IS BIG FOR THE TILE DEPTH");
             this.manager.getTriangleList().clear();
             this.listHalfEdges.clear();
-            mesh.splitTriangle(triangle, this.manager.getTerrainElevationModeler(), this.manager.getTriangleList(), this.listHalfEdges, isModifyProcess, null);
+            mesh.splitTriangle(
+                    triangle,
+                    this.manager.getTerrainElevationModeler(),
+                    this.manager.getTriangleList(),
+                    this.listHalfEdges,
+                    isModifyProcess,
+                    null);
             this.listHalfEdges.clear();
 
             if (!this.manager.getTriangleList().isEmpty()) {
@@ -209,5 +228,4 @@ public class GeographicTerrainTile {
             }
         }
     }
-
 }

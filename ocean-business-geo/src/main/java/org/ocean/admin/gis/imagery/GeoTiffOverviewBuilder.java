@@ -29,8 +29,12 @@ public class GeoTiffOverviewBuilder {
     private static final int TIFF_TILE_SIZE = 256;
     private static final long BIG_TIFF_THRESHOLD = 3_500_000_000L;
 
-    public int build(Path baseTiff, RenderedImage base, int minimumSize,
-            ImageryTileOptions.Resampling resampling) throws IOException {
+    public int build(
+            Path baseTiff,
+            RenderedImage base,
+            int minimumSize,
+            ImageryTileOptions.Resampling resampling)
+            throws IOException {
         Path source = baseTiff.toAbsolutePath().normalize();
         Path overview = overviewPath(source);
         Path temporary = overview.resolveSibling(overview.getFileName() + ".tmp");
@@ -38,7 +42,8 @@ public class GeoTiffOverviewBuilder {
 
         ImageWriter writer = null;
         try {
-            List<OverviewSize> levels = overviewSizes(base.getWidth(), base.getHeight(), minimumSize);
+            List<OverviewSize> levels =
+                    overviewSizes(base.getWidth(), base.getHeight(), minimumSize);
             if (levels.isEmpty()) {
                 Files.deleteIfExists(overview);
                 return 0;
@@ -51,26 +56,34 @@ public class GeoTiffOverviewBuilder {
                 }
                 writer.setOutput(output);
                 writer.prepareWriteSequence(null);
-                boolean forceBigTiff = levels.stream().mapToLong(size -> 4L * size.width() * size.height()).sum()
-                        >= BIG_TIFF_THRESHOLD;
+                boolean forceBigTiff =
+                        levels.stream().mapToLong(size -> 4L * size.width() * size.height()).sum()
+                                >= BIG_TIFF_THRESHOLD;
                 RenderedImage previous = base;
-                Object interpolation = resampling == ImageryTileOptions.Resampling.NEAREST
-                        ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
-                        : RenderingHints.VALUE_INTERPOLATION_BILINEAR;
+                Object interpolation =
+                        resampling == ImageryTileOptions.Resampling.NEAREST
+                                ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
+                                : RenderingHints.VALUE_INTERPOLATION_BILINEAR;
                 // 从内存中的上一级逐级缩小，预乘透明度使无效像素不向邻域渗色。
                 for (var size : levels) {
-                    var image = new BufferedImage(size.width(), size.height(), BufferedImage.TYPE_4BYTE_ABGR_PRE);
+                    var image =
+                            new BufferedImage(
+                                    size.width(), size.height(), BufferedImage.TYPE_4BYTE_ABGR_PRE);
                     var graphics = image.createGraphics();
                     try {
                         graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, interpolation);
-                        var transform = AffineTransform.getScaleInstance((double) size.width() / previous.getWidth(),
-                                (double) size.height() / previous.getHeight());
+                        var transform =
+                                AffineTransform.getScaleInstance(
+                                        (double) size.width() / previous.getWidth(),
+                                        (double) size.height() / previous.getHeight());
                         transform.translate(-previous.getMinX(), -previous.getMinY());
                         graphics.drawRenderedImage(previous, transform);
                     } finally {
                         graphics.dispose();
                     }
-                    writer.writeToSequence(new IIOImage(image, null, null), writeParameters(writer, image, forceBigTiff));
+                    writer.writeToSequence(
+                            new IIOImage(image, null, null),
+                            writeParameters(writer, image, forceBigTiff));
                     previous = image;
                 }
                 writer.endWriteSequence();
@@ -101,7 +114,8 @@ public class GeoTiffOverviewBuilder {
             double[][] resolutions = reader.getResolutionLevels();
             int actual = resolutions == null ? 0 : Math.max(0, resolutions.length - 1);
             if (actual < expected) {
-                throw new IOException("GeoTIFF overview 数量不足，期望" + expected + "层，实际" + actual + "层");
+                throw new IOException(
+                        "GeoTIFF overview 数量不足，期望" + expected + "层，实际" + actual + "层");
             }
             return actual;
         } finally {
@@ -154,8 +168,8 @@ public class GeoTiffOverviewBuilder {
         throw new IOException("当前 JVM 没有支持多页写入的 TIFF ImageWriter");
     }
 
-    private ImageWriteParam writeParameters(ImageWriter writer, RenderedImage image,
-            boolean forceBigTiff) {
+    private ImageWriteParam writeParameters(
+            ImageWriter writer, RenderedImage image, boolean forceBigTiff) {
         ImageWriteParam parameters = writer.getDefaultWriteParam();
         if (parameters.canWriteCompressed()) {
             String compression = preferredCompression(parameters.getCompressionTypes());
@@ -168,7 +182,9 @@ public class GeoTiffOverviewBuilder {
             parameters.setTilingMode(ImageWriteParam.MODE_EXPLICIT);
             parameters.setTiling(
                     Math.min(TIFF_TILE_SIZE, image.getWidth()),
-                    Math.min(TIFF_TILE_SIZE, image.getHeight()), 0, 0);
+                    Math.min(TIFF_TILE_SIZE, image.getHeight()),
+                    0,
+                    0);
         }
         if (forceBigTiff) {
             enableBigTiff(parameters);
@@ -201,12 +217,15 @@ public class GeoTiffOverviewBuilder {
 
     private void moveAtomically(Path source, Path target) throws IOException {
         try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE,
+            Files.move(
+                    source,
+                    target,
+                    StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException ex) {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
-    private record OverviewSize(int width, int height) { }
+    private record OverviewSize(int width, int height) {}
 }

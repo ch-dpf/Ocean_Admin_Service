@@ -23,7 +23,10 @@ import java.util.List;
 @Slf4j
 @UtilityClass
 public class TerrainMeshUtils {
-    public static List<TerrainHalfEdge> getHalfEdgesOfTriangles(List<TerrainTriangle> triangles, List<TerrainHalfEdge> resultHalfEdges, List<TerrainHalfEdge> listHalfEdges) {
+    public static List<TerrainHalfEdge> getHalfEdgesOfTriangles(
+            List<TerrainTriangle> triangles,
+            List<TerrainHalfEdge> resultHalfEdges,
+            List<TerrainHalfEdge> listHalfEdges) {
         if (resultHalfEdges == null) {
             resultHalfEdges = new ArrayList<>();
         }
@@ -55,7 +58,8 @@ public class TerrainMeshUtils {
         return resultVertices;
     }
 
-    public static void getSeparatedMeshes(TerrainMesh bigMesh, List<TerrainMesh> resultSeparatedMeshes, boolean originIsLeftUp) {
+    public static void getSeparatedMeshes(
+            TerrainMesh bigMesh, List<TerrainMesh> resultSeparatedMeshes, boolean originIsLeftUp) {
 
         List<TerrainTriangle> triangles = bigMesh.triangles;
         HashMap<Long, List<TerrainTriangle>> map_triangles = new HashMap<>();
@@ -88,7 +92,9 @@ public class TerrainMeshUtils {
 
             List<TerrainHalfEdge> listHalfEdges = new ArrayList<>();
             List<TerrainHalfEdge> halfEdges = new ArrayList<>();
-            halfEdges = TerrainMeshUtils.getHalfEdgesOfTriangles(trianglesList, halfEdges, listHalfEdges);
+            halfEdges =
+                    TerrainMeshUtils.getHalfEdgesOfTriangles(
+                            trianglesList, halfEdges, listHalfEdges);
 
             int halfEdges_count = halfEdges.size();
             for (int i = 0; i < halfEdges_count; i++) {
@@ -98,7 +104,8 @@ public class TerrainMeshUtils {
                     TerrainTriangle twins_triangle = twin.getTriangle();
                     if (twins_triangle != null) {
                         TileIndices twinsTriangleTileIndices = twins_triangle.getOwnerTileIndices();
-                        if (twinsTriangleTileIndices != null && !twinsTriangleTileIndices.isCoincident(tileIndices)) {
+                        if (twinsTriangleTileIndices != null
+                                && !twinsTriangleTileIndices.isCoincident(tileIndices)) {
 
                             halfEdge.setTwin(null);
                             twin.setTwin(null);
@@ -125,10 +132,10 @@ public class TerrainMeshUtils {
             separatedMesh.vertices = TerrainMeshUtils.getVerticesOfTriangles(trianglesList);
             resultSeparatedMeshes.add(separatedMesh);
         }
-
     }
 
-    public static void save4ChildrenMeshes(TerrainMesh mesh, TerrainTilesetGenerator manager, TerrainTilingContext context) {
+    public static void save4ChildrenMeshes(
+            TerrainMesh mesh, TerrainTilesetGenerator manager, TerrainTilingContext context) {
         TerrainTriangle triangle = mesh.triangles.get(0);
         TileIndices tileIndices = triangle.getOwnerTileIndices();
 
@@ -136,11 +143,21 @@ public class TerrainMeshUtils {
         String imageryType = manager.getImaginaryType();
 
         TileIndices childLightUpTileIndices = tileIndices.getChildLeftUpTileIndices(originIsLeftUp);
-        TileIndices childRightUpTileIndices = tileIndices.getChildRightUpTileIndices(originIsLeftUp);
-        TileIndices childLeftDownTileIndices = tileIndices.getChildLeftDownTileIndices(originIsLeftUp);
-        TileIndices childRightDownTileIndices = tileIndices.getChildRightDownTileIndices(originIsLeftUp);
+        TileIndices childRightUpTileIndices =
+                tileIndices.getChildRightUpTileIndices(originIsLeftUp);
+        TileIndices childLeftDownTileIndices =
+                tileIndices.getChildLeftDownTileIndices(originIsLeftUp);
+        TileIndices childRightDownTileIndices =
+                tileIndices.getChildRightDownTileIndices(originIsLeftUp);
 
-        GeographicExtension geoExtension = GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(tileIndices.getL(), tileIndices.getX(), tileIndices.getY(), null, imageryType, originIsLeftUp);
+        GeographicExtension geoExtension =
+                GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
+                        tileIndices.getL(),
+                        tileIndices.getX(),
+                        tileIndices.getY(),
+                        null,
+                        imageryType,
+                        originIsLeftUp);
         double midLonDeg = geoExtension.getMidLongitudeDeg();
         double midLatDeg = geoExtension.getMidLatitudeDeg();
         List<TerrainTriangle> triangles = mesh.triangles;
@@ -188,10 +205,18 @@ public class TerrainMeshUtils {
             triangle = childMesh.triangles.get(0);
             TileIndices childTileIndices = triangle.getOwnerTileIndices();
 
-            GeographicTerrainTileUtils.clampVerticesInToTile(childMesh, childTileIndices, manager.getImaginaryType(), manager.originIsLeftUp());
+            GeographicTerrainTileUtils.clampVerticesInToTile(
+                    childMesh,
+                    childTileIndices,
+                    manager.getImaginaryType(),
+                    manager.originIsLeftUp());
 
             String tileTempDirectory = context.getTileTempPath();
-            String childTileFilePath = GeographicTerrainTileUtils.getTileFilePath(childTileIndices.getX(), childTileIndices.getY(), childTileIndices.getL());
+            String childTileFilePath =
+                    GeographicTerrainTileUtils.getTileFilePath(
+                            childTileIndices.getX(),
+                            childTileIndices.getY(),
+                            childTileIndices.getL());
             String childTileFullPath = tileTempDirectory + File.separator + childTileFilePath;
 
             try {

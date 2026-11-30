@@ -27,14 +27,14 @@ public class AuthController {
 
     private final ApiExceptionLogRecorder apiExceptionLogRecorder;
 
-
     /**
      * 用户登录
      */
     @Operation(summary = "用户登录", description = "用户名密码登录，返回JWT Token")
     @PostMapping("/login")
     public ResponseResult<Map<String, Object>> login(
-            @Parameter(description = "登录请求", required = true) @RequestBody Map<String, Object> loginRequest,
+            @Parameter(description = "登录请求", required = true) @RequestBody
+                    Map<String, Object> loginRequest,
             HttpServletRequest request) {
         return doLogin(loginRequest, request);
     }
@@ -44,7 +44,8 @@ public class AuthController {
      */
     @Operation(summary = "获取用户信息", description = "根据Token获取当前登录用户信息")
     @GetMapping("/info")
-    public ResponseResult<SysUser> getUserInfo(@RequestHeader("Authorization") String authorization) {
+    public ResponseResult<SysUser> getUserInfo(
+            @RequestHeader("Authorization") String authorization) {
         try {
             String token = authorization.replace("Bearer ", "");
             SysUser user = authService.getUserInfoByToken(token);
@@ -79,7 +80,8 @@ public class AuthController {
      */
     @Operation(summary = "管理员权限确认", description = "校验当前登录账号是否具备管理员权限")
     @PostMapping("/confirm-admin-access")
-    public ResponseResult<Boolean> confirmAdminAccess(@RequestHeader("Authorization") String authorization) {
+    public ResponseResult<Boolean> confirmAdminAccess(
+            @RequestHeader("Authorization") String authorization) {
         try {
             String token = authorization.replace("Bearer ", "");
             authService.confirmAdminAccess(token);
@@ -103,53 +105,70 @@ public class AuthController {
         }
     }
 
-    private ResponseResult<Map<String, Object>> doLogin(Map<String, Object> loginRequest,
-                                                HttpServletRequest request) {
+    private ResponseResult<Map<String, Object>> doLogin(
+            Map<String, Object> loginRequest, HttpServletRequest request) {
         try {
             String username = toText(loginRequest.get("username"));
             String password = toText(loginRequest.get("password"));
-            String platform = firstNonBlank(
-                    toText(loginRequest.get("platformCode")),
-                    toText(loginRequest.get("platform"))
-            );
-            String deviceId = firstNonBlank(
-                    toText(loginRequest.get("deviceId")),
-                    toText(loginRequest.get("device_id"))
-            );
+            String platform =
+                    firstNonBlank(
+                            toText(loginRequest.get("platformCode")),
+                            toText(loginRequest.get("platform")));
+            String deviceId =
+                    firstNonBlank(
+                            toText(loginRequest.get("deviceId")),
+                            toText(loginRequest.get("device_id")));
             String browser = toText(loginRequest.get("browser"));
-            String os = firstNonBlank(
-                    toText(loginRequest.get("os")),
-                    toText(loginRequest.get("operatingSystem"))
-            );
-            String userAgent = firstNonBlank(
-                    toText(loginRequest.get("userAgent")),
-                    toText(loginRequest.get("user_agent")),
-                    request == null ? null : request.getHeader("User-Agent")
-            );
+            String os =
+                    firstNonBlank(
+                            toText(loginRequest.get("os")),
+                            toText(loginRequest.get("operatingSystem")));
+            String userAgent =
+                    firstNonBlank(
+                            toText(loginRequest.get("userAgent")),
+                            toText(loginRequest.get("user_agent")),
+                            request == null ? null : request.getHeader("User-Agent"));
             String ipAddress = RequestIpResolver.resolve(request);
             boolean forceLogin = toBoolean(loginRequest.get("forceLogin"));
-            String currentToken = firstNonBlank(
-                    toText(loginRequest.get("currentToken")),
-                    extractBearerToken(request == null ? null : request.getHeader("Authorization"))
-            );
+            String currentToken =
+                    firstNonBlank(
+                            toText(loginRequest.get("currentToken")),
+                            extractBearerToken(
+                                    request == null ? null : request.getHeader("Authorization")));
 
-            Map<String, Object> result = authService.login(username, password, platform, deviceId, browser, os,
-                    userAgent, ipAddress, forceLogin, currentToken);
+            Map<String, Object> result =
+                    authService.login(
+                            username,
+                            password,
+                            platform,
+                            deviceId,
+                            browser,
+                            os,
+                            userAgent,
+                            ipAddress,
+                            forceLogin,
+                            currentToken);
             return ResponseResult.success("登录成功", result);
         } catch (AuthUserSessionService.ConcurrentSessionLimitException e) {
-            Map<String, Object> data = Map.of(
-                    "reason", "MAX_CONCURRENT_SESSIONS_REACHED",
-                    "maxConcurrentSessions", e.getMaxConcurrentSessions(),
-                    "activeSessionCount", e.getActiveSessionCount(),
-                    "forceLoginSupported", true
-            );
+            Map<String, Object> data =
+                    Map.of(
+                            "reason",
+                            "MAX_CONCURRENT_SESSIONS_REACHED",
+                            "maxConcurrentSessions",
+                            e.getMaxConcurrentSessions(),
+                            "activeSessionCount",
+                            e.getActiveSessionCount(),
+                            "forceLoginSupported",
+                            true);
             return new ResponseResult<>(409, e.getMessage(), data);
         } catch (RuntimeException e) {
             return ResponseResult.error(e.getMessage());
         } catch (Exception e) {
-            ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+            ServletRequestAttributes attributes =
+                    (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
             if (attributes != null) {
-                apiExceptionLogRecorder.record(attributes.getRequest(), e, String.valueOf(loginRequest));
+                apiExceptionLogRecorder.record(
+                        attributes.getRequest(), e, String.valueOf(loginRequest));
             }
             return ResponseResult.error("登录失败: " + e.getMessage());
         }
@@ -179,13 +198,17 @@ public class AuthController {
         if (value instanceof Boolean boolValue) {
             return boolValue;
         }
-        return value != null && ("true".equalsIgnoreCase(String.valueOf(value)) || "1".equals(String.valueOf(value)));
+        return value != null
+                && ("true".equalsIgnoreCase(String.valueOf(value))
+                        || "1".equals(String.valueOf(value)));
     }
 
     private String extractBearerToken(String authorization) {
         if (authorization == null || authorization.isBlank()) {
             return null;
         }
-        return authorization.startsWith("Bearer ") ? authorization.substring(7).trim() : authorization.trim();
+        return authorization.startsWith("Bearer ")
+                ? authorization.substring(7).trim()
+                : authorization.trim();
     }
 }

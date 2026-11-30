@@ -19,16 +19,75 @@ public final class TerrainRasterData {
     private final float noDataValue;
     private final float[] elevations;
 
-    public TerrainRasterData(int width, int height, double minLongitude, double minLatitude, double maxLongitude, double maxLatitude, float noDataValue, float[] elevations) {
-        this(width, height, width, height, minLongitude, minLatitude, maxLongitude, maxLatitude, noDataValue, elevations);
+    public TerrainRasterData(
+            int width,
+            int height,
+            double minLongitude,
+            double minLatitude,
+            double maxLongitude,
+            double maxLatitude,
+            float noDataValue,
+            float[] elevations) {
+        this(
+                width,
+                height,
+                width,
+                height,
+                minLongitude,
+                minLatitude,
+                maxLongitude,
+                maxLatitude,
+                noDataValue,
+                elevations);
     }
 
-    public TerrainRasterData(int width, int height, int originalWidth, int originalHeight, double minLongitude, double minLatitude, double maxLongitude, double maxLatitude, float noDataValue, float[] elevations) {
-        this(width, height, originalWidth, originalHeight, minLongitude, minLatitude, maxLongitude, maxLatitude, noDataValue, elevations, true);
+    public TerrainRasterData(
+            int width,
+            int height,
+            int originalWidth,
+            int originalHeight,
+            double minLongitude,
+            double minLatitude,
+            double maxLongitude,
+            double maxLatitude,
+            float noDataValue,
+            float[] elevations) {
+        this(
+                width,
+                height,
+                originalWidth,
+                originalHeight,
+                minLongitude,
+                minLatitude,
+                maxLongitude,
+                maxLatitude,
+                noDataValue,
+                elevations,
+                true);
     }
 
-    private TerrainRasterData(int width, int height, int originalWidth, int originalHeight, double minLongitude, double minLatitude, double maxLongitude, double maxLatitude, float noDataValue, float[] elevations, boolean copyElevations) {
-        validate(width, height, originalWidth, originalHeight, minLongitude, minLatitude, maxLongitude, maxLatitude, elevations);
+    private TerrainRasterData(
+            int width,
+            int height,
+            int originalWidth,
+            int originalHeight,
+            double minLongitude,
+            double minLatitude,
+            double maxLongitude,
+            double maxLatitude,
+            float noDataValue,
+            float[] elevations,
+            boolean copyElevations) {
+        validate(
+                width,
+                height,
+                originalWidth,
+                originalHeight,
+                minLongitude,
+                minLatitude,
+                maxLongitude,
+                maxLatitude,
+                elevations);
         this.width = width;
         this.height = height;
         this.originalWidth = originalWidth == 0 ? width : originalWidth;
@@ -38,17 +97,45 @@ public final class TerrainRasterData {
         this.maxLongitude = maxLongitude;
         this.maxLatitude = maxLatitude;
         this.noDataValue = noDataValue;
-        this.elevations = copyElevations ? Arrays.copyOf(elevations, elevations.length) : elevations;
+        this.elevations =
+                copyElevations ? Arrays.copyOf(elevations, elevations.length) : elevations;
     }
 
-    static TerrainRasterData takeOwnership(int width, int height, int originalWidth, int originalHeight,
-                                           double minLongitude, double minLatitude, double maxLongitude, double maxLatitude,
-                                           float noDataValue, float[] elevations) {
-        return new TerrainRasterData(width, height, originalWidth, originalHeight,
-                minLongitude, minLatitude, maxLongitude, maxLatitude, noDataValue, elevations, false);
+    static TerrainRasterData takeOwnership(
+            int width,
+            int height,
+            int originalWidth,
+            int originalHeight,
+            double minLongitude,
+            double minLatitude,
+            double maxLongitude,
+            double maxLatitude,
+            float noDataValue,
+            float[] elevations) {
+        return new TerrainRasterData(
+                width,
+                height,
+                originalWidth,
+                originalHeight,
+                minLongitude,
+                minLatitude,
+                maxLongitude,
+                maxLatitude,
+                noDataValue,
+                elevations,
+                false);
     }
 
-    private static void validate(int width, int height, int originalWidth, int originalHeight, double minLongitude, double minLatitude, double maxLongitude, double maxLatitude, float[] elevations) {
+    private static void validate(
+            int width,
+            int height,
+            int originalWidth,
+            int originalHeight,
+            double minLongitude,
+            double minLatitude,
+            double maxLongitude,
+            double maxLatitude,
+            float[] elevations) {
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("Raster dimensions must be positive.");
         }
@@ -58,19 +145,28 @@ public final class TerrainRasterData {
 
         long sampleCount = (long) width * (long) height;
         if (sampleCount > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("Raster sample count exceeds Java array limit: " + sampleCount);
+            throw new IllegalArgumentException(
+                    "Raster sample count exceeds Java array limit: " + sampleCount);
         }
 
         Objects.requireNonNull(elevations, "elevations");
         if (elevations.length != (int) sampleCount) {
-            throw new IllegalArgumentException("Elevation sample count does not match dimensions: expected=" + sampleCount + ", actual=" + elevations.length);
+            throw new IllegalArgumentException(
+                    "Elevation sample count does not match dimensions: expected="
+                            + sampleCount
+                            + ", actual="
+                            + elevations.length);
         }
 
-        if (!Double.isFinite(minLongitude) || !Double.isFinite(minLatitude) || !Double.isFinite(maxLongitude) || !Double.isFinite(maxLatitude)) {
+        if (!Double.isFinite(minLongitude)
+                || !Double.isFinite(minLatitude)
+                || !Double.isFinite(maxLongitude)
+                || !Double.isFinite(maxLatitude)) {
             throw new IllegalArgumentException("Raster bounds must be finite.");
         }
         if (minLongitude >= maxLongitude || minLatitude >= maxLatitude) {
-            throw new IllegalArgumentException("Raster bounds must have positive width and height.");
+            throw new IllegalArgumentException(
+                    "Raster bounds must have positive width and height.");
         }
     }
 

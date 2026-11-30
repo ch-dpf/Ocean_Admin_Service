@@ -10,6 +10,17 @@ import java.io.IOException;
 
 /** 格式相关生成阶段；公共栅格预处理由任务上下文提供。 */
 public interface TerrainTileGenerator extends AutoCloseable {
+    /**
+     * 使用预处理结果生成地形瓦片。
+     *
+     * @throws IOException 读取、写入或关闭相关资源失败时抛出
+     * @throws FactoryException 无法创建地形处理所需的引用系时抛出
+     * @throws TransformException 执行空间坐标转换失败时抛出
+     */
     void generate() throws IOException, FactoryException, TransformException;
+
+    /**
+     * 关闭生成器并释放任务资源。
+     */
     @Override void close();
 }

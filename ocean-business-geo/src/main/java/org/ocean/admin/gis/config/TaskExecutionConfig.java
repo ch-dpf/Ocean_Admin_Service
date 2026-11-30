@@ -31,9 +31,12 @@ public class TaskExecutionConfig {
     /** 二进制 GiB，内存预算单位。 */
     private static final long GIB = 1024L * 1024 * 1024;
 
-    private final OperatingSystemMXBean system = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
+    private final OperatingSystemMXBean system =
+            ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
+
     /** 启动时确定上限，接入期间按实际压力调节可用额度。 */
     private final ExecutorSizing sizing;
+
     private final int ioThreads;
     private final int ingestionThreads;
 
@@ -45,10 +48,15 @@ public class TaskExecutionConfig {
         this.ioThreads = boundedThreads(processors / 2, 4);
         this.ingestionThreads = boundedThreads(processors, 8);
 
-        log.info("GEO 信息线程池自动配置：可用处理器数={}，环境总内存={} GB，"
+        log.info(
+                "GEO 信息线程池自动配置：可用处理器数={}，环境总内存={} GB，"
                         + "JVM最大堆内存={} GB，元数据线程数={}，通用任务线程数={}，归档线程数={}",
-                processors, formatGigabytes(totalMemory), formatGigabytes(maxHeap), sizing.metadataThreads(),
-                sizing.taskThreads(), sizing.archiveThreads());
+                processors,
+                formatGigabytes(totalMemory),
+                formatGigabytes(maxHeap),
+                sizing.metadataThreads(),
+                sizing.taskThreads(),
+                sizing.archiveThreads());
         if (totalMemory <= 0) {
             log.warn("未能读取运行环境总内存，归档任务并发数限制为 1");
         }
@@ -77,9 +85,18 @@ public class TaskExecutionConfig {
     }
 
     @Bean
-    public IngestionCapacity ingestionCapacity(GisProcessingProperties properties, ObjectProvider<DataSource> dataSources) {
-        long gdalHeap = DataSize.parse(properties.getGdalWorkerMaxHeap().toUpperCase(Locale.ROOT) + "B").toBytes();
-        return new IngestionCapacity(system, dataSources.getIfUnique(), ioThreads, sizing.metadataThreads(), ingestionThreads, gdalHeap);
+    public IngestionCapacity ingestionCapacity(
+            GisProcessingProperties properties, ObjectProvider<DataSource> dataSources) {
+        long gdalHeap =
+                DataSize.parse(properties.getGdalWorkerMaxHeap().toUpperCase(Locale.ROOT) + "B")
+                        .toBytes();
+        return new IngestionCapacity(
+                system,
+                dataSources.getIfUnique(),
+                ioThreads,
+                sizing.metadataThreads(),
+                ingestionThreads,
+                gdalHeap);
     }
 
     /** GEO 通用后台任务使用的执行器，通过有界队列控制待执行任务数量。 */
@@ -101,7 +118,8 @@ public class TaskExecutionConfig {
     }
 
     /** 创建线程池执行器 */
-    private ThreadPoolTaskExecutor createExecutor(String threadNamePrefix, int threads, int queueCapacity) {
+    private ThreadPoolTaskExecutor createExecutor(
+            String threadNamePrefix, int threads, int queueCapacity) {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(threads);
         executor.setMaxPoolSize(threads);
@@ -118,12 +136,12 @@ public class TaskExecutionConfig {
         long environmentMemory = Math.max(0, totalMemory);
         long jvmHeap = Math.max(0, maxHeap);
 
-        int metadataThreads = boundedThreads(
-                Math.min(availableProcessors / 4, jvmHeap / (2 * GIB)), 4);
-        int taskThreads = boundedThreads(
-                Math.min(availableProcessors / 4, jvmHeap / (4 * GIB)), 4);
-        int archiveThreads = boundedThreads(
-                Math.min(availableProcessors / 8, environmentMemory / (16 * GIB)), 2);
+        int metadataThreads =
+                boundedThreads(Math.min(availableProcessors / 4, jvmHeap / (2 * GIB)), 4);
+        int taskThreads = boundedThreads(Math.min(availableProcessors / 4, jvmHeap / (4 * GIB)), 4);
+        int archiveThreads =
+                boundedThreads(
+                        Math.min(availableProcessors / 8, environmentMemory / (16 * GIB)), 2);
 
         return new ExecutorSizing(metadataThreads, taskThreads, archiveThreads);
     }
@@ -134,8 +152,7 @@ public class TaskExecutionConfig {
     }
 
     /** 线程池规格 */
-    record ExecutorSizing(int metadataThreads, int taskThreads, int archiveThreads) {
-    }
+    record ExecutorSizing(int metadataThreads, int taskThreads, int archiveThreads) {}
 
     /** 每实例的接入额度。降低额度时，已经入场的任务可以正常结束。 */
     public static final class IngestionCapacity {
@@ -153,8 +170,13 @@ public class TaskExecutionConfig {
         private long storageLatency;
         private long storageSampleAt;
 
-        IngestionCapacity(OperatingSystemMXBean system, DataSource dataSource, int ioMaximum,
-                          int metadataMaximum, int totalMaximum, long gdalHeap) {
+        IngestionCapacity(
+                OperatingSystemMXBean system,
+                DataSource dataSource,
+                int ioMaximum,
+                int metadataMaximum,
+                int totalMaximum,
+                long gdalHeap) {
             this.system = system;
             this.dataSource = dataSource;
             this.gdalHeap = gdalHeap;
@@ -190,15 +212,20 @@ public class TaskExecutionConfig {
         }
 
         public synchronized int availableMetadataSlots() {
-            return Math.max(0, Math.min(metadata.limit - metadata.running, total.limit - total.running));
+            return Math.max(
+                    0, Math.min(metadata.limit - metadata.running, total.limit - total.running));
         }
 
         /** 只记录实际存储操作耗时，避免把网络接收和校验耗时当作磁盘延迟。 */
         public synchronized void recordStorageLatency(long nanos) {
-            if (nanos <= 0) return;
+            if (nanos <= 0) {
+                return;
+            }
             long now = System.nanoTime();
-            storageLatency = now - storageSampleAt > STORAGE_SAMPLE_RETENTION || storageSampleAt == 0
-                    ? nanos : storageLatency + (nanos - storageLatency) / 4;
+            storageLatency =
+                    now - storageSampleAt > STORAGE_SAMPLE_RETENTION || storageSampleAt == 0
+                            ? nanos
+                            : storageLatency + (nanos - storageLatency) / 4;
             storageSampleAt = now;
         }
 
@@ -209,24 +236,38 @@ public class TaskExecutionConfig {
             double heapLoad = (double) heapUsed / runtime.maxMemory();
             double cpuLoad = system == null ? -1 : system.getCpuLoad();
             long freeMemory = system == null ? -1 : system.getFreeMemorySize();
-            boolean memoryPressure = heapLoad >= 0.85 || freeMemory >= 0 && freeMemory < MEMORY_RESERVE;
-            boolean parserMemoryPressure = freeMemory >= 0 && freeMemory - MEMORY_RESERVE < gdalHeap;
+            boolean memoryPressure =
+                    heapLoad >= 0.85 || freeMemory >= 0 && freeMemory < MEMORY_RESERVE;
+            boolean parserMemoryPressure =
+                    freeMemory >= 0 && freeMemory - MEMORY_RESERVE < gdalHeap;
             boolean databasePressure = false;
             if (dataSource instanceof HikariDataSource hikari) {
                 var pool = hikari.getHikariPoolMXBean();
-                databasePressure = pool != null && (pool.getThreadsAwaitingConnection() > 0
-                        || pool.getActiveConnections() >= hikari.getMaximumPoolSize() * 0.85);
+                databasePressure =
+                        pool != null
+                                && (pool.getThreadsAwaitingConnection() > 0
+                                        || pool.getActiveConnections()
+                                                >= hikari.getMaximumPoolSize() * 0.85);
             }
 
             synchronized (this) {
-                boolean storagePressure = System.nanoTime() - storageSampleAt <= STORAGE_SAMPLE_RETENTION
-                        && storageLatency >= MAX_STORAGE_LATENCY;
+                boolean storagePressure =
+                        System.nanoTime() - storageSampleAt <= STORAGE_SAMPLE_RETENTION
+                                && storageLatency >= MAX_STORAGE_LATENCY;
                 boolean machinePressure = memoryPressure || cpuLoad >= 0.85;
-                boolean headroom = cpuLoad >= 0 && cpuLoad < 0.65 && heapLoad < 0.70
-                        && freeMemory >= MEMORY_RESERVE;
+                boolean headroom =
+                        cpuLoad >= 0
+                                && cpuLoad < 0.65
+                                && heapLoad < 0.70
+                                && freeMemory >= MEMORY_RESERVE;
                 upload.adjust(machinePressure || storagePressure, headroom);
                 workspace.adjust(machinePressure || storagePressure || databasePressure, headroom);
-                metadata.adjust(machinePressure || parserMemoryPressure || storagePressure || databasePressure, headroom);
+                metadata.adjust(
+                        machinePressure
+                                || parserMemoryPressure
+                                || storagePressure
+                                || databasePressure,
+                        headroom);
                 total.adjust(machinePressure || storagePressure || databasePressure, headroom);
                 notifyAll();
             }
@@ -235,7 +276,9 @@ public class TaskExecutionConfig {
         private synchronized Permit tryAcquire(StageLimit stage) {
             stage.waiting |= stage.running >= stage.limit;
             total.waiting |= total.running >= total.limit;
-            if (stage.running >= stage.limit || total.running >= total.limit) return null;
+            if (stage.running >= stage.limit || total.running >= total.limit) {
+                return null;
+            }
             stage.running++;
             total.running++;
             return () -> release(stage);
@@ -249,6 +292,9 @@ public class TaskExecutionConfig {
 
         @FunctionalInterface
         public interface Permit extends AutoCloseable {
+            /**
+             * 释放执行许可或内存预算。
+             */
             @Override
             void close();
         }

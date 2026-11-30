@@ -23,8 +23,10 @@ public class FileSpatialMetadataWorker {
     private final IngestionCapacity capacity;
     private final Set<Long> dispatched = ConcurrentHashMap.newKeySet();
 
-    public FileSpatialMetadataWorker(GisFileSpatialMetadataMapper mapper,
-            FileSpatialMetadataService service, @Qualifier("metadataExecutor") Executor executor,
+    public FileSpatialMetadataWorker(
+            GisFileSpatialMetadataMapper mapper,
+            FileSpatialMetadataService service,
+            @Qualifier("metadataExecutor") Executor executor,
             IngestionCapacity capacity) {
         this.mapper = mapper;
         this.service = service;
@@ -32,7 +34,9 @@ public class FileSpatialMetadataWorker {
         this.capacity = capacity;
     }
 
-    @Scheduled(fixedDelayString = "${gis.metadata.poll-interval:5000}", initialDelayString = "${gis.metadata.initial-delay:5000}")
+    @Scheduled(
+            fixedDelayString = "${gis.metadata.poll-interval:5000}",
+            initialDelayString = "${gis.metadata.initial-delay:5000}")
     public void scan() {
         service.expireIngestionWaiting();
         fillAvailableSlots();
@@ -40,20 +44,30 @@ public class FileSpatialMetadataWorker {
 
     @TransactionalEventListener(fallbackExecution = true)
     public void onMetadataReady(FileSpatialMetadataService.MetadataReady event) {
-        for (Long fileId : event.fileIds()) if (!submit(fileId)) break;
+        for (Long fileId : event.fileIds()) {
+            if (!submit(fileId)) {
+                break;
+            }
+        }
     }
 
     private void fillAvailableSlots() {
         int available = capacity.availableMetadataSlots();
-        if (available == 0) return;
+        if (available == 0) {
+            return;
+        }
         // 已交给本机线程但尚未完成数据库领取的待办可能仍出现在查询结果里。
         for (Long fileId : mapper.selectCandidates(available + dispatched.size())) {
-            if (!submit(fileId)) break;
+            if (!submit(fileId)) {
+                break;
+            }
         }
     }
 
     private boolean submit(Long fileId) {
-        if (!dispatched.add(fileId)) return true;
+        if (!dispatched.add(fileId)) {
+            return true;
+        }
         var permit = capacity.tryAcquireMetadata();
         if (permit == null) {
             dispatched.remove(fileId);

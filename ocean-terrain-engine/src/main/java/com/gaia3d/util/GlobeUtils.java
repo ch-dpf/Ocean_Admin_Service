@@ -25,16 +25,18 @@ import java.util.List;
 @Slf4j
 @UtilityClass
 public class GlobeUtils {
-    public static final double DEGREE_TO_RADIAN_FACTOR = 0.017453292519943296d;
-    public static final double EQUATORIAL_RADIUS = 6378137.0d;
-    public static final double EQUATORIAL_RADIUS_SQUARED = 40680631590769.0d;
-    public static final double POLAR_RADIUS = 6356752.3142d;
-    public static final double POLAR_RADIUS_SQUARED = 40408299984087.05552164d;
-    public static final double FIRST_ECCENTRICITY_SQUARED = 6.69437999014E-3d;
+    public static final double DEGREE_TO_RADIAN_FACTOR = 0.017453292519943296D;
+    public static final double EQUATORIAL_RADIUS = 6378137.0D;
+    public static final double EQUATORIAL_RADIUS_SQUARED = 40680631590769.0D;
+    public static final double POLAR_RADIUS = 6356752.3142D;
+    public static final double POLAR_RADIUS_SQUARED = 40408299984087.05552164D;
+    public static final double FIRST_ECCENTRICITY_SQUARED = 6.69437999014E-3D;
     private static final CRSFactory factory = new CRSFactory();
-    public static final CoordinateReferenceSystem wgs84 = factory.createFromParameters("WGS84", "+proj=longlat +datum=WGS84 +no_defs");
+    public static final CoordinateReferenceSystem wgs84 =
+            factory.createFromParameters("WGS84", "+proj=longlat +datum=WGS84 +no_defs");
 
-    public static double[] geographicToCartesian(double longitude, double latitude, double altitude, CelestialBody body) {
+    public static double[] geographicToCartesian(
+            double longitude, double latitude, double altitude, CelestialBody body) {
         double[] result = new double[3];
         double lonRad = longitude * DEGREE_TO_RADIAN_FACTOR;
         double latRad = latitude * DEGREE_TO_RADIAN_FACTOR;
@@ -62,41 +64,49 @@ public class GlobeUtils {
         return body.getEquatorialRadius() / Math.sqrt(1.0 - e2 * sinLat * sinLat);
     }
 
-    public static double distanceBetweenLatitudesRad(double minLatRad, double maxLatRad, CelestialBody body) {
+    public static double distanceBetweenLatitudesRad(
+            double minLatRad, double maxLatRad, CelestialBody body) {
         double radiusMin = radiusAtLatitudeRad(minLatRad, body);
         double radiusMax = radiusAtLatitudeRad(maxLatRad, body);
         double avgRadius = (radiusMin + radiusMax) / 2.0;
         return avgRadius * (maxLatRad - minLatRad);
     }
 
-    public static double[] distanceBetweenDegrees(double[] minDegrees, double[] maxDegrees, CelestialBody body) {
+    public static double[] distanceBetweenDegrees(
+            double[] minDegrees, double[] maxDegrees, CelestialBody body) {
         double minLatRad = minDegrees[1] * DEGREE_TO_RADIAN_FACTOR;
         double maxLatRad = maxDegrees[1] * DEGREE_TO_RADIAN_FACTOR;
         double minLonRad = minDegrees[0] * DEGREE_TO_RADIAN_FACTOR;
         double maxLonRad = maxDegrees[0] * DEGREE_TO_RADIAN_FACTOR;
 
         double latDistance = distanceBetweenLatitudesRad(minLatRad, maxLatRad, body);
-        double lonDistance = distanceBetweenLongitudesRad((minLatRad + maxLatRad) / 2.0, minLonRad, maxLonRad, body);
+        double lonDistance =
+                distanceBetweenLongitudesRad(
+                        (minLatRad + maxLatRad) / 2.0, minLonRad, maxLonRad, body);
 
-        return new double[]{lonDistance, latDistance};
+        return new double[] {lonDistance, latDistance};
     }
 
-    public static double distanceBetweenLongitudesRad(double latRad, double minLonRad, double maxLonRad, CelestialBody body) {
+    public static double distanceBetweenLongitudesRad(
+            double latRad, double minLonRad, double maxLonRad, CelestialBody body) {
         double radius = radiusAtLatitudeRad(latRad, body);
         return radius * Math.cos(latRad) * (maxLonRad - minLonRad);
     }
 
-    public static double angRadLatitudeForDistance(double latRad, double distance, CelestialBody body) {
+    public static double angRadLatitudeForDistance(
+            double latRad, double distance, CelestialBody body) {
         double radius = radiusAtLatitudeRad(latRad, body);
         return distance / radius;
     }
 
-    public static double angRadLongitudeForDistance(double latRad, double distance, CelestialBody body) {
+    public static double angRadLongitudeForDistance(
+            double latRad, double distance, CelestialBody body) {
         double radius = radiusAtLatitudeRad(latRad, body);
         return distance / (radius * Math.cos(latRad));
     }
 
-    public static Vector3d normalAtCartesianPoint(double x, double y, double z, CelestialBody body) {
+    public static Vector3d normalAtCartesianPoint(
+            double x, double y, double z, CelestialBody body) {
         double eqRadSq = body.getEquatorialRadiusSquared();
         double polRadSq = body.getPolarRadiusSquared();
         Vector3d zAxis = new Vector3d(x / eqRadSq, y / eqRadSq, z / polRadSq);
@@ -108,7 +118,8 @@ public class GlobeUtils {
         return normalAtCartesianPoint(cartesian.x, cartesian.y, cartesian.z, body);
     }
 
-    public static Matrix4d transformMatrixAtCartesianPoint(double x, double y, double z, CelestialBody body) {
+    public static Matrix4d transformMatrixAtCartesianPoint(
+            double x, double y, double z, CelestialBody body) {
         Vector3d zAxis = normalAtCartesianPoint(x, y, z, body);
         Vector3d xAxis = new Vector3d(-y, +x, 0.0);
         xAxis.normalize();
@@ -119,22 +130,22 @@ public class GlobeUtils {
         transform[0] = xAxis.x();
         transform[1] = xAxis.y();
         transform[2] = xAxis.z();
-        transform[3] = 0.0f;
+        transform[3] = 0.0F;
 
         transform[4] = yAxis.x();
         transform[5] = yAxis.y();
         transform[6] = yAxis.z();
-        transform[7] = 0.0f;
+        transform[7] = 0.0F;
 
         transform[8] = zAxis.x();
         transform[9] = zAxis.y();
         transform[10] = zAxis.z();
-        transform[11] = 0.0f;
+        transform[11] = 0.0F;
 
         transform[12] = x;
         transform[13] = y;
         transform[14] = z;
-        transform[15] = 1.0f;
+        transform[15] = 1.0F;
 
         Matrix4d transformMatrix = new Matrix4d();
         transformMatrix.set(transform);
@@ -221,7 +232,8 @@ public class GlobeUtils {
         return body.getEquatorialRadius() / Math.sqrt(1.0 - e2 * sinLat * sinLat);
     }
 
-    public static double[] geographicToCartesianWgs84(double longitude, double latitude, double altitude) {
+    public static double[] geographicToCartesianWgs84(
+            double longitude, double latitude, double altitude) {
         return geographicToCartesian(longitude, latitude, altitude, CelestialBody.EARTH);
     }
 
@@ -241,7 +253,8 @@ public class GlobeUtils {
         return distanceBetweenDegrees(minDegrees, maxDegrees, CelestialBody.EARTH);
     }
 
-    public static double distanceBetweenLongitudesRad(double latRad, double minLonRad, double maxLonRad) {
+    public static double distanceBetweenLongitudesRad(
+            double latRad, double minLonRad, double maxLonRad) {
         return distanceBetweenLongitudesRad(latRad, minLonRad, maxLonRad, CelestialBody.EARTH);
     }
 
@@ -281,11 +294,15 @@ public class GlobeUtils {
         return getRadiusAtLatitude(latitude, CelestialBody.EARTH);
     }
 
-    public static ProjCoordinate transform(CoordinateReferenceSystem source, ProjCoordinate coordinate) {
+    public static ProjCoordinate transform(
+            CoordinateReferenceSystem source, ProjCoordinate coordinate) {
         return transform(source, wgs84, coordinate);
     }
 
-    public static ProjCoordinate transform(CoordinateReferenceSystem source, CoordinateReferenceSystem target, ProjCoordinate coordinate) {
+    public static ProjCoordinate transform(
+            CoordinateReferenceSystem source,
+            CoordinateReferenceSystem target,
+            ProjCoordinate coordinate) {
         BasicCoordinateTransform transformer = new BasicCoordinateTransform(source, target);
         return transformer.transform(coordinate, new ProjCoordinate());
     }
@@ -296,15 +313,21 @@ public class GlobeUtils {
         return new Vector3d(dstCoord.x, dstCoord.y, dstCoord.z);
     }
 
-    public static Vector3d transform(CoordinateReferenceSystem source, CoordinateReferenceSystem target, Vector3d coordinate) {
+    public static Vector3d transform(
+            CoordinateReferenceSystem source,
+            CoordinateReferenceSystem target,
+            Vector3d coordinate) {
         ProjCoordinate srcCoord = new ProjCoordinate(coordinate.x, coordinate.y, coordinate.z);
         ProjCoordinate dstCoord = transform(source, target, srcCoord);
         return new Vector3d(dstCoord.x, dstCoord.y, dstCoord.z);
     }
 
-    public static Coordinate transformOnGeotools(org.geotools.api.referencing.crs.CoordinateReferenceSystem source, Coordinate coordinate) {
+    public static Coordinate transformOnGeotools(
+            org.geotools.api.referencing.crs.CoordinateReferenceSystem source,
+            Coordinate coordinate) {
         try {
-            org.geotools.api.referencing.crs.CoordinateReferenceSystem wgs84 = CRS.decode("EPSG:4326");
+            org.geotools.api.referencing.crs.CoordinateReferenceSystem wgs84 =
+                    CRS.decode("EPSG:4326");
 
             MathTransform transform = CRS.findMathTransform(source, wgs84, false);
             return JTS.transform(coordinate, coordinate, transform);
@@ -314,7 +337,8 @@ public class GlobeUtils {
         }
     }
 
-    public static org.geotools.api.referencing.crs.CoordinateReferenceSystem convertWkt(String wkt) {
+    public static org.geotools.api.referencing.crs.CoordinateReferenceSystem convertWkt(
+            String wkt) {
         try {
             return CRS.parseWKT(wkt);
         } catch (FactoryException e) {
@@ -341,7 +365,8 @@ public class GlobeUtils {
         }
     }
 
-    public static CoordinateReferenceSystem convertProj4jCrsFromGeotoolsCrs(org.geotools.api.referencing.crs.CoordinateReferenceSystem crs) {
+    public static CoordinateReferenceSystem convertProj4jCrsFromGeotoolsCrs(
+            org.geotools.api.referencing.crs.CoordinateReferenceSystem crs) {
         String epsg = null;
         List<ReferenceIdentifier> identifiers = crs.getIdentifiers().stream().toList();
         if (!identifiers.isEmpty()) {

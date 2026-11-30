@@ -6,7 +6,11 @@ package com.gaia3d.terrain.tile.raster;
 
 public final class TerrainRasterResizer {
     private final com.gaia3d.terrain.tile.generation.TerrainTilingContext context;
-    public TerrainRasterResizer(com.gaia3d.terrain.tile.generation.TerrainTilingContext context) { this.context = context; }
+
+    public TerrainRasterResizer(com.gaia3d.terrain.tile.generation.TerrainTilingContext context) {
+        this.context = context;
+    }
+
     public TerrainRasterData resize(TerrainRasterData source, int targetWidth, int targetHeight) {
         if (targetWidth <= 0 || targetHeight <= 0) {
             throw new IllegalArgumentException("Target dimensions must be positive.");
@@ -20,15 +24,23 @@ public final class TerrainRasterResizer {
             context.checkCancelled();
             double sourceY = ((targetY + 0.5) * source.height() / targetHeight) - 0.5;
             for (int targetX = 0; targetX < targetWidth; targetX++) {
-            context.checkCancelled();
+                context.checkCancelled();
                 double sourceX = ((targetX + 0.5) * source.width() / targetWidth) - 0.5;
                 result[targetY * targetWidth + targetX] = sample(source, sourceX, sourceY);
             }
         }
 
-        return new TerrainRasterData(targetWidth, targetHeight, source.originalWidth(), source.originalHeight(),
-                source.minLongitude(), source.minLatitude(), source.maxLongitude(), source.maxLatitude(),
-                source.noDataValue(), result);
+        return new TerrainRasterData(
+                targetWidth,
+                targetHeight,
+                source.originalWidth(),
+                source.originalHeight(),
+                source.minLongitude(),
+                source.minLatitude(),
+                source.maxLongitude(),
+                source.maxLatitude(),
+                source.noDataValue(),
+                result);
     }
 
     private float sample(TerrainRasterData source, double x, double y) {
@@ -41,7 +53,8 @@ public final class TerrainRasterResizer {
         }
         // PNG 高程图的最近邻选择也应用于预处理，避免先经过双线性平滑。
         if ("HEIGHTMAP_PNG16".equals(context.getRequest().options().outputFormat())
-                && context.getInterpolationType() == com.gaia3d.terrain.types.InterpolationType.NEAREST) {
+                && context.getInterpolationType()
+                        == com.gaia3d.terrain.types.InterpolationType.NEAREST) {
             return source.getElevation(nearestX, nearestY);
         }
 
@@ -53,8 +66,8 @@ public final class TerrainRasterResizer {
         double fy = Math.max(0.0, Math.min(1.0, y - Math.floor(y)));
 
         float[] values = {
-                source.getElevation(x0, y0), source.getElevation(x1, y0),
-                source.getElevation(x0, y1), source.getElevation(x1, y1)
+            source.getElevation(x0, y0), source.getElevation(x1, y0),
+            source.getElevation(x0, y1), source.getElevation(x1, y1)
         };
         double[] weights = {(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy};
         double weightedValue = 0.0;

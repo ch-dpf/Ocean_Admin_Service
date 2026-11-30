@@ -56,22 +56,31 @@ public class FileUploadUtil {
     private static final long MAX_FILE_SIZE = 500L * 1024 * 1024;
     private static final String UPLOAD_LOCK_PREFIX = "ocean-admin:gis:upload-lock:";
     private static final Duration LEASE_TTL = Duration.ofMinutes(1);
-    private static final DefaultRedisScript<Long> UNLOCK = new DefaultRedisScript<>("""
-            if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
-            return 0
-            """, Long.class);
-    private static final DefaultRedisScript<Long> RENEW = new DefaultRedisScript<>("""
-            if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
-            return 0
-            """, Long.class);
+    private static final DefaultRedisScript<Long> UNLOCK =
+            new DefaultRedisScript<>(
+                    """
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0
+""",
+                    Long.class);
+    private static final DefaultRedisScript<Long> RENEW =
+            new DefaultRedisScript<>(
+                    """
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
+return 0
+""",
+                    Long.class);
     private final GisStorageService pathResolver;
     private final int streamBufferSize;
     private final StringRedisTemplate redis;
     private final IngestionCapacity capacity;
     private final ConcurrentHashMap<String, String> uploadLeases = new ConcurrentHashMap<>();
 
-    public FileUploadUtil(GisStorageService pathResolver, FileUploadConfig uploadConfig,
-            @Qualifier("progressRedisTemplate") StringRedisTemplate redis, IngestionCapacity capacity) {
+    public FileUploadUtil(
+            GisStorageService pathResolver,
+            FileUploadConfig uploadConfig,
+            @Qualifier("progressRedisTemplate") StringRedisTemplate redis,
+            IngestionCapacity capacity) {
         this.pathResolver = pathResolver;
         this.redis = redis;
         this.capacity = capacity;
@@ -128,16 +137,23 @@ public class FileUploadUtil {
 
     @Scheduled(fixedDelay = 10000)
     public void renewUploadLeases() {
-        uploadLeases.forEach((key, token) -> {
-            try {
-                if (!Long.valueOf(1).equals(redis.execute(RENEW, List.of(key), token, Long.toString(LEASE_TTL.toMillis())))) {
-                    uploadLeases.remove(key, token);
-                }
-            } catch (RuntimeException ex) {
-                uploadLeases.remove(key, token);
-                log.warn("上传租约续期失败: key={}", key, ex);
-            }
-        });
+        uploadLeases.forEach(
+                (key, token) -> {
+                    try {
+                        if (!Long.valueOf(1)
+                                .equals(
+                                        redis.execute(
+                                                RENEW,
+                                                List.of(key),
+                                                token,
+                                                Long.toString(LEASE_TTL.toMillis())))) {
+                            uploadLeases.remove(key, token);
+                        }
+                    } catch (RuntimeException ex) {
+                        uploadLeases.remove(key, token);
+                        log.warn("上传租约续期失败: key={}", key, ex);
+                    }
+                });
     }
 
     public String readUploadBatch(String id) {
@@ -154,7 +170,8 @@ public class FileUploadUtil {
     }
 
     public void confirmUploadOffset(String id, int fileIndex, long offset) {
-        writeUploadState(uploadBatchDirectory(id).resolve(fileIndex + ".offset"), Long.toString(offset));
+        writeUploadState(
+                uploadBatchDirectory(id).resolve(fileIndex + ".offset"), Long.toString(offset));
     }
 
     private String readUploadState(Path path) {
@@ -171,9 +188,18 @@ public class FileUploadUtil {
         Path temporary = path.resolveSibling(path.getFileName() + "." + UUID.randomUUID() + ".tmp");
         try {
             Files.createDirectories(path.getParent());
-            Files.writeString(temporary, state, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SYNC);
+            Files.writeString(
+                    temporary,
+                    state,
+                    StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE,
+                    StandardOpenOption.SYNC);
             try {
-                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(
+                        temporary,
+                        path,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException ex) {
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
             }
@@ -192,10 +218,7 @@ public class FileUploadUtil {
     }
 
     public GisStoredFile store(
-            Long dataSetId,
-            String taskNo,
-            MultipartFile file,
-            LongConsumer progressListener) {
+            Long dataSetId, String taskNo, MultipartFile file, LongConsumer progressListener) {
         validateMultipartFile(file);
         String originalName = safeOriginalName(file.getOriginalFilename());
         String extension = extensionOf(originalName);
@@ -206,8 +229,7 @@ public class FileUploadUtil {
 
         try {
             Files.createDirectories(target.getParent());
-            String sha256 = copyWithDigest(
-                    taskNo, originalName, file, partial, progressListener);
+            String sha256 = copyWithDigest(taskNo, originalName, file, partial, progressListener);
             try {
                 Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException ex) {
@@ -246,7 +268,9 @@ public class FileUploadUtil {
         if (input == null) {
             throw new IllegalArgumentException("上传数据流不能为空");
         }
-        if (expectedOffset < 0 || fileSize < 1 || chunkSize < 1
+        if (expectedOffset < 0
+                || fileSize < 1
+                || chunkSize < 1
                 || expectedOffset + chunkSize > fileSize) {
             throw new IllegalArgumentException("上传分块范围不合法");
         }
@@ -258,8 +282,7 @@ public class FileUploadUtil {
                 throw new IllegalStateException("服务端暂存文件大小超过声明文件大小");
             }
             if (expectedOffset > confirmedOffset) {
-                throw new IllegalStateException(
-                        "上传偏移不连续，服务端下一偏移为" + confirmedOffset);
+                throw new IllegalStateException("上传偏移不连续，服务端下一偏移为" + confirmedOffset);
             }
 
             boolean duplicate = expectedOffset + chunkSize <= confirmedOffset;
@@ -267,16 +290,23 @@ public class FileUploadUtil {
             byte[] incoming = new byte[streamBufferSize];
             byte[] existing = new byte[streamBufferSize];
             long requestRead = 0L;
-            try (FileChannel channel = FileChannel.open(
-                    partial,
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.READ,
-                    StandardOpenOption.WRITE);
-                 var fileLock = channel.tryLock()) {
-                if (fileLock == null) throw new IllegalStateException("文件仍由另一接入请求写入");
+            try (FileChannel channel =
+                            FileChannel.open(
+                                    partial,
+                                    StandardOpenOption.CREATE,
+                                    StandardOpenOption.READ,
+                                    StandardOpenOption.WRITE);
+                    var fileLock = channel.tryLock()) {
+                if (fileLock == null) {
+                    throw new IllegalStateException("文件仍由另一接入请求写入");
+                }
                 long originalSize = channel.size();
-                if (originalSize < confirmedOffset) throw new IllegalStateException("已确认的上传暂存内容缺失");
-                if (originalSize > confirmedOffset) channel.truncate(confirmedOffset);
+                if (originalSize < confirmedOffset) {
+                    throw new IllegalStateException("已确认的上传暂存内容缺失");
+                }
+                if (originalSize > confirmedOffset) {
+                    channel.truncate(confirmedOffset);
+                }
                 try {
                     while (requestRead < chunkSize) {
                         int wanted = (int) Math.min(incoming.length, chunkSize - requestRead);
@@ -291,7 +321,11 @@ public class FileUploadUtil {
 
                         uploadLease.check();
                         long absolutePosition = expectedOffset + requestRead;
-                        int overlap = (int) Math.min(read, Math.max(0L, confirmedOffset - absolutePosition));
+                        int overlap =
+                                (int)
+                                        Math.min(
+                                                read,
+                                                Math.max(0L, confirmedOffset - absolutePosition));
                         if (overlap > 0) {
                             readFully(channel, existing, overlap, absolutePosition);
                             for (int index = 0; index < overlap; index++) {
@@ -309,8 +343,11 @@ public class FileUploadUtil {
                                     absolutePosition + overlap);
                         }
                         requestRead += read;
-                        reportUploadProgress(progressListener, "UPLOADING",
-                                Math.max(confirmedOffset, expectedOffset + requestRead), fileSize);
+                        reportUploadProgress(
+                                progressListener,
+                                "UPLOADING",
+                                Math.max(confirmedOffset, expectedOffset + requestRead),
+                                fileSize);
                     }
                     if (input.read() != -1) {
                         throw new IllegalArgumentException("上传分块内容长于声明大小: " + chunkSize);
@@ -326,7 +363,8 @@ public class FileUploadUtil {
                 } catch (IOException | RuntimeException ex) {
                     channel.truncate(confirmedOffset);
                     channel.force(false);
-                    reportUploadProgress(progressListener, "UPLOAD_ROLLBACK", channel.size(), fileSize);
+                    reportUploadProgress(
+                            progressListener, "UPLOAD_ROLLBACK", channel.size(), fileSize);
                     throw ex;
                 }
             }
@@ -355,7 +393,8 @@ public class FileUploadUtil {
         Path target = resolveKey(storageKey);
         try {
             if (Files.isRegularFile(target) && Files.size(target) == fileSize) {
-                return storedFile(storageName, storageKey, fileSize, sha256(target, progressListener));
+                return storedFile(
+                        storageName, storageKey, fileSize, sha256(target, progressListener));
             }
             if (!Files.isRegularFile(source) || Files.size(source) != fileSize) {
                 throw new IllegalStateException("上传暂存文件尚未完整落盘");
@@ -390,16 +429,24 @@ public class FileUploadUtil {
     }
 
     /** 已登记或已转正的请求重试仍须核验分片内容。 */
-    public void verifyCompletedChunk(Long dataSetId, String id, int fileIndex, String name,
-            long offset, long chunkSize, InputStream input) {
+    public void verifyCompletedChunk(
+            Long dataSetId,
+            String id,
+            int fileIndex,
+            String name,
+            long offset,
+            long chunkSize,
+            InputStream input) {
         Path target = resolveKey(uploadStorageKey(dataSetId, id, fileIndex, name));
         byte[] incoming = new byte[streamBufferSize];
         byte[] existing = new byte[streamBufferSize];
         try (FileChannel channel = FileChannel.open(target, StandardOpenOption.READ)) {
-            for (long consumed = 0; consumed < chunkSize;) {
+            for (long consumed = 0; consumed < chunkSize; ) {
                 int wanted = (int) Math.min(incoming.length, chunkSize - consumed);
                 int read = input.readNBytes(incoming, 0, wanted);
-                if (read != wanted) throw new IllegalArgumentException("上传分片短于声明大小");
+                if (read != wanted) {
+                    throw new IllegalArgumentException("上传分片短于声明大小");
+                }
                 readFully(channel, existing, read, offset + consumed);
                 for (int i = 0; i < read; i++) {
                     if (incoming[i] != existing[i]) {
@@ -408,21 +455,40 @@ public class FileUploadUtil {
                 }
                 consumed += read;
             }
-            if (input.read() != -1) throw new IllegalArgumentException("上传分片长于声明大小");
+            if (input.read() != -1) {
+                throw new IllegalArgumentException("上传分片长于声明大小");
+            }
         } catch (IOException ex) {
             throw new IllegalStateException("读取已落盘上传文件失败", ex);
         }
     }
 
     /** 恢复落盘确认后，转正或登记前的中断。 */
-    public GisStoredFile recoverCompletedUpload(Long dataSetId, String id, int fileIndex, String name, long fileSize,
-                                               Consumer<ProgressStage> progressListener) {
-        GisStoredFile stored = findCompletedFile(dataSetId, id, fileIndex, name, fileSize, progressListener);
-        if (stored != null) return stored;
+    public GisStoredFile recoverCompletedUpload(
+            Long dataSetId,
+            String id,
+            int fileIndex,
+            String name,
+            long fileSize,
+            Consumer<ProgressStage> progressListener) {
+        GisStoredFile stored =
+                findCompletedFile(dataSetId, id, fileIndex, name, fileSize, progressListener);
+        if (stored != null) {
+            return stored;
+        }
         Path partial = uploadPartialPath(id, fileIndex);
         try {
-            if (!Files.isRegularFile(partial) || Files.size(partial) != fileSize) return null;
-            return completeStagedFile(dataSetId, id, fileIndex, name, fileSize, sha256(partial, progressListener), progressListener);
+            if (!Files.isRegularFile(partial) || Files.size(partial) != fileSize) {
+                return null;
+            }
+            return completeStagedFile(
+                    dataSetId,
+                    id,
+                    fileIndex,
+                    name,
+                    fileSize,
+                    sha256(partial, progressListener),
+                    progressListener);
         } catch (IOException | NoSuchAlgorithmException ex) {
             throw new IllegalStateException("恢复已完成上传文件失败: " + name, ex);
         }
@@ -444,24 +510,26 @@ public class FileUploadUtil {
             return;
         }
         try {
-            Files.walkFileTree(directory, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
-                        throws IOException {
-                    Files.delete(file);
-                    return FileVisitResult.CONTINUE;
-                }
+            Files.walkFileTree(
+                    directory,
+                    new SimpleFileVisitor<>() {
+                        @Override
+                        public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
+                                throws IOException {
+                            Files.delete(file);
+                            return FileVisitResult.CONTINUE;
+                        }
 
-                @Override
-                public FileVisitResult postVisitDirectory(Path current, IOException error)
-                        throws IOException {
-                    if (error != null) {
-                        throw error;
-                    }
-                    Files.delete(current);
-                    return FileVisitResult.CONTINUE;
-                }
-            });
+                        @Override
+                        public FileVisitResult postVisitDirectory(Path current, IOException error)
+                                throws IOException {
+                            if (error != null) {
+                                throw error;
+                            }
+                            Files.delete(current);
+                            return FileVisitResult.CONTINUE;
+                        }
+                    });
         } catch (IOException ex) {
             throw new IllegalStateException("清理上传批次暂存目录失败: " + taskNo, ex);
         }
@@ -502,8 +570,12 @@ public class FileUploadUtil {
         List<StagedDeletion> staged = new ArrayList<>();
         try {
             int index = 0;
-            for (String storageKey : storageKeys.stream().filter(java.util.Objects::nonNull)
-                    .filter(key -> !key.isBlank()).distinct().toList()) {
+            for (String storageKey :
+                    storageKeys.stream()
+                            .filter(java.util.Objects::nonNull)
+                            .filter(key -> !key.isBlank())
+                            .distinct()
+                            .toList()) {
                 Path source = resolveKey(storageKey);
                 if (!Files.exists(source)) {
                     continue;
@@ -524,17 +596,18 @@ public class FileUploadUtil {
                     : new IllegalStateException("文件移入待删除区失败", ex);
         }
 
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_COMMITTED) {
-                    deleteDirectoryQuietly(deletionDirectory);
-                } else {
-                    restoreStagedDeletions(staged);
-                    deleteDirectoryQuietly(deletionDirectory);
-                }
-            }
-        });
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status == STATUS_COMMITTED) {
+                            deleteDirectoryQuietly(deletionDirectory);
+                        } else {
+                            restoreStagedDeletions(staged);
+                            deleteDirectoryQuietly(deletionDirectory);
+                        }
+                    }
+                });
     }
 
     /** 删除数据集目录，但仅在目录为空时执行。 */
@@ -603,8 +676,7 @@ public class FileUploadUtil {
     }
 
     private String dataSetStorageKey(Long dataSetId, String storageName) {
-        return dataSetDirectoryKey(dataSetId) + "/"
-                + pathResolver.safeSegment(storageName);
+        return dataSetDirectoryKey(dataSetId) + "/" + pathResolver.safeSegment(storageName);
     }
 
     private String dataSetDirectoryKey(Long dataSetId) {
@@ -614,30 +686,45 @@ public class FileUploadUtil {
         return "datasets/" + pathResolver.safeSegment(String.valueOf(dataSetId)) + "/originals";
     }
 
-    public String uploadStorageKey(Long dataSetId, String progressId, int index, String originalName) {
+    public String uploadStorageKey(
+            Long dataSetId, String progressId, int index, String originalName) {
         return dataSetStorageKey(dataSetId, uploadStorageName(progressId, index, originalName));
     }
 
     public List<String> expiredUploadBatches(Duration idle) {
         Path root = resolveKey("runtime/uploads");
-        if (!Files.isDirectory(root)) return List.of();
+        if (!Files.isDirectory(root)) {
+            return List.of();
+        }
         try (var directories = Files.list(root)) {
-            return directories.filter(Files::isDirectory)
+            return directories
+                    .filter(Files::isDirectory)
                     .map(path -> path.getFileName().toString())
-                    .filter(id -> id.startsWith("upload_") && isUploadExpired(id, idle)).toList();
-        } catch (IOException ex) { throw new IllegalStateException("清理上传暂存文件失败", ex); }
+                    .filter(id -> id.startsWith("upload_") && isUploadExpired(id, idle))
+                    .toList();
+        } catch (IOException ex) {
+            throw new IllegalStateException("清理上传暂存文件失败", ex);
+        }
     }
 
     public boolean isUploadExpired(String id, Duration idle) {
         Path directory = uploadBatchDirectory(id);
-        if (!Files.isDirectory(directory)) return false;
+        if (!Files.isDirectory(directory)) {
+            return false;
+        }
         long threshold = System.currentTimeMillis() - idle.toMillis();
         try (var entries = Files.list(directory)) {
-            if (Files.getLastModifiedTime(directory).toMillis() >= threshold) return false;
-            return entries.allMatch(path -> {
-                try { return Files.getLastModifiedTime(path).toMillis() < threshold; }
-                catch (IOException ex) { return false; }
-            });
+            if (Files.getLastModifiedTime(directory).toMillis() >= threshold) {
+                return false;
+            }
+            return entries.allMatch(
+                    path -> {
+                        try {
+                            return Files.getLastModifiedTime(path).toMillis() < threshold;
+                        } catch (IOException ex) {
+                            return false;
+                        }
+                    });
         } catch (NoSuchFileException ex) {
             return false;
         } catch (IOException ex) {
@@ -654,9 +741,10 @@ public class FileUploadUtil {
     }
 
     private String uploadStorageName(String taskNo, int fileIndex, String originalName) {
-        String stableId = UUID.nameUUIDFromBytes(
-                        (taskNo + ":" + fileIndex).getBytes(StandardCharsets.UTF_8))
-                .toString().replace("-", "");
+        String stableId =
+                UUID.nameUUIDFromBytes((taskNo + ":" + fileIndex).getBytes(StandardCharsets.UTF_8))
+                        .toString()
+                        .replace("-", "");
         return stableId + "." + extensionOf(originalName);
     }
 
@@ -700,13 +788,14 @@ public class FileUploadUtil {
         }
     }
 
-    private String sha256(Path path, Consumer<ProgressStage> progressListener) throws IOException, NoSuchAlgorithmException {
+    private String sha256(Path path, Consumer<ProgressStage> progressListener)
+            throws IOException, NoSuchAlgorithmException {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         long total = Files.size(path);
         long completed = 0;
         reportUploadProgress(progressListener, "VERIFYING", 0, total);
         try (InputStream input = Files.newInputStream(path);
-             DigestInputStream digestInput = new DigestInputStream(input, digest)) {
+                DigestInputStream digestInput = new DigestInputStream(input, digest)) {
             byte[] buffer = new byte[streamBufferSize];
             int read;
             while ((read = digestInput.read(buffer)) != -1) {
@@ -717,17 +806,22 @@ public class FileUploadUtil {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private void reportUploadProgress(Consumer<ProgressStage> listener, String step, long completed, long total) {
-        if (listener == null) return;
+    private void reportUploadProgress(
+            Consumer<ProgressStage> listener, String step, long completed, long total) {
+        if (listener == null) {
+            return;
+        }
         try {
-            String message = switch (step) {
-                case "UPLOADING" -> "接收文件字节";
-                case "CHUNK_CONFIRMED" -> "分块已确认落盘";
-                case "VERIFYING" -> "校验文件完整性";
-                case "UPLOAD_ROLLBACK" -> "分块接收失败，恢复已确认偏移";
-                default -> step;
-            };
-            listener.accept(ProgressStage.determinate(step, message, completed, total, ProgressUnit.BYTE));
+            String message =
+                    switch (step) {
+                        case "UPLOADING" -> "接收文件字节";
+                        case "CHUNK_CONFIRMED" -> "分块已确认落盘";
+                        case "VERIFYING" -> "校验文件完整性";
+                        case "UPLOAD_ROLLBACK" -> "分块接收失败，恢复已确认偏移";
+                        default -> step;
+                    };
+            listener.accept(
+                    ProgressStage.determinate(step, message, completed, total, ProgressUnit.BYTE));
         } catch (RuntimeException ex) {
             log.debug("上传工作量回报失败: step={}, reason={}", step, ex.getMessage());
         }
@@ -746,11 +840,12 @@ public class FileUploadUtil {
             String originalName,
             MultipartFile file,
             Path target,
-            LongConsumer progressListener) throws IOException, NoSuchAlgorithmException {
+            LongConsumer progressListener)
+            throws IOException, NoSuchAlgorithmException {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (InputStream input = file.getInputStream();
-             DigestInputStream digestInput = new DigestInputStream(input, digest);
-             OutputStream output = Files.newOutputStream(target)) {
+                DigestInputStream digestInput = new DigestInputStream(input, digest);
+                OutputStream output = Files.newOutputStream(target)) {
             byte[] buffer = new byte[1024 * 1024];
             long copiedBytes = 0;
             int read;
@@ -761,8 +856,11 @@ public class FileUploadUtil {
                     try {
                         progressListener.accept(copiedBytes);
                     } catch (RuntimeException progressEx) {
-                        log.debug("文件存储进度回报失败: taskNo={}, file={}, error={}",
-                                taskNo, originalName, progressEx.getMessage());
+                        log.debug(
+                                "文件存储进度回报失败: taskNo={}, file={}, error={}",
+                                taskNo,
+                                originalName,
+                                progressEx.getMessage());
                     }
                 }
             }
@@ -796,8 +894,11 @@ public class FileUploadUtil {
                 Files.createDirectories(deletion.source().getParent());
                 move(deletion.staged(), deletion.source());
             } catch (IOException restoreEx) {
-                log.error("数据库回滚后恢复待删除文件失败: source={}, staged={}",
-                        deletion.source(), deletion.staged(), restoreEx);
+                log.error(
+                        "数据库回滚后恢复待删除文件失败: source={}, staged={}",
+                        deletion.source(),
+                        deletion.staged(),
+                        restoreEx);
             }
         }
     }
@@ -807,28 +908,30 @@ public class FileUploadUtil {
             return;
         }
         try {
-            Files.walkFileTree(directory, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
-                        throws IOException {
-                    Files.deleteIfExists(file);
-                    return FileVisitResult.CONTINUE;
-                }
+            Files.walkFileTree(
+                    directory,
+                    new SimpleFileVisitor<>() {
+                        @Override
+                        public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
+                                throws IOException {
+                            Files.deleteIfExists(file);
+                            return FileVisitResult.CONTINUE;
+                        }
 
-                @Override
-                public FileVisitResult postVisitDirectory(Path current, IOException error)
-                        throws IOException {
-                    if (error != null) {
-                        throw error;
-                    }
-                    Files.deleteIfExists(current);
-                    return FileVisitResult.CONTINUE;
-                }
-            });
+                        @Override
+                        public FileVisitResult postVisitDirectory(Path current, IOException error)
+                                throws IOException {
+                            if (error != null) {
+                                throw error;
+                            }
+                            Files.deleteIfExists(current);
+                            return FileVisitResult.CONTINUE;
+                        }
+                    });
         } catch (IOException cleanupEx) {
             log.error("清理待删除目录失败: {}", directory, cleanupEx);
         }
     }
 
-    private record StagedDeletion(Path source, Path staged) { }
+    private record StagedDeletion(Path source, Path staged) {}
 }

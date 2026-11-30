@@ -25,23 +25,35 @@ public class WmsSourceResolver {
     private final ControlledWorkspaceResolver workspaces;
 
     public List<Path> resolveSources(GisTileSet tileSet) {
-        if (tileSet == null || tileSet.getOutputKey() == null) return List.of();
+        if (tileSet == null || tileSet.getOutputKey() == null) {
+            return List.of();
+        }
         List<Path> sources = new ArrayList<>();
         try {
-            Path manifest = processing.resolveTiles(tileSet.getOutputKey()).resolve("manifest.json");
-            if (!Files.isRegularFile(manifest)) return List.of();
+            Path manifest =
+                    processing.resolveTiles(tileSet.getOutputKey()).resolve("manifest.json");
+            if (!Files.isRegularFile(manifest)) {
+                return List.of();
+            }
             for (var input : json.readTree(manifest.toFile()).path("inputs")) {
                 try {
                     Path source;
                     if (input.hasNonNull("workspaceCode")) {
-                        source = workspaces.resolve(input.path("workspaceCode").asText(), input.path("relativePath").asText());
+                        source =
+                                workspaces.resolve(
+                                        input.path("workspaceCode").asText(),
+                                        input.path("relativePath").asText());
                     } else {
                         source = storage.resolveOriginal(input.path("storageKey").asText());
                     }
                     // 当前动态栅格渲染器读取 GeoTIFF；其他输入格式仍由静态瓦片提供成果。
-                    String name = source.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+                    String name =
+                            source.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
                     if ((name.endsWith(".tif") || name.endsWith(".tiff"))
-                            && Files.isRegularFile(source) && Files.isReadable(source)) sources.add(source);
+                            && Files.isRegularFile(source)
+                            && Files.isReadable(source)) {
+                        sources.add(source);
+                    }
                 } catch (IllegalArgumentException ex) {
                     log.debug("[OGC][WMS] 成果输入不可用: tileSetId={}", tileSet.getId(), ex);
                 }

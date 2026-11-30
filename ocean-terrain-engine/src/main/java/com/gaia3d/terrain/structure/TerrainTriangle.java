@@ -49,10 +49,13 @@ public class TerrainTriangle {
         halfEdge.setTriangleToHEdgesLoop(this);
     }
 
-    public List<TerrainVertex> getVertices(List<TerrainVertex> resultVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public List<TerrainVertex> getVertices(
+            List<TerrainVertex> resultVertices, List<TerrainHalfEdge> listHalfEdges) {
         listHalfEdges.clear();
         this.halfEdge.getHalfEdgesLoop(listHalfEdges);
-        if (resultVertices == null) {resultVertices = new ArrayList<>();}
+        if (resultVertices == null) {
+            resultVertices = new ArrayList<>();
+        }
         for (TerrainHalfEdge halfEdge : listHalfEdges) {
             resultVertices.add(halfEdge.getStartVertex());
         }
@@ -60,7 +63,8 @@ public class TerrainTriangle {
         return resultVertices;
     }
 
-    public List<Vector3d> getPositions(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public List<Vector3d> getPositions(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         listHalfEdges.clear();
         listVertices = this.getVertices(listVertices, listHalfEdges);
         List<Vector3d> positions = new ArrayList<>();
@@ -70,7 +74,8 @@ public class TerrainTriangle {
         return positions;
     }
 
-    public GaiaBoundingBox getBoundingBox(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public GaiaBoundingBox getBoundingBox(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         listHalfEdges.clear();
         if (this.myBoundingBox == null) {
             this.myBoundingBox = new GaiaBoundingBox();
@@ -84,7 +89,8 @@ public class TerrainTriangle {
         return this.myBoundingBox;
     }
 
-    public TerrainPlane getPlane(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public TerrainPlane getPlane(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         if (this.myPlane == null) {
             this.myPlane = new TerrainPlane();
             listVertices.clear();
@@ -93,13 +99,19 @@ public class TerrainTriangle {
             TerrainVertex vertex0 = listVertices.get(0);
             TerrainVertex vertex1 = listVertices.get(1);
             TerrainVertex vertex2 = listVertices.get(2);
-            this.myPlane.set3Points(vertex0.getPosition(), vertex1.getPosition(), vertex2.getPosition());
+            this.myPlane.set3Points(
+                    vertex0.getPosition(), vertex1.getPosition(), vertex2.getPosition());
         }
 
         return this.myPlane;
     }
 
-    public boolean intersectsPointXY(double posX, double posY, List<TerrainHalfEdge> halfEdges, List<TerrainVertex> listVertices, TerrainLine2D line2D) {
+    public boolean intersectsPointXY(
+            double posX,
+            double posY,
+            List<TerrainHalfEdge> halfEdges,
+            List<TerrainVertex> listVertices,
+            TerrainLine2D line2D) {
         listVertices.clear();
         halfEdges.clear();
         GaiaBoundingBox boundingBox = this.getBoundingBox(listVertices, halfEdges);
@@ -115,7 +127,8 @@ public class TerrainTriangle {
         for (int i = 0; i < hedgesCount; i++) {
             TerrainHalfEdge hedge = halfEdges.get(i);
             line2dAux = hedge.getLine2DXY();
-            byte relativePosition2D_linePoint = line2dAux.relativePositionOfPoint(posX, posY, error);
+            byte relativePosition2D_linePoint =
+                    line2dAux.relativePositionOfPoint(posX, posY, error);
 
             if (relativePosition2D_linePoint == 2) {
                 halfEdges.clear();
@@ -127,13 +140,17 @@ public class TerrainTriangle {
         return true;
     }
 
-    public Vector3d getBarycenter(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public Vector3d getBarycenter(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         Vector3d barycenter = new Vector3d();
         getBarycenter(listVertices, listHalfEdges, barycenter);
         return barycenter;
     }
 
-    public void getBarycenter(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges, Vector3d result) {
+    public void getBarycenter(
+            List<TerrainVertex> listVertices,
+            List<TerrainHalfEdge> listHalfEdges,
+            Vector3d result) {
         listVertices.clear();
         listHalfEdges.clear();
         listVertices = this.getVertices(listVertices, listHalfEdges);
@@ -144,7 +161,8 @@ public class TerrainTriangle {
         result.mul(1.0 / 3.0);
     }
 
-    public List<Vector3d> getSomePointsToCheckForTriangleRefinement(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public List<Vector3d> getSomePointsToCheckForTriangleRefinement(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         List<Vector3d> somePoints = new ArrayList<>();
 
         listHalfEdges.clear();
@@ -176,8 +194,11 @@ public class TerrainTriangle {
 
         listHalfEdges.clear();
         if (this.halfEdge == null) {
-            log.warn("Triangle {} has no half-edge assigned. This may indicate a data inconsistency or an issue in the terrain generation process. " +
-                    "TileIndices: {}", this.id, this.ownerTileIndices != null ? this.ownerTileIndices.getString() : "null");
+            log.warn(
+                    "Triangle {} has no half-edge assigned. This may indicate a data inconsistency"
+                        + " or an issue in the terrain generation process. TileIndices: {}",
+                    this.id,
+                    this.ownerTileIndices != null ? this.ownerTileIndices.getString() : "null");
             return null;
         }
         this.halfEdge.getHalfEdgesLoop(listHalfEdges);
@@ -193,8 +214,9 @@ public class TerrainTriangle {
         listHalfEdges.clear();
 
         if (longestHalfEdge == null) {
-            log.debug("Triangle {} has no half-edge with length > 0 (degenerate triangle). " +
-                            "HalfEdges count: {}, TileIndices: {}",
+            log.debug(
+                    "Triangle {} has no half-edge with length > 0 (degenerate triangle). "
+                            + "HalfEdges count: {}, TileIndices: {}",
                     this.id,
                     listHalfEdges.size(),
                     this.ownerTileIndices != null ? this.ownerTileIndices.getString() : "null");
@@ -203,10 +225,12 @@ public class TerrainTriangle {
         return longestHalfEdge;
     }
 
-    public double getTriangleMaxSizeInMeters(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public double getTriangleMaxSizeInMeters(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         listHalfEdges.clear();
         GaiaBoundingBox bboxTriangle = this.getBoundingBox(listVertices, listHalfEdges);
-        double triangleMaxLengthDeg = Math.max(bboxTriangle.getLengthX(), bboxTriangle.getLengthY());
+        double triangleMaxLengthDeg =
+                Math.max(bboxTriangle.getLengthX(), bboxTriangle.getLengthY());
         double triangleMaxLengthRad = Math.toRadians(triangleMaxLengthDeg);
         return triangleMaxLengthRad * com.gaia3d.util.CelestialBody.EARTH.getEquatorialRadius();
     }
@@ -248,7 +272,8 @@ public class TerrainTriangle {
         this.splitDepth = dataInputStream.readInt();
     }
 
-    public void calculateNormal(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public void calculateNormal(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         listHalfEdges.clear();
         calculateNormalWC(listVertices, listHalfEdges);
     }
@@ -262,7 +287,8 @@ public class TerrainTriangle {
         return this.normal;
     }
 
-    public Vector3f getNormal(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public Vector3f getNormal(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         if (this.normal == null) {
             listHalfEdges.clear();
             calculateNormalWC(listVertices, listHalfEdges);
@@ -270,7 +296,8 @@ public class TerrainTriangle {
         return this.normal;
     }
 
-    public void calculateNormalWC(List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
+    public void calculateNormalWC(
+            List<TerrainVertex> listVertices, List<TerrainHalfEdge> listHalfEdges) {
         if (this.normal == null) {
             listHalfEdges.clear();
             listVertices = this.getVertices(listVertices, listHalfEdges);
@@ -287,7 +314,8 @@ public class TerrainTriangle {
             Vector3d v2 = new Vector3d(p2WC).sub(p0WC);
             Vector3d normalized = new Vector3d(v1).cross(v2).normalize();
 
-            this.normal = new Vector3f((float) normalized.x, (float) normalized.y, (float) normalized.z);
+            this.normal =
+                    new Vector3f((float) normalized.x, (float) normalized.y, (float) normalized.z);
         }
     }
 }

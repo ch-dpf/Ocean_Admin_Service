@@ -213,7 +213,10 @@ public class TerrainHalfEdge {
         TerrainVertex startPoint_B = halfEdge.getStartVertex();
         TerrainVertex endPoint_B = halfEdge.getEndVertex();
 
-        if (startPoint_A == null || endPoint_A == null || startPoint_B == null || endPoint_B == null) {
+        if (startPoint_A == null
+                || endPoint_A == null
+                || startPoint_B == null
+                || endPoint_B == null) {
             log.error("Error: startPoint_A, endPoint_A, startPoint_B or endPoint_B is null");
             return false;
         }
@@ -225,7 +228,8 @@ public class TerrainHalfEdge {
             return false;
         }
 
-        return startPoint_A.isCoincidentVertexXY(endPoint_B, error) && startPoint_B.isCoincidentVertexXY(endPoint_A, error);
+        return startPoint_A.isCoincidentVertexXY(endPoint_B, error)
+                && startPoint_B.isCoincidentVertexXY(endPoint_A, error);
     }
 
     public boolean isTwineableByPointers(TerrainHalfEdge twin) {
@@ -363,5 +367,4 @@ public class TerrainHalfEdge {
 
         return intersectionType;
     }
-
 }

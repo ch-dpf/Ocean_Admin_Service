@@ -27,8 +27,10 @@ public class VectorMapRenderer {
 
     /** 单次窗口读取的原始要素上限，防止极密数据集拖垮一次出图。 */
     private static final int MAX_FEATURES = 20000;
+
     /** 解码后的窗口要素字节上限；工作进程结果还需容纳 Base64 膨胀，故控制在 8MiB。 */
     private static final int MAX_FEATURE_BYTES = 8 * 1024 * 1024;
+
     private static final double MERCATOR_R = 20037508.342789244;
     private static final double MAX_LAT = 85.05112877980659;
 
@@ -36,8 +38,8 @@ public class VectorMapRenderer {
     private final GeoPackageStore store;
     private final VectorStyleResolver styleResolver;
 
-    public VectorMapRenderer(PublicationCatalog catalog, GeoPackageStore store,
-            VectorStyleResolver styleResolver) {
+    public VectorMapRenderer(
+            PublicationCatalog catalog, GeoPackageStore store, VectorStyleResolver styleResolver) {
         this.catalog = catalog;
         this.store = store;
         this.styleResolver = styleResolver;
@@ -50,10 +52,15 @@ public class VectorMapRenderer {
      * @param layer   已发布矢量服务
      * @param styleId 请求的样式方案 ID，为空时取默认样式
      */
-    public void draw(Graphics2D graphics, RenderWindow window,
-            PublicationLayer.VectorLayer layer, String styleId) {
-        PublicationLayer.VectorLayer chosen = styleId == null || styleId.isBlank()
-                || layer.styleId().equals(styleId) ? layer : reload(layer, styleId);
+    public void draw(
+            Graphics2D graphics,
+            RenderWindow window,
+            PublicationLayer.VectorLayer layer,
+            String styleId) {
+        PublicationLayer.VectorLayer chosen =
+                styleId == null || styleId.isBlank() || layer.styleId().equals(styleId)
+                        ? layer
+                        : reload(layer, styleId);
         if (chosen == null) {
             return;
         }
@@ -68,15 +75,23 @@ public class VectorMapRenderer {
         double[] wgs84 = window.wgs84Bounds();
         JsonNode features;
         try {
-            features = store.queryWindow(chosen.resource().getStorageKey(), layerIds,
-                    wgs84, MAX_FEATURE_BYTES, MAX_FEATURES);
+            features =
+                    store.queryWindow(
+                            chosen.resource().getStorageKey(),
+                            layerIds,
+                            wgs84,
+                            MAX_FEATURE_BYTES,
+                            MAX_FEATURES);
         } catch (IOException | RuntimeException ex) {
             throw new IllegalStateException("读取矢量发布版本失败: " + ex.getMessage(), ex);
         }
-        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        graphics.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        graphics.setRenderingHint(
+                RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        graphics.setRenderingHint(
+                RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         for (JsonNode feature : features) {
-            VectorStyleResolver.LayerPlan plan = styles.byLayer().get(feature.path("layerId").asLong());
+            VectorStyleResolver.LayerPlan plan =
+                    styles.byLayer().get(feature.path("layerId").asLong());
             if (plan == null) {
                 continue;
             }
@@ -92,84 +107,109 @@ public class VectorMapRenderer {
     }
 
     /** 样式方案切换失败时由调用方给出明确异常，不在渲染阶段静默出空白图。 */
-
     private PublicationLayer.VectorLayer reload(
             PublicationLayer.VectorLayer layer, String styleId) {
         return catalog.loadVector(layer.serviceCode(), styleId);
     }
 
-    private void drawFeature(Graphics2D graphics, RenderWindow window,
-            VectorStyleResolver.LayerPlan plan, JsonNode geometry,
-            JsonNode symbol, JsonNode properties) {
+    private void drawFeature(
+            Graphics2D graphics,
+            RenderWindow window,
+            VectorStyleResolver.LayerPlan plan,
+            JsonNode geometry,
+            JsonNode symbol,
+            JsonNode properties) {
         String geometryType = geometry.path("type").asText();
         switch (geometryType) {
             case "Point", "MultiPoint" -> drawPoints(graphics, window, geometry, symbol);
-            case "LineString", "MultiLineString" -> drawLines(graphics, window, plan, geometry, symbol);
-            case "Polygon", "MultiPolygon" -> drawPolygons(graphics, window, plan, geometry, symbol);
+            case "LineString", "MultiLineString" ->
+                    drawLines(graphics, window, plan, geometry, symbol);
+            case "Polygon", "MultiPolygon" ->
+                    drawPolygons(graphics, window, plan, geometry, symbol);
             case "GeometryCollection" -> {
                 for (JsonNode part : geometry.path("geometries")) {
                     drawFeature(graphics, window, plan, part, symbol, properties);
                 }
             }
-            default -> {
-            }
+            default -> {}
         }
     }
 
-    private void drawPoints(Graphics2D graphics, RenderWindow window,
-            JsonNode geometry, JsonNode symbol) {
+    private void drawPoints(
+            Graphics2D graphics, RenderWindow window, JsonNode geometry, JsonNode symbol) {
         double radius = symbol.path("radius").asDouble(6);
-        Color fill = color(symbol.path("color").asText("#3388ff"),
-                symbol.path("opacity").asDouble(1));
-        Color stroke = color(symbol.path("strokeColor").asText(symbol.path("color").asText("#3388ff")),
-                symbol.path("opacity").asDouble(1));
+        Color fill =
+                color(symbol.path("color").asText("#3388ff"), symbol.path("opacity").asDouble(1));
+        Color stroke =
+                color(
+                        symbol.path("strokeColor").asText(symbol.path("color").asText("#3388ff")),
+                        symbol.path("opacity").asDouble(1));
         float strokeWidth = (float) symbol.path("strokeWidth").asDouble(0);
         for (JsonNode coordinate : pointCoordinates(geometry)) {
-            double[] screen = window.toScreen(coordinate.get(0).asDouble(), coordinate.get(1).asDouble());
+            double[] screen =
+                    window.toScreen(coordinate.get(0).asDouble(), coordinate.get(1).asDouble());
             double left = screen[0] - radius;
             double top = screen[1] - radius;
             graphics.setComposite(AlphaComposite.SrcOver);
             graphics.setColor(fill);
-            graphics.fillOval((int) Math.round(left), (int) Math.round(top),
-                    (int) Math.round(radius * 2), (int) Math.round(radius * 2));
+            graphics.fillOval(
+                    (int) Math.round(left),
+                    (int) Math.round(top),
+                    (int) Math.round(radius * 2),
+                    (int) Math.round(radius * 2));
             if (strokeWidth > 0) {
                 graphics.setColor(stroke);
                 graphics.setStroke(new BasicStroke(strokeWidth));
-                graphics.drawOval((int) Math.round(left), (int) Math.round(top),
-                        (int) Math.round(radius * 2), (int) Math.round(radius * 2));
+                graphics.drawOval(
+                        (int) Math.round(left),
+                        (int) Math.round(top),
+                        (int) Math.round(radius * 2),
+                        (int) Math.round(radius * 2));
             }
         }
     }
 
-    private void drawLines(Graphics2D graphics, RenderWindow window,
-            VectorStyleResolver.LayerPlan plan, JsonNode geometry, JsonNode symbol) {
+    private void drawLines(
+            Graphics2D graphics,
+            RenderWindow window,
+            VectorStyleResolver.LayerPlan plan,
+            JsonNode geometry,
+            JsonNode symbol) {
         if (plan.casing() != null) {
             float casingWidth = (float) plan.casing().path("width").asDouble(1);
             graphics.setColor(color(plan.casing().path("color").asText("#000000"), 1));
-            graphics.setStroke(new BasicStroke(casingWidth, BasicStroke.CAP_ROUND,
-                    BasicStroke.JOIN_ROUND));
+            graphics.setStroke(
+                    new BasicStroke(casingWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             strokePaths(graphics, window, geometry);
         }
         float width = (float) symbol.path("width").asDouble(2);
-        graphics.setColor(color(symbol.path("color").asText("#3388ff"),
-                symbol.path("opacity").asDouble(1)));
+        graphics.setColor(
+                color(symbol.path("color").asText("#3388ff"), symbol.path("opacity").asDouble(1)));
         graphics.setStroke(dash(symbol, width));
         strokePaths(graphics, window, geometry);
     }
 
-    private void drawPolygons(Graphics2D graphics, RenderWindow window,
-            VectorStyleResolver.LayerPlan plan, JsonNode geometry, JsonNode symbol) {
-        Color fill = color(symbol.path("fillColor").asText("#3388ff"),
-                symbol.path("fillOpacity").asDouble(0.25));
+    private void drawPolygons(
+            Graphics2D graphics,
+            RenderWindow window,
+            VectorStyleResolver.LayerPlan plan,
+            JsonNode geometry,
+            JsonNode symbol) {
+        Color fill =
+                color(
+                        symbol.path("fillColor").asText("#3388ff"),
+                        symbol.path("fillOpacity").asDouble(0.25));
         graphics.setColor(fill);
         for (Path2D.Double path : polygonPaths(window, geometry)) {
             graphics.fill(path);
         }
         float strokeWidth = (float) symbol.path("strokeWidth").asDouble(1);
         if (strokeWidth > 0) {
-            graphics.setColor(color(symbol.path("strokeColor").asText(
-                    symbol.path("fillColor").asText("#3388ff")),
-                    symbol.path("strokeOpacity").asDouble(1)));
+            graphics.setColor(
+                    color(
+                            symbol.path("strokeColor")
+                                    .asText(symbol.path("fillColor").asText("#3388ff")),
+                            symbol.path("strokeOpacity").asDouble(1)));
             graphics.setStroke(dash(symbol, strokeWidth));
             for (Path2D.Double path : polygonPaths(window, geometry)) {
                 graphics.draw(path);
@@ -188,8 +228,8 @@ public class VectorMapRenderer {
         }
         return pattern == null
                 ? new BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-                : new BasicStroke(width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
-                        10f, pattern, 0f);
+                : new BasicStroke(
+                        width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10F, pattern, 0F);
     }
 
     private void strokePaths(Graphics2D graphics, RenderWindow window, JsonNode geometry) {
@@ -206,8 +246,8 @@ public class VectorMapRenderer {
         Path2D.Double path = new Path2D.Double();
         boolean started = false;
         for (JsonNode coordinate : coordinates) {
-            double[] point = window.toScreen(
-                    coordinate.get(0).asDouble(), coordinate.get(1).asDouble());
+            double[] point =
+                    window.toScreen(coordinate.get(0).asDouble(), coordinate.get(1).asDouble());
             if (!started) {
                 path.moveTo(point[0], point[1]);
                 started = true;
@@ -220,8 +260,10 @@ public class VectorMapRenderer {
 
     private List<Path2D.Double> polygonPaths(RenderWindow window, JsonNode geometry) {
         List<Path2D.Double> paths = new ArrayList<>();
-        JsonNode polygons = "MultiPolygon".equals(geometry.path("type").asText())
-                ? geometry.path("coordinates") : null;
+        JsonNode polygons =
+                "MultiPolygon".equals(geometry.path("type").asText())
+                        ? geometry.path("coordinates")
+                        : null;
         if (polygons != null) {
             for (JsonNode polygon : polygons) {
                 paths.add(ringPath(window, polygon));
@@ -237,8 +279,8 @@ public class VectorMapRenderer {
         for (JsonNode ring : rings) {
             boolean started = false;
             for (JsonNode coordinate : ring) {
-                double[] point = window.toScreen(
-                        coordinate.get(0).asDouble(), coordinate.get(1).asDouble());
+                double[] point =
+                        window.toScreen(coordinate.get(0).asDouble(), coordinate.get(1).asDouble());
                 if (!started) {
                     path.moveTo(point[0], point[1]);
                     started = true;
@@ -261,11 +303,15 @@ public class VectorMapRenderer {
         return result;
     }
 
-    private void drawLabels(Graphics2D graphics, RenderWindow window,
-            VectorStyleResolver.StyleContext styles, JsonNode features) {
+    private void drawLabels(
+            Graphics2D graphics,
+            RenderWindow window,
+            VectorStyleResolver.StyleContext styles,
+            JsonNode features) {
         for (VectorStyleResolver.LayerPlan plan : styles.plans()) {
             JsonNode labels = plan.labels();
-            if (labels == null || !labels.path("enabled").asBoolean()
+            if (labels == null
+                    || !labels.path("enabled").asBoolean()
                     || window.zoom() < labels.path("minZoom").asDouble(0)) {
                 continue;
             }
@@ -306,9 +352,11 @@ public class VectorMapRenderer {
                 JsonNode previous = stops.get(index - 1);
                 if (zoom <= current.get(0).asDouble()) {
                     double startZoom = previous.get(0).asDouble();
-                    size = previous.get(1).asDouble()
-                            + (current.get(1).asDouble() - previous.get(1).asDouble())
-                            * (zoom - startZoom) / (current.get(0).asDouble() - startZoom);
+                    size =
+                            previous.get(1).asDouble()
+                                    + (current.get(1).asDouble() - previous.get(1).asDouble())
+                                            * (zoom - startZoom)
+                                            / (current.get(0).asDouble() - startZoom);
                     break;
                 }
                 size = current.get(1).asDouble();
@@ -323,7 +371,8 @@ public class VectorMapRenderer {
     private double[] labelPosition(RenderWindow window, JsonNode geometry) {
         String type = geometry.path("type").asText();
         if ("Point".equals(type)) {
-            return window.toScreen(geometry.path("coordinates").get(0).asDouble(),
+            return window.toScreen(
+                    geometry.path("coordinates").get(0).asDouble(),
                     geometry.path("coordinates").get(1).asDouble());
         }
         if ("Polygon".equals(type)) {
@@ -341,8 +390,8 @@ public class VectorMapRenderer {
             }
         }
         if ("LineString".equals(type)) {
-            JsonNode middle = geometry.path("coordinates")
-                    .get(geometry.path("coordinates").size() / 2);
+            JsonNode middle =
+                    geometry.path("coordinates").get(geometry.path("coordinates").size() / 2);
             return window.toScreen(middle.get(0).asDouble(), middle.get(1).asDouble());
         }
         return null;
@@ -393,10 +442,11 @@ public class VectorMapRenderer {
         /** 把请求坐标窗口换算成 WGS84 查询范围。 */
         public double[] wgs84Bounds() {
             if (mercator()) {
-                return new double[]{inverseX(bbox[0]), inverseY(bbox[1]),
-                        inverseX(bbox[2]), inverseY(bbox[3])};
+                return new double[] {
+                    inverseX(bbox[0]), inverseY(bbox[1]), inverseX(bbox[2]), inverseY(bbox[3])
+                };
             }
-            return new double[]{bbox[0], bbox[1], bbox[2], bbox[3]};
+            return new double[] {bbox[0], bbox[1], bbox[2], bbox[3]};
         }
 
         /** WGS84 经纬度到画布像素坐标，y 轴自上而下。 */
@@ -405,7 +455,7 @@ public class VectorMapRenderer {
             double worldY = mercator() ? projectY(latitude) : latitude;
             double screenX = (worldX - bbox[0]) / (bbox[2] - bbox[0]) * width;
             double screenY = (bbox[3] - worldY) / (bbox[3] - bbox[1]) * height;
-            return new double[]{screenX, screenY};
+            return new double[] {screenX, screenY};
         }
 
         private boolean mercator() {
@@ -413,17 +463,17 @@ public class VectorMapRenderer {
         }
 
         private static double projectX(double longitude) {
-            return longitude * MERCATOR_R / 180d;
+            return longitude * MERCATOR_R / 180D;
         }
 
         private static double projectY(double latitude) {
             double clamped = Math.max(-MAX_LAT, Math.min(MAX_LAT, latitude));
             double radians = Math.toRadians(clamped);
-            return Math.log(Math.tan(Math.PI / 4d + radians / 2d)) * MERCATOR_R / Math.PI;
+            return Math.log(Math.tan(Math.PI / 4D + radians / 2D)) * MERCATOR_R / Math.PI;
         }
 
         private static double inverseX(double x) {
-            return x * 180d / MERCATOR_R;
+            return x * 180D / MERCATOR_R;
         }
 
         private static double inverseY(double y) {

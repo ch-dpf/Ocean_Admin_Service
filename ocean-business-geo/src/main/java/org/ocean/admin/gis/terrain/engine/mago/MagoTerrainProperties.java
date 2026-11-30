@@ -11,12 +11,35 @@ public class MagoTerrainProperties {
     private int maxConcurrentTasks = 1;
     private long rasterCacheBytes = 256L * 1024 * 1024;
 
-    public boolean isEnabled() { return enabled; }
-    public void setEnabled(boolean enabled) { this.enabled = enabled; }
-    public Duration getTaskTimeout() { return taskTimeout; }
-    public void setTaskTimeout(Duration taskTimeout) { this.taskTimeout = taskTimeout; }
-    public int getMaxConcurrentTasks() { return maxConcurrentTasks; }
-    public void setMaxConcurrentTasks(int maxConcurrentTasks) { this.maxConcurrentTasks = maxConcurrentTasks; }
-    public long getRasterCacheBytes() { return rasterCacheBytes; }
-    public void setRasterCacheBytes(long rasterCacheBytes) { this.rasterCacheBytes = rasterCacheBytes; }
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    public Duration getTaskTimeout() {
+        return taskTimeout;
+    }
+
+    public void setTaskTimeout(Duration taskTimeout) {
+        this.taskTimeout = taskTimeout;
+    }
+
+    public int getMaxConcurrentTasks() {
+        return maxConcurrentTasks;
+    }
+
+    public void setMaxConcurrentTasks(int maxConcurrentTasks) {
+        this.maxConcurrentTasks = maxConcurrentTasks;
+    }
+
+    public long getRasterCacheBytes() {
+        return rasterCacheBytes;
+    }
+
+    public void setRasterCacheBytes(long rasterCacheBytes) {
+        this.rasterCacheBytes = rasterCacheBytes;
+    }
 }

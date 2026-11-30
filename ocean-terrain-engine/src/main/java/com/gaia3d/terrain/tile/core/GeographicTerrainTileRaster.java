@@ -41,7 +41,14 @@ public class GeographicTerrainTileRaster {
 
         String imageryType = manager.getImaginaryType();
         boolean originIsLeftUp = manager.isOriginIsLeftUp();
-        this.geographicExtension = GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(tileIndices.getL(), tileIndices.getX(), tileIndices.getY(), null, imageryType, originIsLeftUp);
+        this.geographicExtension =
+                GeographicTerrainTileUtils.getGeographicExtentOfTileLXY(
+                        tileIndices.getL(),
+                        tileIndices.getX(),
+                        tileIndices.getY(),
+                        null,
+                        imageryType,
+                        originIsLeftUp);
     }
 
     public int getColumn(double lonDeg) {
@@ -90,7 +97,11 @@ public class GeographicTerrainTileRaster {
         int row = getRow(latDeg);
 
         if (col < 0 || col >= rasterWidth || row < 0 || row >= rasterHeight) {
-            log.error("getElevationBilinear: unexpected out of range after clamping. col = {}, row = {}", col, row);
+            log.error(
+                    "getElevationBilinear: unexpected out of range after clamping. col = {}, row ="
+                        + " {}",
+                    col,
+                    row);
 
             col = Math.max(0, Math.min(rasterWidth - 1, col));
             row = Math.max(0, Math.min(rasterHeight - 1, row));
@@ -125,7 +136,8 @@ public class GeographicTerrainTileRaster {
         this.elevations = null;
     }
 
-    public void generateElevations(TerrainElevationModeler terrainElevationModeler, int rasterWidth, int rasterHeight) {
+    public void generateElevations(
+            TerrainElevationModeler terrainElevationModeler, int rasterWidth, int rasterHeight) {
         this.rasterWidth = rasterWidth;
         this.rasterHeight = rasterHeight;
 
@@ -145,10 +157,13 @@ public class GeographicTerrainTileRaster {
         double semiDeltaLatDeg = deltaLatDeg * 0.5;
 
         GeographicExtension geoExtension = this.getGeographicExtension();
-        List<TerrainElevationData> resultTerrainElevDataArray = this.manager.getTerrainElevationDataList();
-        terrainElevationModeler.collectTerrainElevationData(geoExtension, resultTerrainElevDataArray);
+        List<TerrainElevationData> resultTerrainElevDataArray =
+                this.manager.getTerrainElevationDataList();
+        terrainElevationModeler.collectTerrainElevationData(
+                geoExtension, resultTerrainElevDataArray);
         if (this.manager.getContext().getPriorityType() == PriorityType.RESOLUTION) {
-            resultTerrainElevDataArray.sort(Comparator.comparingDouble(TerrainElevationData::getPixelArea));
+            resultTerrainElevDataArray.sort(
+                    Comparator.comparingDouble(TerrainElevationData::getPixelArea));
         }
         terrainElevationModeler.preloadTerrainElevationRasters(resultTerrainElevDataArray);
 
@@ -158,14 +173,19 @@ public class GeographicTerrainTileRaster {
         }
 
         GeographicExtension activeBlock = new GeographicExtension();
-        List<TerrainElevationData> blockTerrainElevDataArray = new ArrayList<>(resultTerrainElevDataArray.size());
+        List<TerrainElevationData> blockTerrainElevDataArray =
+                new ArrayList<>(resultTerrainElevDataArray.size());
         for (int rowStart = 0; rowStart < rasterHeight; rowStart += RASTER_RELEASE_ROW_BLOCK_SIZE) {
             int rowEndExclusive = Math.min(rowStart + RASTER_RELEASE_ROW_BLOCK_SIZE, rasterHeight);
-            for (int colStart = 0; colStart < rasterWidth; colStart += RASTER_RELEASE_COLUMN_BLOCK_SIZE) {
-                int colEndExclusive = Math.min(colStart + RASTER_RELEASE_COLUMN_BLOCK_SIZE, rasterWidth);
+            for (int colStart = 0;
+                    colStart < rasterWidth;
+                    colStart += RASTER_RELEASE_COLUMN_BLOCK_SIZE) {
+                int colEndExclusive =
+                        Math.min(colStart + RASTER_RELEASE_COLUMN_BLOCK_SIZE, rasterWidth);
 
                 double blockMinLatDeg = minLatDeg + semiDeltaLatDeg + rowStart * deltaLatDeg;
-                double blockMaxLatDeg = minLatDeg + semiDeltaLatDeg + (rowEndExclusive - 1) * deltaLatDeg;
+                double blockMaxLatDeg =
+                        minLatDeg + semiDeltaLatDeg + (rowEndExclusive - 1) * deltaLatDeg;
                 if (blockMinLatDeg > blockMaxLatDeg) {
                     double swap = blockMinLatDeg;
                     blockMinLatDeg = blockMaxLatDeg;
@@ -180,24 +200,32 @@ public class GeographicTerrainTileRaster {
                     blockMaxLonDeg = swap;
                 }
 
-                activeBlock.setDegrees(blockMinLonDeg, blockMinLatDeg, 0.0, blockMaxLonDeg, blockMaxLatDeg, 0.0);
-                terrainElevationModeler.releaseTerrainElevationRastersOutsideGeographicExtension(resultTerrainElevDataArray, activeBlock);
-                filterTerrainElevationDataForBlock(resultTerrainElevDataArray, activeBlock, blockTerrainElevDataArray);
+                activeBlock.setDegrees(
+                        blockMinLonDeg, blockMinLatDeg, 0.0, blockMaxLonDeg, blockMaxLatDeg, 0.0);
+                terrainElevationModeler.releaseTerrainElevationRastersOutsideGeographicExtension(
+                        resultTerrainElevDataArray, activeBlock);
+                filterTerrainElevationDataForBlock(
+                        resultTerrainElevDataArray, activeBlock, blockTerrainElevDataArray);
 
                 for (int row = rowStart; row < rowEndExclusive; row++) {
                     double latDeg = minLatDeg + semiDeltaLatDeg + row * deltaLatDeg;
                     int rowOffset = row * rasterWidth;
                     for (int col = colStart; col < colEndExclusive; col++) {
                         double lonDeg = longitudes[col];
-                        elevations[rowOffset + col] = (float) terrainElevationModeler.getElevation(lonDeg, latDeg, blockTerrainElevDataArray);
+                        elevations[rowOffset + col] =
+                                (float)
+                                        terrainElevationModeler.getElevation(
+                                                lonDeg, latDeg, blockTerrainElevDataArray);
                     }
                 }
             }
         }
-
     }
 
-    private void filterTerrainElevationDataForBlock(List<TerrainElevationData> sourceTerrainElevDataArray, GeographicExtension activeBlock, List<TerrainElevationData> resultTerrainElevDataArray) {
+    private void filterTerrainElevationDataForBlock(
+            List<TerrainElevationData> sourceTerrainElevDataArray,
+            GeographicExtension activeBlock,
+            List<TerrainElevationData> resultTerrainElevDataArray) {
         resultTerrainElevDataArray.clear();
         for (TerrainElevationData terrainElevationData : sourceTerrainElevDataArray) {
             if (activeBlock.intersects(terrainElevationData.getGeographicExtension())) {
@@ -212,7 +240,11 @@ public class GeographicTerrainTileRaster {
         return rasterTriangle;
     }
 
-    public void populateRasterTriangle(TerrainTriangle triangle, List<TerrainVertex> vertices, List<TerrainHalfEdge> listHalfEdges, RasterTriangle rasterTriangle) {
+    public void populateRasterTriangle(
+            TerrainTriangle triangle,
+            List<TerrainVertex> vertices,
+            List<TerrainHalfEdge> listHalfEdges,
+            RasterTriangle rasterTriangle) {
         if (vertices == null) {
             vertices = new ArrayList<>();
         }
@@ -225,7 +257,12 @@ public class GeographicTerrainTileRaster {
         Vector3d pos1 = vertices.get(1).getPosition();
         Vector3d pos2 = vertices.get(2).getPosition();
 
-        rasterTriangle.setVertices(getColumn(pos0.x), getRow(pos0.y), getColumn(pos1.x), getRow(pos1.y), getColumn(pos2.x), getRow(pos2.y));
+        rasterTriangle.setVertices(
+                getColumn(pos0.x),
+                getRow(pos0.y),
+                getColumn(pos1.x),
+                getRow(pos1.y),
+                getColumn(pos2.x),
+                getRow(pos2.y));
     }
-
 }
