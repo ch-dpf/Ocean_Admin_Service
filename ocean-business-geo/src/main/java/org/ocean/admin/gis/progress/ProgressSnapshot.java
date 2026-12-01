@@ -16,7 +16,7 @@ public record ProgressSnapshot(
         Overall overall,
         ProgressStage stage,
         List<Metric> metrics,
-        List<FileWork> activeFiles,
+        List<ProgressItem> activeItems,
         ProgressSummary summary,
         Resource resource,
         ErrorInfo error,
@@ -39,7 +39,7 @@ public record ProgressSnapshot(
         Objects.requireNonNull(resource);
         Objects.requireNonNull(revision);
         metrics = List.copyOf(metrics);
-        activeFiles = List.copyOf(activeFiles);
+        activeItems = List.copyOf(activeItems);
         if (status.isTerminal() != (finishedAt != null)) {
             throw new IllegalArgumentException("进度终态与结束时间不一致");
         }
@@ -124,10 +124,16 @@ public record ProgressSnapshot(
 
     public record Resource(String type, String id, String detailUrl) {}
 
-    /** 当前并行解析的文件；已结束文件由汇总计数和文件查询接口提供。 */
-    public record FileWork(
-            String fileId,
-            String fileName,
+    public enum ItemKind {
+        FILE,
+        FILE_GROUP
+    }
+
+    /** 当前接收的文件或正在处理的文件组。 */
+    public record ProgressItem(
+            String itemId,
+            ItemKind kind,
+            String label,
             ProgressStage stage,
             TaskStatus status,
             long runVersion) {}

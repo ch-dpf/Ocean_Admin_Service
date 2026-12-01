@@ -9,6 +9,8 @@ public class GisVectorResource {
     private Long id;
     private Long dataSetId;
     private Long sourceFileId;
+    private Long fileGroupId;
+    private Long inputRevision;
     private String resourceKind;
     private String storageType;
     private String storageKey;

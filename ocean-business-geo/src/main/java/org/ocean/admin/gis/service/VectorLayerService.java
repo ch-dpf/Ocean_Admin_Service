@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.ocean.admin.gis.entity.GisFileMeta;
+import org.ocean.admin.gis.entity.GisFileGroup;
 import org.ocean.admin.gis.entity.GisVectorFeature;
 import org.ocean.admin.gis.entity.GisVectorGroup;
 import org.ocean.admin.gis.entity.GisVectorLayer;
@@ -113,9 +114,11 @@ public class VectorLayerService {
      */
     public VectorExtraction importSource(
             GisFileMeta source,
+            GisFileGroup fileGroup,
             List<ImportLayer> inputLayers,
             Runnable claimGuard,
             Runnable heartbeat,
+            Runnable verifySources,
             Consumer<ProgressStage> progress)
             throws IOException {
         Objects.requireNonNull(source, "主入口文件不能为空");
@@ -309,15 +312,25 @@ public class VectorLayerService {
                             sourceFeatures,
                             Math.max(progressTotal, sourceFeatures),
                             ProgressUnit.FEATURE));
+            var summary = new VectorExtraction(
+                    layers.values().stream().map(GisVectorLayer::getId).toList(),
+                    sourceFeatures,
+                    statistics[1],
+                    statistics[2],
+                    statistics[3],
+                    emptyGeometryFeatures[0],
+                    counts);
             // 空集合和无位置记录已进入来源资源，不为它们创建虚构的空间工作图层。
             if (!layers.isEmpty()) {
-                resources.importWorking(
+                resources.buildWorkingPackage(
                         resourceId,
                         source,
+                        fileGroup,
                         List.copyOf(layers.values()),
-                        committedParts[0],
+                        summary,
                         claimGuard,
                         heartbeat,
+                        verifySources,
                         progress);
             }
             if (invalidGeometries[0] > 0) {
@@ -329,14 +342,7 @@ public class VectorLayerService {
                         invalidGeometries[0],
                         geometryIssues);
             }
-            return new VectorExtraction(
-                    layers.values().stream().map(GisVectorLayer::getId).toList(),
-                    sourceFeatures,
-                    statistics[1],
-                    statistics[2],
-                    statistics[3],
-                    emptyGeometryFeatures[0],
-                    counts);
+            return summary;
         } finally {
             java.nio.file.Files.deleteIfExists(inputPath);
         }

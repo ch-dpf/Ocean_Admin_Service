@@ -7,7 +7,6 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import org.ocean.admin.gis.progress.ProgressSnapshot;
 import tools.jackson.databind.JsonNode;
 
 /** GIS 文件元数据查询响应对象；嵌套类型用于工作区接入请求及结果。 */
@@ -167,15 +166,11 @@ public class GisFileMetaVO {
             @Schema(description = "规范化的大写工作区编码", example = "DEFAULT") String workspaceCode,
             @Schema(description = "后端配置的规范化绝对根路径；容器部署时为容器内路径") String rootPath) {}
 
-    public record WorkspaceRequest(
+    public record WorkspaceImportRequest(
             @NotBlank @Size(max = 64) String workspaceCode,
             @NotBlank @Size(max = 1000) String relativePath,
             @Schema(description = "目录接入是否包含所有层级子目录，默认false", defaultValue = "false")
                     Boolean includeSubdirectories,
             String vectorPlacement) {}
 
-    public record WorkspaceItem(
-            Long fileMetaId, String relativePath, String status, String errorMessage) {}
-
-    public record WorkspaceSubmission(Long dataSetId, ProgressSnapshot.Reference progress) {}
 }

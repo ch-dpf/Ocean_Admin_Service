@@ -2,7 +2,6 @@ package org.ocean.admin.gis.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
-import jakarta.annotation.Resource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.ocean.admin.gis.config.TaskExecutionConfig.IngestionCapacity;
@@ -37,12 +36,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
-import java.util.function.Supplier;
 
 /** 接入批次的来源核验、文件组装与内容去重；完成后交给文件组生命周期管理。 */
 @Service
@@ -60,36 +55,28 @@ public class FileGroupAssemblyService {
     private final TransactionTemplate transactions;
     private final IngestionCapacity capacity;
 
-    @Resource(name = "workspaceFileExecutor")
-    private Executor inputExecutor;
-
-    /** 数据集锁将同一数据集的组装和规范指纹分配串行化。 */
-    public List<Long> assembleIngestion(String progressId) {
-        return assembleIngestion(progressId, null);
-    }
-
-    /** 局部组装的范围必须由调用端确认，文件组的配套范围不再变化。 */
-    public List<Long> assembleIngestion(String progressId, Set<Long> closedFileIds) {
+    /** 文件组内顺序核验，禁止在接入线程中提交子任务再等待同池执行。 */
+    public List<Long> assembleFileGroup(String progressId, Set<Long> fileIds, Runnable claimGuard, Runnable heartbeat) {
         if (progressId == null || progressId.isBlank()) {
             throw new IllegalArgumentException("接入进度不能为空");
         }
-        if (closedFileIds != null && closedFileIds.isEmpty()) {
+        if (fileIds.isEmpty()) {
             return List.of();
         }
         List<GisFileMeta> incoming =
                 files.selectList(
                         waitingFiles(progressId)
-                                .in(closedFileIds != null, GisFileMeta::getId, closedFileIds));
+                                .in(GisFileMeta::getId, fileIds));
         if (incoming.isEmpty()) {
             return List.of();
         }
-        Map<Long, SourceSnapshot> snapshots = prepareSources(progressId, incoming);
+        Map<Long, SourceSnapshot> snapshots = prepareSources(progressId, incoming, claimGuard, heartbeat);
         List<Long> ready = new ArrayList<>();
         for (Long dataSetId :
                 incoming.stream().map(GisFileMeta::getDataSetId).distinct().sorted().toList()) {
             List<Long> entries =
                     transactions.execute(
-                            status -> assembleDataSet(dataSetId, progressId, snapshots));
+                            status -> assembleDataSet(dataSetId, progressId, snapshots, claimGuard));
             if (entries != null) {
                 ready.addAll(entries);
             }
@@ -103,15 +90,15 @@ public class FileGroupAssemblyService {
                 .eq(GisFileMeta::getFileStatus, "READY")
                 .eq(GisFileMeta::getMetadataStatus, "WAITING")
                 .isNull(GisFileMeta::getFileGroupId)
-                .apply("metadata_lease_expires_at > CURRENT_TIMESTAMP")
                 .orderByAsc(GisFileMeta::getId);
     }
 
     private List<Long> assembleDataSet(
-            Long dataSetId, String progressId, Map<Long, SourceSnapshot> snapshots) {
+            Long dataSetId, String progressId, Map<Long, SourceSnapshot> snapshots, Runnable claimGuard) {
         if (dataSets.selectActiveByIdForUpdate(dataSetId) == null) {
             throw new IllegalStateException("数据集已删除");
         }
+        claimGuard.run();
         List<GisFileMeta> unassigned =
                 files.selectList(
                         waitingFiles(progressId)
@@ -521,7 +508,7 @@ public class FileGroupAssemblyService {
 
     /** 摘要和格式头读取全部在领取数据集行锁前完成，单个源失败不阻断其他输入。 */
     private Map<Long, SourceSnapshot> prepareSources(
-            String progressId, List<GisFileMeta> incoming) {
+            String progressId, List<GisFileMeta> incoming, Runnable claimGuard, Runnable heartbeat) {
         Map<Long, GisFileMeta> candidates = new LinkedHashMap<>();
         for (GisFileMeta file : incoming) {
             candidates.put(file.getId(), file);
@@ -550,21 +537,16 @@ public class FileGroupAssemblyService {
             }
         }
         Map<Long, SourceSnapshot> snapshots = new LinkedHashMap<>();
-        try (var work =
-                new InputQueue<Map.Entry<Long, SourceSnapshot>>(
-                        inputExecutor,
-                        capacity,
-                        result -> snapshots.put(result.getKey(), result.getValue()))) {
-            for (GisFileMeta file : candidates.values()) {
-                work.submit(() -> Map.entry(file.getId(), prepareSource(progressId, file)));
-            }
+        for (GisFileMeta file : candidates.values()) {
+            claimGuard.run();
+            snapshots.put(file.getId(), prepareSource(progressId, file, heartbeat));
         }
         return Map.copyOf(snapshots);
     }
 
-    private SourceSnapshot prepareSource(String progressId, GisFileMeta file) {
+    private SourceSnapshot prepareSource(String progressId, GisFileMeta file, Runnable heartbeat) {
         if (!progressId.equals(file.getIngestProgressId())) {
-            return prepareSource(file, ignored -> {});
+            return prepareSource(file, ignored -> heartbeat.run());
         }
         String fileKey = "verify:" + file.getId();
         long total = file.getSizeBytes();
@@ -575,6 +557,7 @@ public class FileGroupAssemblyService {
             return prepareSource(
                     file,
                     count -> {
+                        heartbeat.run();
                         read[0] += count;
                         if (total > 0) {
                             report.accept(
@@ -599,80 +582,6 @@ public class FileGroupAssemblyService {
             progress.reportIngestionFile(progressId, fileKey, file.getOriginalName(), stage);
         } catch (RuntimeException ex) {
             log.debug("来源校验进度不可用: fileId={}", file.getId(), ex);
-        }
-    }
-
-    /** 输入队列只限制在途工作，生产者在队列满时等待真实任务完成。 */
-    static final class InputQueue<T> implements AutoCloseable {
-        private final Executor executor;
-        private final IngestionCapacity capacity;
-        private final Consumer<T> results;
-        private final List<CompletableFuture<T>> pending = new ArrayList<>();
-
-        InputQueue(Executor executor, IngestionCapacity capacity, Consumer<T> results) {
-            this.executor = executor;
-            this.capacity = capacity;
-            this.results = results;
-        }
-
-        void submit(Supplier<T> task) {
-            // 保留一个待运行输入，让容量控制能观察到持续的积压。
-            while (pending.size() >= capacity.workspaceParallelism() + 1) {
-                takeResult();
-            }
-            try {
-                pending.add(CompletableFuture.supplyAsync(() -> run(task), executor));
-            } catch (RejectedExecutionException busy) {
-                // 共享队列已满时由生产者等待额度，避免掉任务或无限制排队。
-                results.accept(run(task));
-            }
-        }
-
-        private T run(Supplier<T> task) {
-            try (var permit = capacity.acquireWorkspace()) {
-                return task.get();
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("输入准备被中断", interrupted);
-            }
-        }
-
-        private void takeResult() {
-            CompletableFuture.anyOf(pending.toArray(CompletableFuture[]::new))
-                    .handle((result, error) -> null)
-                    .join();
-            for (var iterator = pending.iterator(); iterator.hasNext(); ) {
-                var completed = iterator.next();
-                if (!completed.isDone()) {
-                    continue;
-                }
-                iterator.remove();
-                results.accept(completed.join());
-                return;
-            }
-        }
-
-        void drain() {
-            RuntimeException failure = null;
-            while (!pending.isEmpty()) {
-                try {
-                    takeResult();
-                } catch (RuntimeException error) {
-                    if (failure == null) {
-                        failure = error;
-                    } else if (failure != error) {
-                        failure.addSuppressed(error);
-                    }
-                }
-            }
-            if (failure != null) {
-                throw failure;
-            }
-        }
-
-        @Override
-        public void close() {
-            drain();
         }
     }
 
@@ -869,13 +778,8 @@ public class FileGroupAssemblyService {
                 && format.isRaster()
                 && "tab".equals(GisFileFormat.extension(member.getOriginalName()))
                 && isRasterTab(member, snapshots)) {
-            var reference =
-                    java.util.regex.Pattern.compile("(?im)^\\s*File\\s+\"([^\"]+)\"")
-                            .matcher(sourceHeader(member, snapshots));
-            if (reference.find()) {
-                return reference.group(1).equalsIgnoreCase(entry.getOriginalName());
-            }
-            return false;
+            String reference = rasterTabReference(sourceHeader(member, snapshots));
+            return entry.getOriginalName().equalsIgnoreCase(reference);
         }
         return matches(entry, member);
     }
@@ -927,6 +831,14 @@ public class FileGroupAssemblyService {
             }
         }
         return value;
+    }
+
+    static String rasterTabReference(String header) {
+        if (!header.matches("(?is).*\\bType\\s+RASTER\\b.*")) {
+            return null;
+        }
+        var reference = java.util.regex.Pattern.compile("(?im)^\\s*File\\s+\"([^\"]+)\"").matcher(header);
+        return reference.find() ? reference.group(1) : null;
     }
 
     private boolean isRasterTab(GisFileMeta file, Map<Long, SourceSnapshot> snapshots) {

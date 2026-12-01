@@ -16,9 +16,6 @@ public record GisUploadChunkCommand(
         String vectorPlacement) {
 
     public GisUploadChunkCommand {
-        if (vectorPlacement == null || vectorPlacement.isBlank()) {
-            throw new IllegalArgumentException("矢量归组方式不能为空");
-        }
         if (requestId == null || requestId.isBlank()) {
             throw new IllegalArgumentException("上传请求标识不能为空");
         }

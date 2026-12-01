@@ -2,14 +2,15 @@ package org.ocean.admin.gis.entity;
 
 import lombok.Data;
 
-/** 文件中单个图层的空间元数据，几何以 WKT 在应用与 PostGIS 之间传递。 */
+/** 当前组装修订中单个栅格集合的空间元数据。 */
 @Data
-public class GisFileSpatialMetadata {
+public class GisRasterSpatialMetadata {
     private Long id;
     private Long fileMetaId;
+    private Long fileGroupId;
+    private Long inputRevision;
     private String layerKey;
     private String layerName;
-    private String dataKind;
     private String sourceCrsCode;
     private String sourceCrsWkt;
     /** 源 CRS 坐标轴单位，独立于统一米制分辨率。 */
@@ -23,7 +24,7 @@ public class GisFileSpatialMetadata {
     /** 源像元在 Web Mercator 赤道处的名义米制间距；无法识别源 CRS 时使用有效域投影采样间距。 */
     private Double resolutionX;
     private Double resolutionY;
-    /** 栅格分辨率统一为 m；矢量没有像元分辨率。 */
+    /** 栅格分辨率统一为 m。 */
     private String resolutionUnit;
     private String tileMatrixSetId;
     private Integer tileWidth;

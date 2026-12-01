@@ -4,24 +4,34 @@
     <select id="selectDataSetFootprints" resultType="org.ocean.admin.gis.vo.GisDataSetVO$FootprintRow">
         WITH layers AS MATERIALIZED (
             SELECT fm.data_set_id, fm.id AS file_id, sm.id AS layer_id, sm.data_kind,
-                   sm.raster_width, sm.raster_height, ST_Envelope(sm.geographic_extent) AS box
-            FROM ocean_gis.gis_file_spatial_metadata sm
+                   sm.raster_width, sm.raster_height, sm.geographic_extent, ST_Envelope(sm.geographic_extent) AS box
+            FROM (
+                SELECT r.id, r.file_meta_id, 'RASTER' AS data_kind, r.raster_width, r.raster_height,
+                       r.geographic_extent
+                FROM ocean_gis.gis_raster_spatial_metadata r
+                JOIN ocean_gis.gis_file_group g ON g.id = r.file_group_id AND g.input_revision = r.input_revision
+                UNION ALL
+                SELECT v.id, g.entry_file_id, 'VECTOR', NULL, NULL, v.geographic_extent
+                FROM ocean_gis.gis_vector_source_layer v
+                JOIN ocean_gis.gis_file_group g ON g.id = v.file_group_id AND g.input_revision = v.input_revision
+            ) sm
             JOIN ocean_gis.gis_file_meta fm ON fm.id = sm.file_meta_id
-            WHERE fm.deleted = 0 AND fm.file_status = 'READY' AND fm.metadata_status = 'COMPLETED'
+            WHERE fm.deleted = 0 AND fm.file_status = 'READY'
+              AND (sm.data_kind = 'VECTOR' OR fm.metadata_status = 'COMPLETED')
               AND sm.geographic_extent IS NOT NULL
               AND fm.data_set_id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         ), halves AS MATERIALIZED (
             <!-- 常规图层只读外接框。仅对横跨两半球的大跨度多部件图层检查经度分片。 -->
             SELECT l.layer_id, sides.west, sides.east
-            FROM layers l JOIN ocean_gis.gis_file_spatial_metadata sm ON sm.id = l.layer_id
+            FROM layers l
             CROSS JOIN LATERAL (
                 SELECT ST_SetSRID(ST_Extent(p.geom) FILTER (WHERE ST_XMin(p.geom) &lt; 0)::geometry, 4326) AS west,
                        ST_SetSRID(ST_Extent(p.geom) FILTER (WHERE ST_XMin(p.geom) >= 0)::geometry, 4326) AS east
-                FROM ST_Dump(sm.geographic_extent) p
+                FROM ST_Dump(l.geographic_extent) p
             ) sides
             WHERE ST_XMin(l.box) &lt; 0 AND ST_XMax(l.box) > 0
-              AND ST_XMax(l.box) - ST_XMin(l.box) > 180 AND ST_NumGeometries(sm.geographic_extent) > 1
+              AND ST_XMax(l.box) - ST_XMin(l.box) > 180 AND ST_NumGeometries(l.geographic_extent) > 1
         ), boxes AS (
             SELECT l.data_set_id, l.file_id, l.layer_id, l.data_kind, l.raster_width, l.raster_height, part.box
             FROM layers l LEFT JOIN halves h ON h.layer_id = l.layer_id
@@ -66,32 +76,6 @@
         AND (metadata_status = 'QUEUED'
              OR (metadata_status = 'RUNNING' AND metadata_lease_expires_at &lt; CURRENT_TIMESTAMP))
     </sql>
-    <select id="releaseIngestion" resultType="long" affectData="true" flushCache="true">
-        UPDATE ocean_gis.gis_file_meta
-        SET metadata_status = 'QUEUED', metadata_lease_expires_at = NULL, update_time = CURRENT_TIMESTAMP
-        WHERE deleted = 0 AND file_status = 'READY' AND metadata_status = 'WAITING'
-          AND ingest_progress_id = #{progressId} AND metadata_lease_expires_at &gt; CURRENT_TIMESTAMP
-        RETURNING id
-    </select>
-    <update id="renewIngestionWaiting">
-        UPDATE ocean_gis.gis_file_meta SET metadata_lease_expires_at = #{leaseExpiresAt}
-        WHERE deleted = 0 AND metadata_status = 'WAITING' AND ingest_progress_id = #{progressId}
-          AND metadata_lease_expires_at &gt; CURRENT_TIMESTAMP
-    </update>
-    <select id="expireIngestionWaiting" resultType="long" affectData="true" flushCache="true">
-        UPDATE ocean_gis.gis_file_meta
-        SET metadata_status = 'FAILED', metadata_lease_expires_at = NULL,
-            metadata_version = metadata_version + 1, metadata_error_code = 'INGESTION_INTERRUPTED',
-            metadata_error_message = '数据接入已中断，请删除失败记录后重新录入', update_time = CURRENT_TIMESTAMP
-        WHERE deleted = 0 AND metadata_status = 'WAITING'
-          AND metadata_lease_expires_at &lt;= CURRENT_TIMESTAMP
-        RETURNING id
-    </select>
-    <select id="selectCandidates" resultType="long">
-        SELECT id FROM ocean_gis.gis_file_meta
-        WHERE <include refid="eligible"/>
-        ORDER BY create_time, id LIMIT #{limit}
-    </select>
     <select id="claim" resultType="org.ocean.admin.gis.entity.GisFileMeta" affectData="true" flushCache="true">
         UPDATE ocean_gis.gis_file_meta
         SET metadata_status = 'RUNNING', metadata_version = metadata_version + 1,
@@ -109,7 +93,7 @@
         FOR UPDATE
     </select>
     <delete id="deleteByFileId">
-        DELETE FROM ocean_gis.gis_file_spatial_metadata WHERE file_meta_id = #{id}
+        DELETE FROM ocean_gis.gis_raster_spatial_metadata WHERE file_meta_id = #{id}
     </delete>
     <update id="renewLease">
         UPDATE ocean_gis.gis_file_meta
@@ -118,39 +102,21 @@
           AND metadata_status = 'RUNNING' AND deleted = 0 AND file_status = 'READY'
           AND metadata_lease_expires_at &gt; CURRENT_TIMESTAMP
     </update>
-    <update id="invalidateDataSetRasters">
-        WITH previous AS MATERIALIZED (
-            SELECT id FROM ocean_gis.gis_file_meta
-            WHERE data_set_id = #{dataSetId} AND file_status = 'READY'
-              AND extension IN ('tif', 'tiff')
-            ORDER BY id FOR UPDATE
-        )
-        UPDATE ocean_gis.gis_file_meta fm
-        SET metadata_status = CASE WHEN fm.metadata_status = 'WAITING' THEN 'WAITING' ELSE 'QUEUED' END,
-            metadata_version = fm.metadata_version + 1,
-            representative_longitude = NULL, representative_latitude = NULL,
-            representative_layer_key = NULL, representative_extent_kind = NULL,
-            metadata_lease_expires_at = CASE WHEN fm.metadata_status = 'WAITING' THEN fm.metadata_lease_expires_at ELSE NULL END,
-            metadata_error_code = NULL,
-            metadata_error_message = NULL, metadata_extracted_at = NULL,
-            update_time = CURRENT_TIMESTAMP
-        FROM previous p WHERE fm.id = p.id
-    </update>
     <insert id="insert">
-        INSERT INTO ocean_gis.gis_file_spatial_metadata
-        (id, file_meta_id, layer_key, layer_name, data_kind, source_crs_code, source_crs_wkt,
-         source_unit, source_extent, extent_kind, raster_width, raster_height,
+        INSERT INTO ocean_gis.gis_raster_spatial_metadata
+        (id, file_meta_id, file_group_id, input_revision, layer_key, layer_name, source_crs_code, source_crs_wkt,
+         source_unit, source_extent, geographic_extent, extent_kind, raster_width, raster_height,
          band_count, resolution_x, resolution_y, resolution_unit, tile_matrix_set_id,
          tile_width, tile_height, recommended_max_zoom, calculation_details, extra_metadata)
-        VALUES (#{item.id}, #{item.fileMetaId}, #{item.layerKey}, #{item.layerName}, #{item.dataKind},
+        VALUES (#{item.id}, #{item.fileMetaId}, #{item.fileGroupId}, #{item.inputRevision}, #{item.layerKey}, #{item.layerName},
          #{item.sourceCrsCode}, #{item.sourceCrsWkt}, #{item.sourceUnit}, CAST(#{item.sourceExtent} AS jsonb),
-          #{item.extentKind}, #{item.rasterWidth},
+         ST_GeomFromText(#{item.geographicExtent}, 4326), #{item.extentKind}, #{item.rasterWidth},
          #{item.rasterHeight}, #{item.bandCount}, #{item.resolutionX}, #{item.resolutionY},
          #{item.resolutionUnit}, #{item.tileMatrixSetId}, #{item.tileWidth}, #{item.tileHeight},
          #{item.recommendedMaxZoom}, CAST(#{item.calculationDetails} AS jsonb), CAST(#{item.extraMetadata} AS jsonb))
     </insert>
-    <select id="selectByFileIds" resultType="org.ocean.admin.gis.entity.GisFileSpatialMetadata">
-        SELECT sm.id, sm.file_meta_id, sm.layer_key, sm.layer_name, sm.data_kind,
+    <select id="selectByFileIds" resultType="org.ocean.admin.gis.entity.GisRasterSpatialMetadata">
+        SELECT sm.id, sm.file_meta_id, sm.file_group_id, sm.input_revision, sm.layer_key, sm.layer_name,
                sm.source_crs_code, sm.source_crs_wkt, sm.source_unit,
                sm.source_extent::text AS source_extent,
                sm.raster_width, sm.raster_height, sm.band_count, sm.resolution_x, sm.resolution_y,
@@ -165,10 +131,27 @@
                    , ST_XMax(Box3D(sm.geographic_extent)) AS east
                    , ST_YMax(Box3D(sm.geographic_extent)) AS north
                </if>
-        FROM ocean_gis.gis_file_spatial_metadata sm
+        FROM ocean_gis.gis_raster_spatial_metadata sm
         JOIN ocean_gis.gis_file_meta fm ON fm.id = sm.file_meta_id AND fm.metadata_status = 'COMPLETED'
+        JOIN ocean_gis.gis_file_group g ON g.id = sm.file_group_id AND g.input_revision = sm.input_revision AND g.deleted = 0
         WHERE sm.file_meta_id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         ORDER BY sm.file_meta_id, sm.layer_key
+    </select>
+    <select id="selectVectorByFileIds" resultType="org.ocean.admin.gis.entity.GisVectorSourceLayer">
+        SELECT sl.id, g.entry_file_id, sl.layer_key, sl.layer_name, sl.source_crs,
+            sl.source_extent::text AS source_extent, sl.schema_definition::text AS schema_json
+            <if test="includeGeometry">
+                , ST_AsText(sl.geographic_extent) AS geographic_extent
+                , ST_XMin(Box3D(sl.geographic_extent)) AS west
+                , ST_YMin(Box3D(sl.geographic_extent)) AS south
+                , ST_XMax(Box3D(sl.geographic_extent)) AS east
+                , ST_YMax(Box3D(sl.geographic_extent)) AS north
+            </if>
+        FROM ocean_gis.gis_vector_source_layer sl
+        JOIN ocean_gis.gis_file_group g ON g.id = sl.file_group_id AND g.input_revision = sl.input_revision
+        WHERE g.deleted = 0 AND g.entry_file_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY g.entry_file_id, sl.layer_key
     </select>
 </mapper>

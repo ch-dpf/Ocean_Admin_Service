@@ -2,6 +2,7 @@ package org.ocean.admin.gis.service;
 
 import org.ocean.admin.gis.mapper.GisVectorResourceMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.ocean.admin.gis.entity.GisFileFormat;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,6 +46,7 @@ public class FileGroupService {
     private final TransactionTemplate transactions;
     private final ApplicationEventPublisher events;
     private final FileFormatService formats;
+    private final IngestionBatchService ingestionBatches;
 
     @Transactional(readOnly = true)
     public GisFileGroup getRequired(Long groupId) {
@@ -279,6 +282,12 @@ public class FileGroupService {
     }
 
     public void retry(Long id) {
+        String errorCode = getRequired(id).getErrorCode();
+        if (Set.of("DRIVER_UNAVAILABLE", "GDAL_DRIVER_UNAVAILABLE", "GDAL_UNAVAILABLE")
+                .contains(Objects.toString(errorCode, ""))) {
+            // 用户修复读取环境后可直接重试，探测期间不持有文件组行锁。
+            formats.refreshCapabilities();
+        }
         transactions.executeWithoutResult(
                 status -> {
                     GisFileGroup group = requireLocked(id);
@@ -319,8 +328,7 @@ public class FileGroupService {
         }
         setState(group, "COMPLETE", "QUEUED", null, null);
         groups.updateState(group);
-        events.publishEvent(
-                new FileSpatialMetadataService.MetadataReady(List.of(group.getEntryFileId())));
+        ingestionBatches.enqueueReprocessing(group);
     }
 
     /** 旧物理文件删除接口在完成成员删除后调用，禁止留下可复用的陈旧指纹。 */
@@ -461,5 +469,67 @@ public class FileGroupService {
     String optionsError(GisFileFormat format, String options) {
         return formats.validateReadOptions(
                 format, json.readTree(options == null ? "{}" : options), true);
+    }
+
+    /** 按文件来源发现不可用时立即使空间查询失效，同时撤销旧提取任务的提交资格。 */
+    public void markSourceUnavailable(Long fileId, String code, String message) {
+        transactions.executeWithoutResult(
+                status -> {
+                    GisFileMeta located = files.selectById(fileId);
+                    if (located == null || !"WORKSPACE".equals(located.getSourceType())) {
+                        return;
+                    }
+                    if (dataSets.selectActiveByIdForUpdate(located.getDataSetId()) == null) {
+                        return;
+                    }
+                    located = files.selectById(fileId);
+                    if (located == null) {
+                        return;
+                    }
+                    GisFileGroup group =
+                            located.getFileGroupId() == null
+                                    ? null
+                                    : groups.lock(located.getFileGroupId());
+                    Long entryId =
+                            group == null || group.getEntryFileId() == null
+                                    ? fileId
+                                    : group.getEntryFileId();
+                    GisFileMeta source = files.selectActiveByIdForUpdate(entryId);
+                    if (source == null) {
+                        return;
+                    }
+                    if (group != null) {
+                        boolean hadSuccess =
+                                "COMPLETED".equals(group.getParseStatus())
+                                        || "REIMPORT_REQUIRED".equals(group.getParseStatus())
+                                        || gisVectorResourceMapper.countSourceReferences(entryId)
+                                                > 0;
+                        group.setInputRevision(group.getInputRevision() + 1);
+                        group.setFingerprint(null);
+                        group.setAssemblyStatus("BLOCKED");
+                        group.setParseStatus(hadSuccess ? "REIMPORT_REQUIRED" : "PARKED");
+                        group.setErrorCode(code);
+                        group.setErrorMessage(abbreviate(message));
+                        groups.updateState(group);
+                    }
+                    files.update(
+                            null,
+                            new LambdaUpdateWrapper<GisFileMeta>()
+                                    .eq(GisFileMeta::getId, entryId)
+                                    .set(GisFileMeta::getMetadataStatus, "FAILED")
+                                    .setSql("metadata_version = metadata_version + 1")
+                                    .set(GisFileMeta::getMetadataLeaseExpiresAt, null)
+                                    .set(GisFileMeta::getRepresentativeLongitude, null)
+                                    .set(GisFileMeta::getRepresentativeLatitude, null)
+                                    .set(GisFileMeta::getRepresentativeLayerKey, null)
+                                    .set(GisFileMeta::getRepresentativeExtentKind, null)
+                                    .set(GisFileMeta::getMetadataErrorCode, code)
+                                    .set(GisFileMeta::getMetadataErrorMessage, abbreviate(message))
+                                    .set(GisFileMeta::getUpdateTime, LocalDateTime.now()));
+                });
+    }
+
+    private String abbreviate(String message) {
+        return message == null ? null : message.substring(0, Math.min(message.length(), 1000));
     }
 }

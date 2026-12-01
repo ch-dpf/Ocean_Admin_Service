@@ -1,8 +1,6 @@
 package org.ocean.admin.gis.ingestion.vector;
 
-import org.geotools.referencing.CRS;
 import org.ocean.admin.gis.entity.GisFileFormat;
-import org.ocean.admin.gis.entity.GisFileSpatialMetadata;
 import org.ocean.admin.gis.ingestion.VectorIngestionReader;
 import org.ocean.admin.gis.progress.ProgressStage;
 import org.ocean.admin.gis.progress.ProgressUnit;
@@ -11,12 +9,12 @@ import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+import org.locationtech.jts.geom.Envelope;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
@@ -38,9 +36,8 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
         return new ReadOptions(explicitSourceCrs);
     }
 
-    public static void readMetadata(
+    public static ObjectNode describeSource(
             Path path,
-            GisFileSpatialMetadata metadata,
             Runnable heartbeat,
             Consumer<ProgressStage> progress,
             GeoJsonFeatureReader geoJsonReader,
@@ -77,19 +74,19 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
                 throw new ReadException("INVALID_GEOJSON", "GeoJSON 根节点之后存在额外内容");
             }
         }
-        metadata.setDataKind("VECTOR");
-        metadata.setExtentKind("VECTOR_ENVELOPE");
-        metadata.setSourceCrsCode("OGC:CRS84");
-        metadata.setSourceCrsWkt(CRS.decode("EPSG:4326", true).toWKT());
-        metadata.setSourceUnit("degree");
-        metadata.setSourceExtent("null");
-        Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put("featureCount", description.features);
-        extra.put("geometryTypes", description.types);
-        if (description.declaredCrs != null) {
-            extra.put("declaredCrs", description.declaredCrs);
+        ObjectNode result = objectMapper.createObjectNode();
+        result.put("featureCount", description.features);
+        result.set("geometryTypes", objectMapper.valueToTree(description.types));
+        if (!description.bounds.isNull()) {
+            result.putArray("sourceExtent")
+                    .add(description.bounds.getMinX())
+                    .add(description.bounds.getMinY())
+                    .add(description.bounds.getMaxX())
+                    .add(description.bounds.getMaxY());
         }
-        metadata.setExtraMetadata(objectMapper.writeValueAsString(extra));
+        if (description.declaredCrs != null) {
+            result.put("declaredCrs", description.declaredCrs);
+        }
         progress.accept(
                 ProgressStage.determinate(
                         "GEOJSON_PARSING",
@@ -97,6 +94,7 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
                         totalBytes,
                         totalBytes,
                         ProgressUnit.BYTE));
+        return result;
     }
 
     /** 流式读取几何坐标，跳过属性，不把整个大型 GeoJSON 加载进内存。 */
@@ -161,7 +159,7 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
                     if (value != JsonToken.START_ARRAY) {
                         throw new ReadException("INVALID_GEOJSON", "coordinates 必须为数组");
                     }
-                    validateCoordinates(parser, heartbeat, 0);
+                    validateCoordinates(parser, heartbeat, description.bounds, 0);
                 }
                 default -> parser.skipChildren();
             }
@@ -178,6 +176,9 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
             case "GeometryCollection" -> {
                 requireMember(members, "geometries");
                 description.types.add(type);
+                if (depth == 0) {
+                    description.features++;
+                }
             }
             case "Point",
                     "MultiPoint",
@@ -187,6 +188,9 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
                     "MultiPolygon" -> {
                 requireMember(members, "coordinates");
                 description.types.add(type);
+                if (depth == 0) {
+                    description.features++;
+                }
             }
             default -> throw new ReadException("INVALID_GEOJSON", "未知 GeoJSON 类型: " + type);
         }
@@ -198,7 +202,7 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
         }
     }
 
-    private static void validateCoordinates(JsonParser parser, Runnable heartbeat, int depth)
+    private static void validateCoordinates(JsonParser parser, Runnable heartbeat, Envelope bounds, int depth)
             throws Exception {
         if (depth > 8) {
             throw new ReadException("INVALID_GEOJSON", "坐标数组嵌套过深");
@@ -214,7 +218,7 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
                     throw new ReadException("INVALID_GEOJSON", "坐标数组结构不一致");
                 }
                 nested = true;
-                validateCoordinates(parser, heartbeat, depth + 1);
+                validateCoordinates(parser, heartbeat, bounds, depth + 1);
             } else if (parser.currentToken() != null
                     && parser.currentToken().isNumeric()
                     && !nested) {
@@ -239,9 +243,11 @@ public final class GeoJsonIngestionReader implements VectorIngestionReader {
         if (count < 2 || longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {
             throw new ReadException("INVALID_GEOJSON", "GeoJSON 坐标必须为合法的经度/纬度");
         }
+        bounds.expandToInclude(longitude, latitude);
     }
 
     private static final class VectorDescription {
+        private final Envelope bounds = new Envelope();
         private final Set<String> types = new TreeSet<>();
         private long features;
         private String declaredCrs;

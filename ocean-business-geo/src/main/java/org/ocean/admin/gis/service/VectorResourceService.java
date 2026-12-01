@@ -24,8 +24,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /** 原始集合、工作存储转换与发布快照的生命周期；文件安装完成后才登记可读资源。 */
 @Service
@@ -54,13 +56,15 @@ public class VectorResourceService {
         return store.path(storage.vectorKey(dataSetId, id, "ndjson"));
     }
 
-    public void importWorking(
+    public void buildWorkingPackage(
             long id,
             GisFileMeta source,
+            GisFileGroup group,
             List<GisVectorLayer> layers,
-            long featureCount,
+            VectorLayerService.VectorExtraction summary,
             Runnable guard,
             Runnable heartbeat,
+            Runnable verifySources,
             java.util.function.Consumer<ProgressStage> progress)
             throws IOException {
         ObjectNode definition = workingDefinition(source.getDataSetId());
@@ -72,11 +76,15 @@ public class VectorResourceService {
                             source.getDataSetId(),
                             id,
                             definition,
-                            featureCount,
+                            summary.parts(),
                             heartbeat,
                             progress);
+            verifySources.run();
+            definition.set("ingestionSummary", json.valueToTree(summary));
             var resource =
                     resource(id, source.getDataSetId(), source.getId(), "WORKING", definition);
+            resource.setFileGroupId(group.getId());
+            resource.setInputRevision(group.getInputRevision());
             transactions.executeWithoutResult(
                     tx -> {
                         guard.run();
@@ -97,6 +105,30 @@ public class VectorResourceService {
                         store.path(storage.vectorKey(source.getDataSetId(), id, "gpkg")));
             }
         }
+    }
+
+    /** 工作包和待发布图层安全落库后，可绕过转换直接完成同一修订的发布。 */
+    public VectorLayerService.VectorExtraction resumeWorkingPackage(GisFileGroup group) throws IOException {
+        var resource = gisVectorResourceMapper.unpublishedWorkingPackage(group.getId(), group.getInputRevision());
+        if (resource == null) {
+            return null;
+        }
+        Path path = store.path(resource.getStorageKey());
+        if (!Files.isRegularFile(path) || Files.size(path) != resource.getSizeBytes()) {
+            return null;
+        }
+        var summary = json.treeToValue(
+                json.readTree(resource.getDefinitionJson()).path("ingestionSummary"),
+                VectorLayerService.VectorExtraction.class);
+        Set<Long> layers = gisVectorFeatureMapper.layersBySource(group.getEntryFileId()).stream()
+                .filter(layer -> "IMPORTING".equals(layer.getLayerStatus()))
+                .filter(layer -> Objects.equals(layer.getResourceId(), resource.getId()))
+                .map(GisVectorLayer::getId)
+                .collect(Collectors.toSet());
+        if (layers.isEmpty() || !layers.equals(Set.copyOf(summary.layerIds()))) {
+            return null;
+        }
+        return summary;
     }
 
     private ObjectNode workingDefinition(Long dataSetId) {
@@ -295,7 +327,7 @@ public class VectorResourceService {
         return tile.finish();
     }
 
-    public void capture(
+    public void buildSourcePackage(
             GisFileMeta source,
             GisFileGroup group,
             List<GisFileMeta> members,
@@ -317,6 +349,8 @@ public class VectorResourceService {
                             source.getId(),
                             "SOURCE",
                             context.packageResult());
+            resource.setFileGroupId(group.getId());
+            resource.setInputRevision(group.getInputRevision());
             try {
                 transactions.executeWithoutResult(
                         tx -> {
@@ -329,6 +363,8 @@ public class VectorResourceService {
                             for (JsonNode node : context.packageResult().path("layers")) {
                                 var layer = new GisVectorSourceLayer();
                                 layer.setId(IdWorker.getId());
+                                layer.setFileGroupId(group.getId());
+                                layer.setInputRevision(group.getInputRevision());
                                 layer.setResourceId(id);
                                 layer.setLayerKey(node.path("key").asText());
                                 layer.setLayerName(node.path("name").asText());
@@ -336,7 +372,7 @@ public class VectorResourceService {
                                 layer.setFeatureCount(node.path("featureCount").asLong());
                                 layer.setSourceCrs(node.path("sourceCrs").asText(null));
                                 layer.setSchemaJson(json.writeValueAsString(node));
-                                gisVectorResourceMapper.insertSourceLayer(layer);
+                                gisVectorResourceMapper.saveSourceLayer(layer);
                             }
                         });
             } catch (RuntimeException ex) {
@@ -368,7 +404,7 @@ public class VectorResourceService {
     public JsonNode sourceFeatures(Long sourceLayerId, long after, int limit, Long fid)
             throws IOException {
         var layer = gisVectorResourceMapper.sourceLayer(sourceLayerId);
-        if (layer == null) {
+        if (layer == null || layer.getResourceId() == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "原始要素集合不存在");
         }
         var resource = require(layer.getResourceId());
@@ -434,7 +470,7 @@ public class VectorResourceService {
     /** 同一页同时返回属性、原坐标图形和地图图形，数量取当前冻结快照的统计。 */
     public JsonNode previewSource(Long sourceLayerId, long after, int limit) throws IOException {
         var layer = gisVectorResourceMapper.sourceLayer(sourceLayerId);
-        if (layer == null) {
+        if (layer == null || layer.getResourceId() == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "原始集合不存在");
         }
         var resource = require(layer.getResourceId());
@@ -515,54 +551,26 @@ public class VectorResourceService {
     @Transactional(rollbackFor = Exception.class)
     public GisVectorResource convert(Long dataSetId, String target, String ifMatch)
             throws IOException {
+        if (!"GPKG".equals(target)) {
+            throw new IllegalArgumentException("工作要素仅支持转存至 GPKG");
+        }
         var state = styles.require(dataSetId, true);
         finishPending(dataSetId);
         VectorDataSetStyleService.requireMatch(
                 ifMatch, "\"storage-" + dataSetId + "-" + state.getDataRevision() + "\"");
-        if (!Set.of("GPKG", "POSTGIS").contains(target)) {
-            throw new IllegalArgumentException("存储类型须为GPKG或POSTGIS");
-        }
         List<GisVectorLayer> layers = gisVectorFeatureMapper.dataSetLayers(dataSetId);
         if (layers.isEmpty()) {
             throw new IllegalArgumentException("没有可转换的工作图层");
         }
-        GisVectorResource resource;
-        if ("GPKG".equals(target)) {
-            // 要素覆盖采用独立样式方案后才能移出外键约束的PostGIS要素表。
-            if (gisVectorStyleMapper.hasFeatureCartography(dataSetId)) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT, "请先将要素配图保存为独立样式方案并移除工作区要素覆盖，再转换存储");
-            }
-            resource = freeze(dataSetId, "WORKING");
-            for (var layer : layers) {
-                gisVectorFeatureMapper.assignResource(layer.getId(), resource.getId());
-                gisVectorFeatureMapper.purgeLayerFeatures(layer.getId());
-            }
-        } else {
-            resource = new GisVectorResource();
-            resource.setId(IdWorker.getId());
-            resource.setDataSetId(dataSetId);
-            resource.setResourceKind("WORKING");
-            resource.setStorageType("POSTGIS");
-            resource.setDataVersion(state.getDataRevision());
-            resource.setSizeBytes(0L);
-            resource.setDefinitionJson("{}");
-            gisVectorResourceMapper.insertResource(resource);
-            var packaged =
-                    layers.stream()
-                            .filter(
-                                    layer ->
-                                            layer.getResourceId() != null
-                                                    && "GPKG"
-                                                            .equals(
-                                                                    require(layer.getResourceId())
-                                                                            .getStorageType()))
-                            .toList();
-            forEachBatch(packaged, gisVectorFeatureMapper::insertFeatures);
-            for (var layer : layers) {
-                gisVectorFeatureMapper.assignResource(layer.getId(), resource.getId());
-                gisVectorFeatureMapper.refreshLayer(layer.getId());
-            }
+        // 要素覆盖采用独立样式方案后才能移出外键约束的 PostGIS 要素表。
+        if (gisVectorStyleMapper.hasFeatureCartography(dataSetId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "请先将要素配图保存为独立样式方案并移除工作区要素覆盖，再转换存储");
+        }
+        GisVectorResource resource = freeze(dataSetId, "WORKING");
+        for (var layer : layers) {
+            gisVectorFeatureMapper.assignResource(layer.getId(), resource.getId());
+            gisVectorFeatureMapper.purgeLayerFeatures(layer.getId());
         }
         gisVectorStyleMapper.bumpDataSetRevision(dataSetId, true, false);
         for (var layer : layers) {

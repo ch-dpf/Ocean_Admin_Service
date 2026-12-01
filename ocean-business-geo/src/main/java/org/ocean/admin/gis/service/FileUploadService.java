@@ -12,14 +12,12 @@ import org.ocean.admin.gis.dto.GisUploadChunkCommand.BatchFile;
 import org.ocean.admin.gis.dto.GisUploadChunkCommand.BatchRequest;
 import org.ocean.admin.gis.dto.TaskStatus;
 import org.ocean.admin.gis.entity.GisDataSet;
-import org.ocean.admin.gis.entity.GisFileFormat;
+import org.ocean.admin.gis.entity.GisDataSetCategory;
 import org.ocean.admin.gis.entity.GisFileMeta;
 import org.ocean.admin.gis.mapper.GisDataSetMapper;
 import org.ocean.admin.gis.mapper.GisFileMetaMapper;
-import org.ocean.admin.gis.mapper.GisFileSpatialMetadataMapper;
 import org.ocean.admin.gis.progress.ProgressSnapshot;
 import org.ocean.admin.gis.progress.ProgressStage;
-import org.ocean.admin.gis.progress.ProgressSummary;
 import org.ocean.admin.gis.progress.ProgressUnit;
 import org.ocean.admin.gis.progress.ProgressUpdate;
 import org.ocean.admin.gis.progress.RealtimeProgressService;
@@ -35,27 +33,24 @@ import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Objects;
 import java.util.function.Consumer;
 
-/** 用持久化批次清单约束文件接收和收口，进度服务只观察已发生的业务结果。 */
+/** 接受上传清单和分片，文件组任务领取后再进行校验与登记。 */
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class FileUploadService {
     private static final String TYPE = "GIS_UPLOAD";
-    private final GisDictionaryService dictionaries;
     private final GisDataSetMapper dataSets;
     private final GisFileMetaMapper files;
-    private final GisFileSpatialMetadataMapper spatial;
     private final FileUploadUtil storage;
     private final FileUploadConfig config;
     private final RealtimeProgressService progress;
-    private final FileSpatialMetadataService metadata;
+    private final IngestionBatchService batches;
     private final VectorDataSetStyleService styles;
     private final DataSetService dataSetService;
     private final TransactionTemplate transactions;
@@ -63,36 +58,24 @@ public class FileUploadService {
     private final IngestionCapacity capacity;
     private final ObjectMapper json;
 
-    public record BatchState(BatchRequest manifest, long totalBytes, BatchResult result) {}
+    public record BatchState(BatchRequest manifest, long totalBytes, boolean sealed) {}
 
-    public record BatchResult(
-            long confirmedBytes, long failedBytes, int failedFiles, boolean released) {
-        TaskStatus status(int fileCount) {
-            if (failedFiles == 0) {
-                return TaskStatus.COMPLETED;
-            }
-            return failedFiles == fileCount ? TaskStatus.FAILED : TaskStatus.PARTIAL_FAILED;
-        }
-    }
-
-    public Map<String, Object> initialize(BatchRequest request, Long operator) {
+    public Map<String, Object> initializeUploadBatch(BatchRequest request, Long operator) {
         if (request == null
                 || request.dataSetId() == null
                 || request.dataSetId() <= 0
                 || request.files() == null
                 || request.files().isEmpty()
                 || request.files().size() > 100
-                || request.files().stream().anyMatch(java.util.Objects::isNull)) {
+                || request.files().stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException("上传文件清单无效");
         }
         String id = progressId(request.requestId(), operator);
         GisDataSet target = requireDataSet(request.dataSetId());
-        String placement = request.vectorPlacement() == null ? "AUTO" : request.vectorPlacement();
-        dictionaries.requireItem("vectorPlacement", placement);
-        if (Long.valueOf(2).equals(target.getCategoryId())) {
+        String placement = null;
+        if (GisDataSetCategory.VECTOR.categoryId().equals(target.getCategoryId())) {
+            placement = Objects.requireNonNullElse(request.vectorPlacement(), "AUTO");
             styles.validatePlacement(target.getId(), placement);
-        } else if (placement.startsWith("X_")) {
-            throw new IllegalArgumentException("仅矢量数据集支持选择内置图层业务分类1");
         }
 
         List<BatchFile> planned =
@@ -115,37 +98,30 @@ public class FileUploadService {
 
         BatchRequest manifest =
                 new BatchRequest(request.requestId(), request.dataSetId(), placement, planned);
-        BatchState current;
+        String title = "客户端接入：" + target.getDataSetName();
         try (UploadLease guard = storage.lockUpload(id)) {
-            current = readBatch(id);
+            BatchState current = readBatch(id);
             if (current == null) {
                 if (files.selectCount(
                                 new LambdaQueryWrapper<GisFileMeta>()
                                         .eq(GisFileMeta::getIngestProgressId, id))
-                        != 0) {
+                        != 0 || batches.isFinished(id)) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "上传标识已使用，请重新初始化批次");
                 }
                 guard.assertOwnership();
-                writeBatch(id, new BatchState(manifest, totalBytes, null));
+                writeBatch(id, new BatchState(manifest, totalBytes, false));
             } else if (!current.manifest().equals(manifest)) {
                 throw new IllegalArgumentException("同一上传标识的文件清单不能变更");
             }
+            batches.openUpload(id, target, operator, title);
         }
-        progress.startIngestion(
-                id,
-                TYPE,
-                "客户端接入：" + target.getDataSetName(),
-                target.getId(),
-                planned.size(),
-                totalBytes);
-        if (current != null && current.result() != null && current.result().released()) {
-            publishSealed(id, current, current.result());
-            return response(id, manifest, current.result().status(planned.size()));
-        }
+        int fileCount = planned.size();
+        long plannedBytes = totalBytes;
+        observe(id, () -> progress.startIngestion(id, TYPE, title, target.getId(), fileCount, plannedBytes));
         return response(id, manifest, TaskStatus.RUNNING);
     }
 
-    public Map<String, Object> uploadChunk(
+    public Map<String, Object> receiveChunk(
             GisUploadChunkCommand command, InputStream input, Long operator) {
         String id = progressId(command.requestId(), operator);
         if (command.chunkSize() > config.getMaxChunkSize().toBytes()) {
@@ -154,291 +130,242 @@ public class FileUploadService {
         BatchState state;
         long nextOffset;
         boolean duplicate;
-        GisFileMeta registered;
-        try (var permit = capacity.tryAcquireUpload()) {
-            if (permit == null) {
-                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "上传繁忙，请稍后重试");
-            }
-            try (UploadLease guard = storage.lockUpload(fileLock(id, command.fileIndex()))) {
-                state = requireBatch(id);
-                validateChunk(state, command);
-                requireDataSet(command.dataSetId());
+        IngestionCapacity.Permit permit = null;
+        // 从排队起保护该文件，封存流程才能区分正在上传和已经中断的成员。
+        try (UploadLease guard = storage.lockUpload(fileLock(id, command.fileIndex()))) {
+            permit = capacity.acquireUpload();
+            guard.assertOwnership();
+            state = requireBatch(id);
+            validateChunk(state, command);
+            requireDataSet(command.dataSetId());
+            long confirmed = storage.uploadConfirmedOffset(id, command.fileIndex());
+            long requestedEnd = command.offset() + command.chunkSize();
+            if (state.sealed() || confirmed == command.fileSize()) {
+                if (requestedEnd > confirmed) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "该批次的文件接收已封存");
+                }
+                storage.verifyReceivedChunk(
+                        command.dataSetId(),
+                        id,
+                        command.fileIndex(),
+                        command.fileName(),
+                        command.offset(),
+                        command.chunkSize(),
+                        input);
+                nextOffset = confirmed;
+                duplicate = true;
+            } else {
+                storage.ensureFreeSpace(
+                        Math.addExact(
+                                Math.max(0L, requestedEnd - confirmed),
+                                config.getMinFreeSpace().toBytes()));
                 String key = fileKey(command.fileIndex());
+                Consumer<ProgressStage> report =
+                        ProgressStage.throttled(
+                                stage -> progress.reportIngestionFile(id, key, command.fileName(), stage));
                 try {
-                    registered =
-                            findRegistered(
+                    var write =
+                            storage.appendChunk(
                                     id,
-                                    state.manifest(),
-                                    state.manifest().files().get(command.fileIndex()));
-                    if (registered != null) {
-                        verifyChunk(id, command, input);
-                        duplicate = true;
-                        nextOffset = command.fileSize();
-                    } else {
-                        if (state.result() != null) {
-                            throw new ResponseStatusException(HttpStatus.CONFLICT, "该批次的文件接收已结束");
-                        }
-                        spatial.renewIngestionWaiting(
-                                id, LocalDateTime.now().plus(config.getIdleTimeout()));
-                        Consumer<ProgressStage> report =
-                                ProgressStage.throttled(
-                                        stage -> {
-                                            progress.reportIngestionFile(
-                                                    id, key, command.fileName(), stage);
-                                            if ("VERIFYING".equals(stage.code())
-                                                    && Long.valueOf(0).equals(stage.completed())) {
-                                                publishConfirmed(id, state);
-                                            }
-                                        });
-                        GisStoredFile stored =
-                                storage.findCompletedFile(
-                                        command.dataSetId(),
-                                        id,
-                                        command.fileIndex(),
-                                        command.fileName(),
-                                        command.fileSize(),
-                                        report);
-                        if (stored != null) {
-                            verifyChunk(id, command, input);
-                            nextOffset = command.fileSize();
-                            duplicate = true;
-                        } else {
-                            long confirmed = storage.uploadConfirmedOffset(id, command.fileIndex());
-                            storage.ensureFreeSpace(
-                                    Math.addExact(
-                                            Math.max(
-                                                    0,
-                                                    command.offset()
-                                                            + command.chunkSize()
-                                                            - confirmed),
-                                            config.getMinFreeSpace().toBytes()));
-                            var write =
-                                    storage.appendChunk(
-                                            id,
-                                            command.fileIndex(),
-                                            command.offset(),
-                                            command.fileSize(),
-                                            command.chunkSize(),
-                                            input,
-                                            confirmed,
-                                            report,
-                                            guard);
-                            nextOffset = write.nextOffset();
-                            duplicate = write.duplicate();
-                            if (write.fileCompleted()) {
-                                guard.assertOwnership();
-                                stored =
-                                        storage.completeStagedFile(
-                                                command.dataSetId(),
-                                                id,
-                                                command.fileIndex(),
-                                                command.fileName(),
-                                                command.fileSize(),
-                                                write.sha256(),
-                                                report);
-                            }
-                        }
-                        if (stored != null) {
-                            guard.assertOwnership();
-                            registered =
-                                    register(
-                                            id,
-                                            operator,
-                                            state.manifest(),
-                                            state.manifest().files().get(command.fileIndex()),
-                                            stored,
-                                            guard);
-                            releaseClosedGroup(id, state.manifest(), registered);
-                        }
-                    }
-                    publishConfirmed(id, state);
+                                    command.fileIndex(),
+                                    command.offset(),
+                                    command.fileSize(),
+                                    command.chunkSize(),
+                                    input,
+                                    confirmed,
+                                    report,
+                                    guard);
+                    nextOffset = write.nextOffset();
+                    duplicate = write.duplicate();
+                    observe(id, () -> publishConfirmed(id, state));
                 } finally {
-                    progress.reportIngestionFile(id, key, command.fileName(), null);
+                    observe(id, () -> progress.reportIngestionFile(id, key, command.fileName(), null));
                 }
             }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "等待上传额度时被中断", ex);
+        } finally {
+            // 文件租约释放后再唤醒接入任务，工作线程即可领取刚收齐的文件。
+            if (permit != null) {
+                permit.close();
+            }
         }
-        TaskStatus status =
-                state.result() != null && state.result().released()
-                        ? state.result().status(state.manifest().files().size())
-                        : TaskStatus.RUNNING;
-        Map<String, Object> result = response(id, state.manifest(), status);
+        if (!state.sealed() && !duplicate && nextOffset == command.fileSize()
+                && state.manifest().files().size() > 1) {
+            try {
+                batches.enqueueReceivedUploadGroups(id, state.manifest(), confirmedOffsets(id, state.manifest()));
+            } catch (RuntimeException ex) {
+                log.warn("文件组暂未提前排队，上传封存时重新提交: batchId={}", id, ex);
+            }
+        }
+        Map<String, Object> result = response(id, state.manifest(), TaskStatus.RUNNING);
         result.put("fileIndex", command.fileIndex());
         result.put("nextOffset", nextOffset);
         result.put("duplicate", duplicate);
-        result.put("fileCompleted", registered != null);
+        result.put("fileReceived", nextOffset == command.fileSize());
         return result;
     }
 
-    public Map<String, Object> finish(String requestId, Long operator) {
+    public Map<String, Object> sealUploadBatch(String requestId, Long operator) {
         String id = progressId(requestId, operator);
         try (UploadLease guard = storage.lockUpload(id)) {
-            BatchState state = requireBatch(id);
-            BatchResult completed = closeBatch(id, operator, state, guard);
-            int fileCount = state.manifest().files().size();
-            TaskStatus status = completed.status(fileCount);
-            Map<String, Object> response = response(id, state.manifest(), status);
-            response.put("currentStage", status.name());
-            response.put("completedCount", fileCount - completed.failedFiles());
-            response.put("failedCount", completed.failedFiles());
-            response.put("status", status);
-            return response;
+            return response(id, sealUploadInput(id, guard), TaskStatus.RUNNING);
         }
     }
 
-    private BatchResult closeBatch(
-            String id, Long operator, BatchState state, UploadLease batchLease) {
-        BatchResult result = state.result();
-        if (result != null && result.released()) {
-            publishSealed(id, state, result);
-            return result;
-        }
+    private BatchRequest sealUploadInput(String id, UploadLease guard) {
+        BatchState state = requireBatch(id);
+        BatchRequest manifest = state.manifest();
         List<UploadLease> fileLeases = new ArrayList<>();
+        Map<Integer, Long> offsets;
         try {
-            for (BatchFile file : state.manifest().files()) {
-                fileLeases.add(storage.lockUpload(fileLock(id, file.fileIndex())));
+            if (!state.sealed()) {
+                for (BatchFile file : manifest.files()) {
+                    if (storage.uploadConfirmedOffset(id, file.fileIndex()) < file.fileSize()) {
+                        fileLeases.add(storage.lockUpload(fileLock(id, file.fileIndex())));
+                    }
+                }
+                fileLeases.forEach(UploadLease::assertOwnership);
+                guard.assertOwnership();
+                // 先封存接收偏移。即使任务提交失败，重试仍会提交同一份清单。
+                writeBatch(id, new BatchState(manifest, state.totalBytes(), true));
             }
-            boolean dataSetAvailable = dataSets.selectById(state.manifest().dataSetId()) != null;
-            if (result == null) {
-                result = accountForFiles(id, operator, state, fileLeases, dataSetAvailable);
-                batchLease.assertOwnership();
-                writeBatch(id, new BatchState(state.manifest(), state.totalBytes(), result));
-            }
-            if (dataSetAvailable) {
-                metadata.releaseIngestion(id);
-            }
-            batchLease.assertOwnership();
-            result =
-                    new BatchResult(
-                            result.confirmedBytes(),
-                            result.failedBytes(),
-                            result.failedFiles(),
-                            true);
-            writeBatch(id, new BatchState(state.manifest(), state.totalBytes(), result));
-            publishSealed(id, state, result);
-            for (BatchFile file : state.manifest().files()) {
-                storage.deleteUploadPartial(id, file.fileIndex());
-            }
-            return result;
+            offsets = confirmedOffsets(id, manifest);
         } finally {
             fileLeases.forEach(UploadLease::close);
         }
+        // 完成封存后先交还文件租约，工作线程可在任务入队后直接读取暂存。
+        guard.assertOwnership();
+        // 封存与末片可能落在同一次进度发布中，直接采用封存时已核对的偏移。
+        observe(id, () -> progress.updateIngestion(id, ProgressUpdate.metric(
+                "CONFIRMED_BYTES", "确认落盘字节", offsets.values().stream().mapToLong(Long::longValue).sum(),
+                state.totalBytes(), ProgressUnit.BYTE)));
+        batches.sealUpload(id, manifest, offsets);
+        return manifest;
     }
 
-    private BatchResult accountForFiles(
-            String id,
-            Long operator,
-            BatchState state,
-            List<UploadLease> fileLeases,
-            boolean dataSetAvailable) {
-        BatchRequest manifest = state.manifest();
-        Set<Integer> registered = new HashSet<>();
-        files.selectList(
-                        new LambdaQueryWrapper<GisFileMeta>()
-                                .eq(GisFileMeta::getIngestProgressId, id))
-                .forEach(file -> registered.add(file.getIngestFileIndex()));
-        long failedBytes = 0;
-        int failed = 0;
-        long confirmed = 0;
-        Map<String, Long> verified = new LinkedHashMap<>();
+    private Map<Integer, Long> confirmedOffsets(String id, BatchRequest manifest) {
+        Map<Integer, Long> offsets = new LinkedHashMap<>();
         for (BatchFile file : manifest.files()) {
-            String key = fileKey(file.fileIndex());
-            if (registered.contains(file.fileIndex())) {
-                confirmed += file.fileSize();
-                verified.put(key, file.fileSize());
-                continue;
+            offsets.put(file.fileIndex(), storage.uploadConfirmedOffset(id, file.fileIndex()));
+        }
+        return offsets;
+    }
+
+    /** 由文件组工作线程依次领取成员，整组输入齐备后再核验并登记。 */
+    public List<Long> registerGroup(
+            String batchId,
+            List<Integer> fileIndexes,
+            Runnable claimGuard,
+            Runnable heartbeat,
+            Consumer<ProgressStage> report) {
+        BatchState state = requireBatch(batchId);
+        BatchRequest manifest = state.manifest();
+        requireDataSet(manifest.dataSetId());
+        List<BatchFile> members = fileIndexes.stream().map(manifest.files()::get).toList();
+        for (BatchFile file : members) {
+            if (storage.uploadConfirmedOffset(batchId, file.fileIndex()) != file.fileSize()) {
+                throw new IllegalStateException("文件尚未完整接收：" + file.fileName());
             }
-            long offset = storage.uploadConfirmedOffset(id, file.fileIndex());
-            confirmed += offset;
-            if (dataSetAvailable && offset == file.fileSize()) {
-                UploadLease lease = fileLeases.get(file.fileIndex());
-                Consumer<ProgressStage> report =
-                        ProgressStage.throttled(
-                                stage ->
-                                        progress.reportIngestionFile(
-                                                id, key, file.fileName(), stage));
-                GisStoredFile stored;
-                try {
-                    stored =
+        }
+
+        long total = members.stream().mapToLong(BatchFile::fileSize).sum();
+        long verified = 0;
+        Map<BatchFile, GisStoredFile> stored = new LinkedHashMap<>();
+        for (BatchFile file : members) {
+            claimGuard.run();
+            String memberKey = fileKey(file.fileIndex());
+            try (UploadLease guard = storage.lockUpload(fileLock(batchId, file.fileIndex()))) {
+                if (findRegistered(batchId, manifest, file) == null) {
+                    long verifiedBeforeMember = verified;
+                    Consumer<ProgressStage> memberProgress = ProgressStage.throttled(stage -> {
+                        progress.observeVerifiedUpload(batchId, memberKey, stage.completed());
+                        report.accept(ProgressStage.determinate(
+                                "VERIFYING", "校验文件组完整性", verifiedBeforeMember + stage.completed(),
+                                total, ProgressUnit.BYTE));
+                    });
+                    GisStoredFile input =
                             storage.recoverCompletedUpload(
                                     manifest.dataSetId(),
-                                    id,
+                                    batchId,
                                     file.fileIndex(),
                                     file.fileName(),
                                     file.fileSize(),
-                                    report);
-                } finally {
-                    progress.reportIngestionFile(id, key, file.fileName(), null);
+                                    memberProgress,
+                                    heartbeat,
+                                    () -> {
+                                        claimGuard.run();
+                                        guard.assertOwnership();
+                                    });
+                    if (input == null) {
+                        throw new IllegalStateException("上传文件不完整或暂存文件丢失：" + file.fileName());
+                    }
+                    stored.put(file, input);
                 }
-                if (stored != null) {
-                    register(id, operator, manifest, file, stored, lease);
-                    verified.put(key, file.fileSize());
-                    continue;
-                }
+                verified += file.fileSize();
+                // 重试时，已有登记记录的成员也已完整校验。
+                observe(batchId, () -> progress.observeVerifiedUpload(batchId, memberKey, file.fileSize()));
             }
-            if (!dataSetAvailable) {
-                storage.deleteUploadWithoutRecord(
-                        manifest.dataSetId(), id, file.fileIndex(), file.fileName());
-            }
-            failed++;
-            failedBytes += file.fileSize();
         }
-        progress.confirmVerifiedUpload(id, verified);
-        return new BatchResult(confirmed, failedBytes, failed, false);
-    }
-
-    private GisFileMeta register(
-            String id,
-            Long operator,
-            BatchRequest manifest,
-            BatchFile file,
-            GisStoredFile stored,
-            UploadLease guard) {
+        observe(batchId, () -> report.accept(ProgressStage.indeterminate("REGISTERING", "登记文件组成员")));
         return transactions.execute(
                 status -> {
+                    claimGuard.run();
                     GisDataSet target = dataSets.selectActiveByIdForUpdate(manifest.dataSetId());
                     if (target == null) {
                         throw new IllegalArgumentException("数据集已删除");
                     }
-                    validateType(target, file.fileName());
-                    guard.assertOwnership();
-                    GisFileMeta existing = findRegistered(id, manifest, file);
-                    if (existing != null) {
-                        return existing;
+                    List<Long> ids = new ArrayList<>(members.size());
+                    for (BatchFile file : members) {
+                        GisFileMeta meta = findRegistered(batchId, manifest, file);
+                        if (meta == null) {
+                            validateType(target, file.fileName());
+                            GisStoredFile input = stored.get(file);
+                            if (input == null) {
+                                throw new IllegalStateException("上传文件的已有登记已变更：" + file.fileName());
+                            }
+                            meta = registerMember(batchId, owner(batchId), target, manifest, file, input);
+                        }
+                        ids.add(meta.getId());
                     }
-                    GisFileMeta meta = new GisFileMeta();
-                    meta.setId(IdWorker.getId());
-                    meta.setDataSetId(target.getId());
-                    meta.setIngestProgressId(id);
-                    meta.setIngestFileIndex(file.fileIndex());
-                    meta.setOriginalName(file.fileName());
-                    meta.setStorageName(stored.getStorageName());
-                    meta.setStorageKey(stored.getStorageKey());
-                    meta.setStorageType(stored.getStorageType());
-                    meta.setSizeBytes(stored.getSizeBytes());
-                    meta.setSha256(stored.getSha256());
-                    meta.setExtension(FileUploadUtil.extensionOf(file.fileName()));
-                    meta.setCreatedBy(operator);
-                    meta.setFileStatus("READY");
-                    meta.setCleanupStatus("NOT_REQUIRED");
-                    meta.setMetadataStatus("WAITING");
-                    meta.setMetadataVersion(0L);
-                    meta.setMetadataLeaseExpiresAt(
-                            LocalDateTime.now().plus(config.getIdleTimeout()));
-                    meta.setDeleted(0);
-                    meta.setCreateTime(LocalDateTime.now());
-                    meta.setUpdateTime(meta.getCreateTime());
-                    if (Long.valueOf(2).equals(target.getCategoryId())) {
-                        meta.setVectorDatasetStyleId(
-                                styles.preparePlacement(target.getId(), manifest.vectorPlacement())
-                                        .getId());
-                        meta.setVectorPlacement(manifest.vectorPlacement());
-                    }
-                    if (files.insert(meta) != 1) {
-                        throw new IllegalStateException("文件登记失败");
-                    }
-                    dataSetService.updateFileStatistics(null, meta);
-                    return meta;
+                    return List.copyOf(ids);
                 });
+    }
+
+    private GisFileMeta registerMember(
+            String id, Long operator, GisDataSet target, BatchRequest manifest, BatchFile file, GisStoredFile stored) {
+        GisFileMeta meta = new GisFileMeta();
+        meta.setId(IdWorker.getId());
+        meta.setDataSetId(target.getId());
+        meta.setIngestProgressId(id);
+        meta.setIngestFileIndex(file.fileIndex());
+        meta.setOriginalName(file.fileName());
+        meta.setStorageName(stored.getStorageName());
+        meta.setStorageKey(stored.getStorageKey());
+        meta.setStorageType(stored.getStorageType());
+        meta.setSizeBytes(stored.getSizeBytes());
+        meta.setSha256(stored.getSha256());
+        meta.setExtension(FileUploadUtil.extensionOf(file.fileName()));
+        meta.setCreatedBy(operator);
+        meta.setFileStatus("READY");
+        meta.setCleanupStatus("NOT_REQUIRED");
+        meta.setMetadataStatus("WAITING");
+        meta.setMetadataVersion(0L);
+        meta.setMetadataLeaseExpiresAt(LocalDateTime.now().plus(config.getIdleTimeout()));
+        meta.setDeleted(0);
+        meta.setCreateTime(LocalDateTime.now());
+        meta.setUpdateTime(meta.getCreateTime());
+        if (GisDataSetCategory.VECTOR.categoryId().equals(target.getCategoryId())) {
+            meta.setVectorDatasetStyleId(
+                    styles.preparePlacement(target.getId(), manifest.vectorPlacement()).getId());
+            meta.setVectorPlacement(manifest.vectorPlacement());
+        }
+        if (files.insert(meta) != 1) {
+            throw new IllegalStateException("文件登记失败");
+        }
+        dataSetService.updateFileStatistics(null, meta);
+        return meta;
     }
 
     private GisFileMeta findRegistered(String id, BatchRequest manifest, BatchFile file) {
@@ -449,70 +376,6 @@ public class FileUploadService {
                 new LambdaQueryWrapper<GisFileMeta>()
                         .eq(GisFileMeta::getStorageType, "LOCAL")
                         .eq(GisFileMeta::getStorageKey, storageKey));
-    }
-
-    private void releaseClosedGroup(String id, BatchRequest manifest, GisFileMeta file) {
-        String stem = FileGroupAssemblyService.stem(file.getOriginalName());
-        List<BatchFile> related =
-                manifest.files().stream()
-                        .filter(
-                                planned ->
-                                        FileGroupAssemblyService.stem(planned.fileName())
-                                                .equals(stem))
-                        .toList();
-        List<BatchFile> entries =
-                related.stream()
-                        .filter(planned -> GisFileFormat.fromFileName(planned.fileName()) != null)
-                        .toList();
-        if (entries.size() != 1) {
-            return;
-        }
-        GisFileFormat format = GisFileFormat.fromFileName(entries.getFirst().fileName());
-        if (format == GisFileFormat.TAB
-                || format == GisFileFormat.MIF
-                || !format.acceptsMember(file.getOriginalName())) {
-            return;
-        }
-        // 栅格 TAB 可在文件头引用不同基本名的影像，须在收口时按实际关系归组。
-        if (format.isRaster()
-                && manifest.files().stream()
-                        .anyMatch(item -> "tab".equals(GisFileFormat.extension(item.fileName())))) {
-            return;
-        }
-        List<Integer> indexes =
-                related.stream()
-                        .filter(item -> format.acceptsMember(item.fileName()))
-                        .map(BatchFile::fileIndex)
-                        .toList();
-        Set<String> extensions = new HashSet<>();
-        for (BatchFile item : related) {
-            String extension = GisFileFormat.extension(item.fileName());
-            if (!format.acceptsMember(item.fileName())) {
-                continue;
-            }
-            if (!extensions.add(extension)) {
-                return;
-            }
-        }
-        if (!extensions.containsAll(format.requiredExtensions())) {
-            return;
-        }
-        try {
-            List<GisFileMeta> members =
-                    indexes.size() == 1
-                            ? List.of(file)
-                            : files.selectList(
-                                    new LambdaQueryWrapper<GisFileMeta>()
-                                            .eq(GisFileMeta::getIngestProgressId, id)
-                                            .in(GisFileMeta::getIngestFileIndex, indexes));
-            if (members.size() == indexes.size()
-                    && !FileGroupAssemblyService.hasDuplicateRoles(format, members)) {
-                metadata.releaseIngestionFiles(
-                        id, members.stream().map(GisFileMeta::getId).toList());
-            }
-        } catch (RuntimeException ex) {
-            log.warn("完整文件组暂未放行，批次收口时重试: progressId={}, fileId={}", id, file.getId(), ex);
-        }
     }
 
     private void publishConfirmed(String id, BatchState state) {
@@ -526,35 +389,12 @@ public class FileUploadService {
                                 .sum());
     }
 
-    private void publishSealed(String id, BatchState state, BatchResult result) {
-        int fileCount = state.manifest().files().size();
-        progress.sealIngestion(
-                id,
-                null,
-                ProgressUpdate.summaryChanged(
-                        new ProgressSummary(
-                                fileCount,
-                                fileCount - result.failedFiles(),
-                                result.failedFiles(),
-                                ProgressUnit.FILE)),
-                ProgressUpdate.metric(
-                        "CONFIRMED_BYTES",
-                        "确认落盘字节",
-                        result.confirmedBytes(),
-                        state.totalBytes(),
-                        ProgressUnit.BYTE),
-                ProgressUpdate.metric(
-                        "INPUT_FAILED_BYTES",
-                        "登记失败文件字节",
-                        result.failedBytes(),
-                        state.totalBytes(),
-                        ProgressUnit.BYTE),
-                ProgressUpdate.metric(
-                        "INPUT_FAILED_FILES",
-                        "登记失败文件",
-                        result.failedFiles(),
-                        (long) fileCount,
-                        ProgressUnit.FILE));
+    private void observe(String id, Runnable observer) {
+        try {
+            observer.run();
+        } catch (RuntimeException ex) {
+            log.debug("上传进度回报失败: progressId={}", id, ex);
+        }
     }
 
     public int cleanupExpiredBatches() {
@@ -565,9 +405,19 @@ public class FileUploadService {
                     continue;
                 }
                 BatchState state = readBatch(id);
-                if (state != null && (state.result() == null || !state.result().released())) {
-                    closeBatch(id, owner(id), state, guard);
-                    continue;
+                if (state != null) {
+                    BatchRequest manifest = state.manifest();
+                    if (dataSets.selectById(manifest.dataSetId()) != null && !batches.isFinished(id)) {
+                        sealUploadInput(id, guard);
+                        continue;
+                    }
+                    guard.assertOwnership();
+                    for (BatchFile file : manifest.files()) {
+                        if (findRegistered(id, manifest, file) == null) {
+                            storage.deleteUploadWithoutRecord(
+                                    manifest.dataSetId(), id, file.fileIndex(), file.fileName());
+                        }
+                    }
                 }
                 guard.assertOwnership();
                 storage.deleteBatchDirectory(id);
@@ -593,6 +443,7 @@ public class FileUploadService {
     private Map<String, Object> response(String id, BatchRequest manifest, TaskStatus status) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("requestId", manifest.requestId());
+        result.put("batchId", id);
         result.put("progress", ProgressSnapshot.reference(id, TYPE, status));
         result.put("dataSetId", manifest.dataSetId());
         result.put("parallelism", capacity.uploadParallelism());
@@ -644,9 +495,12 @@ public class FileUploadService {
         BatchRequest manifest = state.manifest();
         if (!manifest.dataSetId().equals(chunk.dataSetId())
                 || manifest.files().size() != chunk.fileCount()
-                || state.totalBytes() != chunk.totalSize()
-                || !manifest.vectorPlacement().equals(chunk.vectorPlacement())) {
+                || state.totalBytes() != chunk.totalSize()) {
             throw new IllegalArgumentException("分片与上传批次清单不一致");
+        }
+        if (manifest.vectorPlacement() != null
+                && !manifest.vectorPlacement().equals(Objects.requireNonNullElse(chunk.vectorPlacement(), "AUTO"))) {
+            throw new IllegalArgumentException("分片中的矢量归组方式与批次清单不一致");
         }
         BatchFile file = manifest.files().get(chunk.fileIndex());
         if (!file.fileName().equals(chunk.fileName()) || file.fileSize() != chunk.fileSize()) {
@@ -670,16 +524,5 @@ public class FileUploadService {
         if (reason != null) {
             throw new IllegalArgumentException(reason);
         }
-    }
-
-    private void verifyChunk(String id, GisUploadChunkCommand chunk, InputStream input) {
-        storage.verifyCompletedChunk(
-                chunk.dataSetId(),
-                id,
-                chunk.fileIndex(),
-                chunk.fileName(),
-                chunk.offset(),
-                chunk.chunkSize(),
-                input);
     }
 }
