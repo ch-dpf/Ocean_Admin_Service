@@ -211,11 +211,7 @@ return 0
     }
 
     /** 单个请求块写盘后的状态。 */
-    public record ChunkWriteResult(long nextOffset, boolean duplicate, String sha256) {
-        public boolean fileCompleted() {
-            return sha256 != null;
-        }
-    }
+    public record ChunkWriteResult(long nextOffset, boolean duplicate) {}
 
     public GisStoredFile store(
             Long dataSetId, String taskNo, MultipartFile file, LongConsumer progressListener) {
@@ -275,7 +271,7 @@ return 0
             throw new IllegalArgumentException("上传分块范围不合法");
         }
 
-        Path partial = uploadPartialPath(taskNo, fileIndex);
+        Path partial = stagedInput(taskNo, fileIndex);
         try {
             Files.createDirectories(partial.getParent());
             if (confirmedOffset > fileSize) {
@@ -371,65 +367,14 @@ return 0
 
             long nextOffset = Math.max(confirmedOffset, expectedOffset + chunkSize);
             reportUploadProgress(progressListener, "CHUNK_CONFIRMED", nextOffset, fileSize);
-            String sha256 = nextOffset == fileSize ? sha256(partial, progressListener) : null;
-            return new ChunkWriteResult(nextOffset, duplicate, sha256);
-        } catch (IOException | NoSuchAlgorithmException ex) {
+            return new ChunkWriteResult(nextOffset, duplicate);
+        } catch (IOException ex) {
             throw new IllegalStateException("上传分块写盘失败", ex);
         }
     }
 
-    /** 将完整暂存文件原子转入数据集正式目录；目标名由任务与文件序号确定，便于故障重试。 */
-    public GisStoredFile completeStagedFile(
-            Long dataSetId,
-            String taskNo,
-            int fileIndex,
-            String originalName,
-            long fileSize,
-            String sha256,
-            Consumer<ProgressStage> progressListener) {
-        Path source = uploadPartialPath(taskNo, fileIndex);
-        String storageName = uploadStorageName(taskNo, fileIndex, originalName);
-        String storageKey = dataSetStorageKey(dataSetId, storageName);
-        Path target = resolveKey(storageKey);
-        try {
-            if (Files.isRegularFile(target) && Files.size(target) == fileSize) {
-                return storedFile(
-                        storageName, storageKey, fileSize, sha256(target, progressListener));
-            }
-            if (!Files.isRegularFile(source) || Files.size(source) != fileSize) {
-                throw new IllegalStateException("上传暂存文件尚未完整落盘");
-            }
-            Files.createDirectories(target.getParent());
-            move(source, target);
-            return storedFile(storageName, storageKey, fileSize, sha256);
-        } catch (IOException | NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("上传文件转入正式目录失败: " + originalName, ex);
-        }
-    }
-
-    /** 识别“文件已转正但数据库事务尚未提交”的可恢复窗口。 */
-    public GisStoredFile findCompletedFile(
-            Long dataSetId,
-            String taskNo,
-            int fileIndex,
-            String originalName,
-            long fileSize,
-            Consumer<ProgressStage> progressListener) {
-        String storageName = uploadStorageName(taskNo, fileIndex, originalName);
-        String storageKey = dataSetStorageKey(dataSetId, storageName);
-        Path target = resolveKey(storageKey);
-        try {
-            if (!Files.isRegularFile(target) || Files.size(target) != fileSize) {
-                return null;
-            }
-            return storedFile(storageName, storageKey, fileSize, sha256(target, progressListener));
-        } catch (IOException | NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("检查已转存上传文件失败: " + originalName, ex);
-        }
-    }
-
-    /** 已登记或已转正的请求重试仍须核验分片内容。 */
-    public void verifyCompletedChunk(
+    /** 已封存文件的请求重试校验本次分片，可从暂存或正式文件读取。 */
+    public void verifyReceivedChunk(
             Long dataSetId,
             String id,
             int fileIndex,
@@ -437,7 +382,10 @@ return 0
             long offset,
             long chunkSize,
             InputStream input) {
-        Path target = resolveKey(uploadStorageKey(dataSetId, id, fileIndex, name));
+        Path target = stagedInput(id, fileIndex);
+        if (!Files.isRegularFile(target)) {
+            target = resolveKey(uploadStorageKey(dataSetId, id, fileIndex, name));
+        }
         byte[] incoming = new byte[streamBufferSize];
         byte[] existing = new byte[streamBufferSize];
         try (FileChannel channel = FileChannel.open(target, StandardOpenOption.READ)) {
@@ -463,42 +411,38 @@ return 0
         }
     }
 
-    /** 恢复落盘确认后，转正或登记前的中断。 */
+    /** 工作线程计算完整文件摘要并转正，重试时复用已转正的文件。 */
     public GisStoredFile recoverCompletedUpload(
             Long dataSetId,
             String id,
             int fileIndex,
             String name,
             long fileSize,
-            Consumer<ProgressStage> progressListener) {
-        GisStoredFile stored =
-                findCompletedFile(dataSetId, id, fileIndex, name, fileSize, progressListener);
-        if (stored != null) {
-            return stored;
-        }
-        Path partial = uploadPartialPath(id, fileIndex);
+            Consumer<ProgressStage> progressListener,
+            Runnable heartbeat,
+            Runnable claimGuard) {
+        String storageName = uploadStorageName(id, fileIndex, name);
+        String storageKey = dataSetStorageKey(dataSetId, storageName);
+        Path target = resolveKey(storageKey);
+        Path partial = stagedInput(id, fileIndex);
         try {
+            if (Files.isRegularFile(target) && Files.size(target) == fileSize) {
+                return storedFile(storageName, storageKey, fileSize, sha256(target, progressListener, heartbeat));
+            }
             if (!Files.isRegularFile(partial) || Files.size(partial) != fileSize) {
                 return null;
             }
-            return completeStagedFile(
-                    dataSetId,
-                    id,
-                    fileIndex,
-                    name,
-                    fileSize,
-                    sha256(partial, progressListener),
-                    progressListener);
+            String digest = sha256(partial, progressListener, heartbeat);
+            claimGuard.run();
+            Files.createDirectories(target.getParent());
+            move(partial, target);
+            return storedFile(storageName, storageKey, fileSize, digest);
         } catch (IOException | NoSuchAlgorithmException ex) {
             throw new IllegalStateException("恢复已完成上传文件失败: " + name, ex);
         }
     }
 
-    /** 清理指定文件尚未完成的暂存内容。 */
-    public void deleteUploadPartial(String taskNo, int fileIndex) {
-        deleteQuietly(uploadPartialPath(taskNo, fileIndex));
-    }
-
+    /** 清理已过接收保留期且没有登记记录的转正文件。 */
     public void deleteUploadWithoutRecord(Long dataSetId, String id, int fileIndex, String name) {
         deleteQuietly(resolveKey(uploadStorageKey(dataSetId, id, fileIndex, name)));
     }
@@ -732,7 +676,8 @@ return 0
         }
     }
 
-    private Path uploadPartialPath(String taskNo, int fileIndex) {
+    /** 返回受控的批次暂存文件位置，用于封存时读取有界文件头。 */
+    public Path stagedInput(String taskNo, int fileIndex) {
         return uploadBatchDirectory(taskNo).resolve(fileIndex + ".part");
     }
 
@@ -788,7 +733,7 @@ return 0
         }
     }
 
-    private String sha256(Path path, Consumer<ProgressStage> progressListener)
+    private String sha256(Path path, Consumer<ProgressStage> progressListener, Runnable heartbeat)
             throws IOException, NoSuchAlgorithmException {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         long total = Files.size(path);
@@ -799,6 +744,7 @@ return 0
             byte[] buffer = new byte[streamBufferSize];
             int read;
             while ((read = digestInput.read(buffer)) != -1) {
+                heartbeat.run();
                 completed += read;
                 reportUploadProgress(progressListener, "VERIFYING", completed, total);
             }

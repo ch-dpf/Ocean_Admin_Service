@@ -50,7 +50,7 @@ public class FileMetaService {
     private final GisDataSetMapper gisDataSetMapper;
     private final DataSetService dataSetService;
     private final FileUploadUtil fileUploadUtil;
-    private final FileSpatialMetadataService spatialMetadataService;
+    private final FileSpatialMetadataQueryService spatialMetadata;
     private final GisVectorResourceMapper gisVectorResourceMapper;
     private final VectorResourceService vectorResources;
     private final ControlledWorkspaceResolver workspaceResolver;
@@ -64,7 +64,7 @@ public class FileMetaService {
         Page<GisFileMetaVO> page =
                 gisFileMetaMapper.selectFilePage(
                         new Page<>(query.getCurrent(), query.getSize()), query);
-        spatialMetadataService.populate(page.getRecords(), query.isIncludeGeometry());
+        spatialMetadata.populate(page.getRecords(), query.isIncludeGeometry());
         return new PageResult<>(
                 page.getCurrent(), page.getSize(), page.getTotal(), page.getRecords());
     }
@@ -135,7 +135,7 @@ public class FileMetaService {
             }
             ensureNoActiveProcessingTask(member.getId());
         }
-        vectorResources.capture(entry, group, members, () -> {}, () -> {}, stage -> {});
+        vectorResources.buildSourcePackage(entry, group, members, () -> {}, () -> {}, stage -> {});
         return vectorResources.sourceLayers(entry.getId());
     }
 
@@ -316,7 +316,7 @@ public class FileMetaService {
         try {
             return workspaceResolver.resolveFile(meta);
         } catch (ControlledWorkspaceResolver.SourceException ex) {
-            spatialMetadataService.markSourceUnavailable(meta.getId(), ex.code(), ex.getMessage());
+            fileGroups.markSourceUnavailable(meta.getId(), ex.code(), ex.getMessage());
             throw ex;
         }
     }
@@ -420,7 +420,7 @@ public class FileMetaService {
     private GisFileMetaVO toVOWithCategory(GisFileMeta meta) {
         GisFileMetaVO result = toVO(meta);
         populateCategoryIds(List.of(result));
-        spatialMetadataService.populate(List.of(result), false);
+        spatialMetadata.populate(List.of(result), false);
         return result;
     }
 

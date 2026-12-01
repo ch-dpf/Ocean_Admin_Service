@@ -35,24 +35,25 @@ public class FileUploadController {
     @PostMapping("/batches")
     @Operation(summary = "初始化GIS上传文件清单")
     @OperationLog(module = "GIS_FILE_UPLOAD", type = OperationType.SUBMIT, description = "初始化GIS上传批次")
-    public ResponseResult<Map<String, Object>> initialize(
+    public ResponseResult<Map<String, Object>> initializeUploadBatch(
             @RequestBody GisUploadChunkCommand.BatchRequest command, HttpServletRequest request) {
-        return ResponseResult.success(fileUploadService.initialize(command, operatorId(request)));
+        return ResponseResult.success(fileUploadService.initializeUploadBatch(command, operatorId(request)));
     }
 
     @PostMapping("/batches/{requestId}/finish")
-    @Operation(summary = "结束GIS文件接收并放行已登记文件")
-    @OperationLog(module = "GIS_FILE_UPLOAD", type = OperationType.SUBMIT, description = "结束GIS上传批次")
-    public ResponseResult<Map<String, Object>> finish(@PathVariable String requestId, HttpServletRequest request) {
-        return ResponseResult.success(fileUploadService.finish(requestId, operatorId(request)));
+    @Operation(summary = "封存GIS上传清单并提交接入任务")
+    @OperationLog(module = "GIS_FILE_UPLOAD", type = OperationType.SUBMIT, description = "封存GIS上传清单")
+    public ResponseResult<Map<String, Object>> sealUploadBatch(
+            @PathVariable String requestId, HttpServletRequest request) {
+        return ResponseResult.success(fileUploadService.sealUploadBatch(requestId, operatorId(request)));
     }
 
     @PostMapping(value = "/chunks", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     @Operation(summary = "分块上传GIS文件",
-            description = "同一文件按偏移发送分片，不同文件可并行传输。接收进度和登记结果通过gis.progress推送。")
+            description = "同一文件按偏移发送分片，不同文件可并行传输。接入进度和结果通过gis.progress推送。")
     @OperationLog(module = "GIS_FILE_UPLOAD", type = OperationType.SUBMIT,
             description = "分块流式上传GIS文件", recordResponse = true)
-    public ResponseResult<Map<String, Object>> uploadChunk(
+    public ResponseResult<Map<String, Object>> receiveChunk(
             @RequestHeader("Upload-Request-Id") String requestId,
             @RequestHeader("Upload-Data-Set-Id") Long dataSetId,
             @RequestHeader("Upload-File-Index") Integer fileIndex,
@@ -62,7 +63,7 @@ public class FileUploadController {
             @RequestHeader("Upload-Total-Size") Long totalSize,
             @RequestHeader("Upload-Offset") Long offset,
             @RequestHeader("Upload-Chunk-Size") Long chunkSize,
-            @RequestHeader(value = "Upload-Vector-Placement", defaultValue = "AUTO") String vectorPlacement,
+            @RequestHeader(value = "Upload-Vector-Placement", required = false) String vectorPlacement,
             HttpServletRequest request) throws IOException {
         long contentLength = request.getContentLengthLong();
         if (contentLength >= 0 && contentLength != chunkSize) {
@@ -81,7 +82,7 @@ public class FileUploadController {
                 offset,
                 chunkSize,
                 vectorPlacement);
-        return ResponseResult.success(fileUploadService.uploadChunk(
+        return ResponseResult.success(fileUploadService.receiveChunk(
                 command, request.getInputStream(), operatorId(request)));
     }
 

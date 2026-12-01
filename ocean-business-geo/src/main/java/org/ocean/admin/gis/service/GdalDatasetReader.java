@@ -9,6 +9,7 @@ import org.gdal.gdal.WarpOptions;
 import org.gdal.gdal.gdal;
 import org.gdal.gdalconst.gdalconstConstants;
 import org.gdal.ogr.Layer;
+import org.gdal.ogr.ogr;
 import org.gdal.osr.SpatialReference;
 import org.ocean.admin.gis.entity.GisDataSetCategory;
 import org.ocean.admin.gis.entity.GisFileFormat;
@@ -365,6 +366,7 @@ public class GdalDatasetReader {
 
     private enum ReadMode {
         RASTER_METADATA,
+        VECTOR_METADATA,
         VECTOR_INGESTION,
         PROCESSING,
         SNAPSHOT,
@@ -389,6 +391,16 @@ public class GdalDatasetReader {
             Consumer<ProgressStage> progress) {
         return prepare(
                 group, members, heartbeat, progress, ReadMode.VECTOR_INGESTION, null, null, false);
+    }
+
+    /** 查询源集合描述，不转换几何或写出要素。 */
+    public ReadContext prepareVectorMetadata(
+            GisFileGroup group,
+            List<GisFileMeta> members,
+            Runnable heartbeat,
+            Consumer<ProgressStage> progress) {
+        return prepare(
+                group, members, heartbeat, progress, ReadMode.VECTOR_METADATA, null, null, false);
     }
 
     /** 准备任务来源；自动影像先统计范围，由completeProcessing汇总后生成引擎输入。 */
@@ -505,7 +517,8 @@ public class GdalDatasetReader {
         } catch (RuntimeException ex) {
             throw failure("UNSUPPORTED_FORMAT", "文件组格式未被支持");
         }
-        if ((mode == ReadMode.SNAPSHOT || mode == ReadMode.VECTOR_INGESTION)
+        if ((mode == ReadMode.SNAPSHOT || mode == ReadMode.VECTOR_METADATA
+                        || mode == ReadMode.VECTOR_INGESTION)
                 && !format.isVector()) {
             throw failure("UNSUPPORTED_FORMAT", "该读取用途只支持矢量文件组");
         }
@@ -571,7 +584,8 @@ public class GdalDatasetReader {
                 throw failure("MISSING_REQUIRED_MEMBERS", "文件组缺少必要配套文件: " + required);
             }
             boolean directGeoJson =
-                    mode == ReadMode.VECTOR_INGESTION && vectorReader.readsGeoJsonDirectly();
+                    (mode == ReadMode.VECTOR_METADATA || mode == ReadMode.VECTOR_INGESTION)
+                            && vectorReader.readsGeoJsonDirectly();
             Path entryPath;
             if (directGeoJson && members.size() == 1) {
                 entryPath = originalEntry;
@@ -968,7 +982,8 @@ public class GdalDatasetReader {
                     new VectorSource(
                             source.path("key").asString(),
                             source.path("name").asString(),
-                            resultPath(directory, source),
+                            ReadMode.VECTOR_METADATA.name().equals(request.path("operation").asText())
+                                    ? null : resultPath(directory, source),
                             source.path("sourceCrs").asString(null),
                             source.get("sourceExtent"),
                             source.get("metadata")));
@@ -1881,7 +1896,11 @@ public class GdalDatasetReader {
                                                     requiredDrivers(format, allowedDrivers),
                                                     check));
                 } else if (format.isVector()) {
-                    worker.vectors(VectorIngestionReader.forFormat(format), input, options);
+                    worker.vectors(
+                            VectorIngestionReader.forFormat(format),
+                            input,
+                            options,
+                            ReadMode.VECTOR_METADATA.name().equals(request.path("operation").asText()));
                 } else {
                     GisProcessingParameters parameters =
                             switch (request.path("processingType").asText("")) {
@@ -2084,10 +2103,12 @@ public class GdalDatasetReader {
             return source;
         }
 
-        private void vectors(VectorIngestionReader reader, Path input, JsonNode options)
+        private void vectors(VectorIngestionReader reader, Path input, JsonNode options, boolean metadataOnly)
                 throws Exception {
             List<String> drivers = requiredDrivers(reader.format());
-            outputDriver("GeoJSON");
+            if (!metadataOnly) {
+                outputDriver("GeoJSON");
+            }
             var readOptions = reader.readOptions(options, explicitCrs(options));
             String explicit = readOptions.sourceCrs();
             Dataset source = open(input, true, drivers, new Vector<>(readOptions.openOptions()));
@@ -2109,6 +2130,21 @@ public class GdalDatasetReader {
                         ObjectNode description = describeLayer(layer);
                         reader.validateLayer(description, readOptions);
                         JsonNode geometryFields = description.path("geometryFields");
+                        if (metadataOnly) {
+                            JsonNode geometry = geometryFields.path(0);
+                            String sourceCrs =
+                                    explicit != null
+                                            ? explicit
+                                            : text(geometry.path("coordinateSystem").path("wkt"));
+                            ObjectNode item =
+                                    ((tools.jackson.databind.node.ArrayNode) result.path("vectors")).addObject()
+                                            .put("key", stableKey("layer", name))
+                                            .put("name", name)
+                                            .put("sourceCrs", sourceCrs);
+                            item.set("sourceExtent", geometry.path("extent"));
+                            item.set("metadata", description);
+                            continue;
+                        }
                         for (int geometryIndex = 0;
                                 geometryIndex < Math.max(1, geometryFields.size());
                                 geometryIndex++) {
@@ -2281,6 +2317,7 @@ public class GdalDatasetReader {
                     try {
                         ObjectNode geometry = geometryFields.addObject();
                         geometry.put("name", field.GetName());
+                        geometry.put("type", ogr.GeometryTypeToName(field.GetType()));
                         // MapInfo 的真实空间参考可能只挂在层上，而未挂到几何字段定义。
                         String wkt = sourceWkt(field.GetSpatialRef());
                         if (wkt == null && index == 0) {

@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.ocean.admin.gis.service.WorkspaceImportService;
+import org.ocean.admin.gis.service.IngestionBatchService.IngestionBatchSubmission;
 import org.ocean.admin.gis.vo.GisFileMetaVO;
 import org.ocean.admin.kernel.audit.CurrentOperator;
 import org.ocean.admin.kernel.audit.OperationLog;
@@ -38,12 +39,12 @@ public class WorkspaceImportController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     @Operation(summary = "服务器工作区接入数据")
     @OperationLog(module = "GIS_FILE_META", type = OperationType.SUBMIT, description = "添加数据--工作区数据接入")
-    public ResponseResult<GisFileMetaVO.WorkspaceSubmission> addWorkspaceFiles(
-            @RequestParam Long dataSetId, @Valid @RequestBody GisFileMetaVO.WorkspaceRequest request,
+    public ResponseResult<IngestionBatchSubmission> submitWorkspaceImport(
+            @RequestParam Long dataSetId, @Valid @RequestBody GisFileMetaVO.WorkspaceImportRequest request,
             HttpServletRequest servletRequest) {
         Object current = servletRequest.getAttribute(CurrentOperator.REQUEST_ATTRIBUTE);
         Long operatorId = current instanceof CurrentOperator operator ? operator.userId() : null;
         return ResponseResult.success("已受理工作区接入",
-                workspaceImports.addWorkspaceFiles(dataSetId, request, operatorId));
+                workspaceImports.submitWorkspaceImport(dataSetId, request, operatorId));
     }
 }

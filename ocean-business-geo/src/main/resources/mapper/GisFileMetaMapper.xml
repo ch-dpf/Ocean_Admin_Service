@@ -40,9 +40,21 @@
         <if test="q.extension != null">AND fm.extension = #{q.extension}</if>
         <if test="q.fileStatus != null">AND fm.file_status = #{q.fileStatus}</if>
         <if test="q.hasBounds() or q.requiredZoom != null">
-            AND fm.metadata_status = 'COMPLETED'
             AND EXISTS (
-                SELECT 1 FROM ocean_gis.gis_file_spatial_metadata sm WHERE sm.file_meta_id = fm.id
+                SELECT 1 FROM (
+                    SELECT r.geographic_extent, r.tile_matrix_set_id, r.recommended_max_zoom
+                    FROM ocean_gis.gis_raster_spatial_metadata r
+                    JOIN ocean_gis.gis_file_group g ON g.id = r.file_group_id AND g.input_revision = r.input_revision
+                    WHERE r.file_meta_id = fm.id AND fm.metadata_status = 'COMPLETED' AND g.deleted = 0
+                    <if test="q.requiredZoom == null">
+                        UNION ALL
+                        SELECT sl.geographic_extent, NULL, NULL
+                        FROM ocean_gis.gis_vector_source_layer sl
+                        JOIN ocean_gis.gis_file_group g
+                          ON g.id = sl.file_group_id AND g.input_revision = sl.input_revision
+                        WHERE g.entry_file_id = fm.id AND g.deleted = 0
+                    </if>
+                ) sm WHERE TRUE
                 <if test="q.hasBounds()">
                     <choose>
                         <when test="q.spatialRelation == 'COVERED_BY'">

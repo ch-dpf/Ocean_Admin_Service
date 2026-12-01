@@ -6,15 +6,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.ocean.admin.gis.entity.GisFileFormat;
 import org.ocean.admin.gis.vo.GisFileGroupVO;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
 import java.util.Arrays;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 统一格式目录、接收条件与读取参数规则；驱动探测不进入文件登记事务。 */
@@ -22,6 +21,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 @RequiredArgsConstructor
 public class FileFormatService {
+    private static final long PROBE_INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(1);
+    private static final GdalDatasetReader.DriverCapability PROBE_UNAVAILABLE =
+            new GdalDatasetReader.DriverCapability(false, "空间读取能力探测失败，请查看服务日志后重试。");
     private final GdalDatasetReader reader;
     private final EpsgService epsg;
 
@@ -30,29 +32,30 @@ public class FileFormatService {
 
     private final AtomicBoolean refreshing = new AtomicBoolean();
     private volatile Map<GisFileFormat, GdalDatasetReader.DriverCapability> capabilities = Map.of();
+    private volatile long lastProbeAt;
+    private boolean lastProbeSucceeded;
 
     /** 原生环境只在受限工作进程中检查；能力影响解析，不影响原始文件接收。 */
     @PostConstruct
     public synchronized void refreshCapabilities() {
         try {
             capabilities = Map.copyOf(reader.probeCapabilities());
+            lastProbeSucceeded = true;
         } catch (RuntimeException ex) {
-            var failed =
-                    new EnumMap<GisFileFormat, GdalDatasetReader.DriverCapability>(
-                            GisFileFormat.class);
-            String reason = "空间读取环境不可用，请检查服务配置后重试。";
-            for (GisFileFormat format : GisFileFormat.values()) {
-                failed.put(format, new GdalDatasetReader.DriverCapability(false, reason));
+            // 单次探测异常无法判定驱动缺失。首次或连续失败时才报告环境不可用。
+            if (!lastProbeSucceeded) {
+                capabilities = Map.of();
             }
-            capabilities = Map.copyOf(failed);
-            log.warn("文件格式能力探测失败，已接收文件等待读取环境恢复", ex);
+            lastProbeSucceeded = false;
+            log.warn("文件格式能力探测失败，沿用已确认的结果: 已缓存格式数={}", capabilities.size(), ex);
+        } finally {
+            lastProbeAt = System.nanoTime();
         }
     }
 
-    /** 探测可能等待原生进程，不能阻塞进度刷新和租约续期的调度线程。 */
-    @Scheduled(fixedDelay = 60000, initialDelay = 60000)
-    public void scheduleCapabilityRefresh() {
-        if (!refreshing.compareAndSet(false, true)) {
+    /** 有格式查询或读取请求时更新过期结果，原生探测在事务之外执行。 */
+    private void refreshIfDue() {
+        if (System.nanoTime() - lastProbeAt < PROBE_INTERVAL_NANOS || !refreshing.compareAndSet(false, true)) {
             return;
         }
         try {
@@ -65,22 +68,20 @@ public class FileFormatService {
                         }
                     });
         } catch (RuntimeException ex) {
+            lastProbeAt = System.nanoTime();
             refreshing.set(false);
-            log.warn("格式能力探测暂未调度，将在下一周期重试", ex);
+            log.warn("暂时无法提交格式能力探测，后续访问时重试", ex);
         }
     }
 
     public List<GisFileGroupVO.FormatCapability> listCapabilities(Long categoryId) {
+        refreshIfDue();
         var snapshot = capabilities;
         return Arrays.stream(GisFileFormat.values())
                 .filter(format -> categoryId == null || format.supportsCategory(categoryId))
                 .map(
                         format -> {
-                            var runtime =
-                                    snapshot.getOrDefault(
-                                            format,
-                                            new GdalDatasetReader.DriverCapability(
-                                                    false, "格式能力尚未就绪，请稍后重试。"));
+                            var runtime = snapshot.getOrDefault(format, PROBE_UNAVAILABLE);
                             return new GisFileGroupVO.FormatCapability(
                                     format.name(),
                                     format.categoryIds(),
@@ -106,10 +107,8 @@ public class FileFormatService {
     }
 
     public String availabilityError(GisFileFormat format) {
-        var runtime = capabilities.get(format);
-        if (runtime == null) {
-            return "格式能力尚未就绪，请稍后重试。";
-        }
+        refreshIfDue();
+        var runtime = capabilities.getOrDefault(format, PROBE_UNAVAILABLE);
         return runtime.available() ? null : runtime.reason();
     }
 

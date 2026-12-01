@@ -13,7 +13,7 @@ import org.geotools.referencing.CRS;
 import org.geotools.referencing.crs.DefaultGeographicCRS;
 import org.geotools.referencing.operation.transform.AffineTransform2D;
 import org.geotools.referencing.operation.transform.ConcatenatedTransform;
-import org.ocean.admin.gis.entity.GisFileSpatialMetadata;
+import org.ocean.admin.gis.entity.GisRasterSpatialMetadata;
 import org.ocean.admin.gis.imagery.ImageryTileOptions;
 import org.ocean.admin.gis.terrain.engine.TerrainOptions;
 import org.springframework.stereotype.Component;
@@ -30,7 +30,7 @@ public class RasterSpatialMetadataExtractor {
     private static final double WORLD_METERS = ImageryTileOptions.WEB_MERCATOR_WORLD_SPAN;
     private final ObjectMapper objectMapper;
 
-    public void extract(JsonNode description, GisFileSpatialMetadata metadata, boolean terrain)
+    public void extract(JsonNode description, GisRasterSpatialMetadata metadata, boolean terrain)
             throws Exception {
         JsonNode normalized = description.path("normalizedDataset");
         int width = normalized.path("size").path(0).asInt(0);
@@ -152,7 +152,6 @@ public class RasterSpatialMetadataExtractor {
         } else if (noData.isString()) {
             extra.put("noData", noData.asText());
         }
-        metadata.setDataKind("RASTER");
         metadata.setExtentKind("RASTER_FOOTPRINT");
         metadata.setResolutionUnit("m");
         metadata.setRasterWidth(width);
@@ -340,7 +339,7 @@ public class RasterSpatialMetadataExtractor {
     }
 
     private void calculateImageryZoom(
-            GisFileSpatialMetadata metadata, Resolution resolution, NominalResolution nominal) {
+            GisRasterSpatialMetadata metadata, Resolution resolution, NominalResolution nominal) {
         double representativeSpacing = Math.max(resolution.x, resolution.y);
         double spacing =
                 nominal == null ? representativeSpacing : Math.max(nominal.x(), nominal.y());
@@ -375,7 +374,7 @@ public class RasterSpatialMetadataExtractor {
     }
 
     private void calculateTerrainZoom(
-            GisFileSpatialMetadata metadata,
+            GisRasterSpatialMetadata metadata,
             CoordinateReferenceSystem source,
             int width,
             double sourceWidth,

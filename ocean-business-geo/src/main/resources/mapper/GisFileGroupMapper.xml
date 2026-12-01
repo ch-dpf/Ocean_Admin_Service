@@ -56,7 +56,7 @@
             update_time=CURRENT_TIMESTAMP WHERE id=#{group.id} AND deleted=0
     </update>
     <delete id="clearEntryMetadata">
-        DELETE FROM ocean_gis.gis_file_spatial_metadata WHERE file_meta_id=#{id}
+        DELETE FROM ocean_gis.gis_raster_spatial_metadata WHERE file_meta_id=#{id}
     </delete>
     <delete id="physicallyDelete">
         DELETE FROM ocean_gis.gis_file_group WHERE id=#{id} AND deleted=0

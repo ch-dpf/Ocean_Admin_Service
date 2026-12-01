@@ -14,7 +14,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
-import java.math.BigInteger;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -339,7 +338,7 @@ public class RealtimeProgressService {
                             Overall.of(percent),
                             stage,
                             List.copyOf(metrics.values()),
-                            old.activeFiles(),
+                            old.activeItems(),
                             summary,
                             old.resource(),
                             old.error(),
@@ -455,7 +454,7 @@ public class RealtimeProgressService {
                     } else {
                         pending.active.put(
                                 fileKey,
-                                new FileWork(fileKey, fileName, stage, TaskStatus.RUNNING, 0));
+                                new ProgressItem(fileKey, ItemKind.FILE, fileName, stage, TaskStatus.RUNNING, 0));
                         if (stage.unit() == ProgressUnit.BYTE
                                 && ("VERIFYING".equals(stage.code())
                                         || "VERIFYING_SOURCES".equals(stage.code()))) {
@@ -465,17 +464,22 @@ public class RealtimeProgressService {
                 });
     }
 
-    /** 登记记录可确认落盘文件已经完整计算过摘要。 */
-    public void confirmVerifiedUpload(String id, Map<String, Long> offsets) {
-        if (offsets.isEmpty()) {
-            return;
-        }
-        offerIngestion(
-                id,
-                pending ->
-                        offsets.forEach(
-                                (key, value) ->
-                                        pending.verifiedOffsets.merge(key, value, Math::max)));
+    /** 文件组的阶段可以按不同单位计量，任务版本随领取变化。 */
+    public void reportIngestionGroup(String id, String jobId, String title, ProgressStage stage, long runVersion) {
+        offerIngestion(id, pending -> {
+            if (stage == null) {
+                pending.active.put(jobId, null);
+            } else {
+                pending.active.put(
+                        jobId,
+                        new ProgressItem(jobId, ItemKind.FILE_GROUP, title, stage, TaskStatus.RUNNING, runVersion));
+            }
+        });
+    }
+
+    /** 按成员已读取的绝对偏移汇总校验字节，重试同一成员时取最大值。 */
+    public void observeVerifiedUpload(String id, String fileKey, long offset) {
+        offerIngestion(id, pending -> pending.verifiedOffsets.merge(fileKey, offset, Math::max));
     }
 
     public void sealIngestion(String id, String error, ProgressUpdate... updates) {
@@ -588,15 +592,15 @@ public class RealtimeProgressService {
         for (Metric metric : old.metrics()) {
             metrics.put(metric.code(), metric);
         }
-        Map<String, FileWork> active = new LinkedHashMap<>();
-        old.activeFiles().forEach(work -> active.put(work.fileId(), work));
+        Map<String, ProgressItem> active = new LinkedHashMap<>();
+        old.activeItems().forEach(work -> active.put(work.itemId(), work));
         ProgressStage stage = old.stage();
         ProgressSummary summary = old.summary();
         for (ProgressUpdate update : pending.updates.values()) {
             if (update instanceof ProgressUpdate.StageChanged value) {
                 stage = normalizeStage(value.stage());
             } else if (update instanceof ProgressUpdate.SummaryChanged value) {
-                summary = value.summary();
+                summary = laterIngestionSummary(summary, value.summary());
             } else if (update instanceof ProgressUpdate.MetricChanged value) {
                 metrics.merge(
                         value.metric().code(),
@@ -609,7 +613,8 @@ public class RealtimeProgressService {
                     if (work == null) {
                         active.remove(key);
                     } else {
-                        active.put(key, work);
+                        active.merge(key, work, (previous, incoming) ->
+                                previous.runVersion() > incoming.runVersion() ? previous : incoming);
                     }
                 });
         ErrorInfo error = old.error();
@@ -619,7 +624,7 @@ public class RealtimeProgressService {
                 error =
                         new ErrorInfo(
                                 "INGESTION_FAILED",
-                                pending.error == null ? "部分或全部文件登记失败" : pending.error);
+                                pending.error == null ? "部分或全部文件组处理失败" : pending.error);
             }
             status =
                     summary.failed() == 0 && error == null
@@ -631,9 +636,9 @@ public class RealtimeProgressService {
                     ProgressStage.indeterminate(
                             status.name(),
                             switch (status) {
-                                case COMPLETED -> "文件登记完成";
-                                case PARTIAL_FAILED -> "部分文件登记失败";
-                                default -> "文件登记失败";
+                                case COMPLETED -> "文件组接入完成";
+                                case PARTIAL_FAILED -> "部分文件组接入失败";
+                                default -> "文件组接入失败";
                             });
             active.clear();
         }
@@ -645,9 +650,6 @@ public class RealtimeProgressService {
         Long verificationTotal = verification == null ? null : verification.total();
         long verified =
                 Math.max(pending.verifiedBytes, verification == null ? 0 : verification.value());
-        if (pending.sealed && upload && total != null) {
-            verified = Math.max(verified, total - metricValue(metrics, "INPUT_FAILED_BYTES"));
-        }
         if (verificationTotal != null) {
             verified = Math.min(verified, verificationTotal);
         }
@@ -662,48 +664,22 @@ public class RealtimeProgressService {
                             ProgressUnit.BYTE));
         }
         Integer percent = null;
-        if (total != null && total > 0 && verificationTotal != null) {
-            long primaryCompleted =
-                    upload
-                            ? source.value()
-                            : metricValue(metrics, "REGISTERED_BYTES")
-                                    + metricValue(metrics, "SKIPPED_BYTES")
-                                    + metricValue(metrics, "INPUT_FAILED_BYTES");
-            if (!pending.sealed && primaryCompleted == total) {
-                stage =
-                        ProgressStage.indeterminate(
-                                "INGESTING", upload ? "文件已接收，正在核对登记" : "扫描登记结束，正在核对文件组");
+        if (summary.unit() == ProgressUnit.FILE_GROUP && summary.total() > 0) {
+            percent = (int) (summary.processed() * 100 / summary.total());
+            if (!pending.sealed) {
+                stage = ProgressStage.indeterminate("INGESTING", "正在处理文件组");
             }
-            long skippedVerification =
-                    Math.min(
-                            verificationTotal - verified,
-                            metricValue(metrics, "VERIFICATION_SKIPPED_BYTES"));
-            BigInteger planned =
-                    BigInteger.valueOf(total).add(BigInteger.valueOf(verificationTotal));
-            BigInteger completed =
-                    BigInteger.valueOf(primaryCompleted)
-                            .add(BigInteger.valueOf(verified + skippedVerification));
-            if (pending.sealed || completed.compareTo(planned) < 0) {
-                percent =
-                        completed.multiply(BigInteger.valueOf(100)).divide(planned).intValueExact();
-                if (planned.bitLength() <= Long.SIZE - 1) {
-                    stage =
-                            ProgressStage.determinate(
-                                    stage.code(),
-                                    stage.message(),
-                                    completed.longValueExact(),
-                                    planned.longValueExact(),
-                                    ProgressUnit.BYTE);
-                }
-            }
+        } else if (!pending.sealed && upload && total != null && total > 0 && source != null) {
+            stage = ProgressStage.determinate(
+                    "UPLOADING", "正在接收文件", Math.min(source.value(), total), total, ProgressUnit.BYTE);
         }
         List<Metric> currentMetrics = List.copyOf(metrics.values());
-        List<FileWork> currentWork = List.copyOf(active.values());
+        List<ProgressItem> currentWork = List.copyOf(active.values());
         if (status == old.status()
                 && stage.equals(old.stage())
                 && summary.equals(old.summary())
                 && currentMetrics.equals(old.metrics())
-                && currentWork.equals(old.activeFiles())
+                && currentWork.equals(old.activeItems())
                 && Objects.equals(percent, old.overall().percent())
                 && Objects.equals(error, old.error())) {
             return old;
@@ -736,9 +712,12 @@ public class RealtimeProgressService {
         return new Metric(incoming.code(), incoming.name(), value, total, incoming.unit());
     }
 
-    private static long metricValue(Map<String, Metric> metrics, String code) {
-        Metric metric = metrics.get(code);
-        return metric == null ? 0L : metric.value();
+    /** 多个文件组可能同时结束，完成量较早的汇总不能覆盖较晚的汇总。 */
+    private static ProgressSummary laterIngestionSummary(ProgressSummary previous, ProgressSummary incoming) {
+        if (incoming.unit() != previous.unit()) {
+            return previous.unit() == ProgressUnit.FILE_GROUP ? previous : incoming;
+        }
+        return previous.processed() > incoming.processed() ? previous : incoming;
     }
 
     private record IngestionStart(String type, String title, Long dataSetId, long fileCount) {}
@@ -748,7 +727,7 @@ public class RealtimeProgressService {
     private static final class PendingIngestion {
         final long createdAt = System.nanoTime();
         final Map<String, ProgressUpdate> updates = new LinkedHashMap<>();
-        final Map<String, FileWork> active = new LinkedHashMap<>();
+        final Map<String, ProgressItem> active = new LinkedHashMap<>();
         final Map<String, Long> verifiedOffsets = new LinkedHashMap<>();
         long verifiedBytes;
         IngestionStart start;
@@ -766,6 +745,11 @@ public class RealtimeProgressService {
                                         laterIngestionMetric(
                                                 ((ProgressUpdate.MetricChanged) old).metric(),
                                                 metric.metric())));
+            } else if (update instanceof ProgressUpdate.SummaryChanged next) {
+                updates.merge(update.getClass().getName(), update,
+                        (old, ignored) -> new ProgressUpdate.SummaryChanged(
+                                laterIngestionSummary(
+                                        ((ProgressUpdate.SummaryChanged) old).summary(), next.summary())));
             } else {
                 updates.put(update.getClass().getName(), update);
             }

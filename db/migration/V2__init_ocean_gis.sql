@@ -299,18 +299,19 @@ COMMENT ON COLUMN ocean_gis.gis_file_meta.metadata_status IS '元数据提取状
 COMMENT ON COLUMN ocean_gis.gis_file_meta.metadata_version IS '领取或重新提取时递增，阻止过期任务提交';
 COMMENT ON COLUMN ocean_gis.gis_file_meta.metadata_lease_expires_at IS '解析执行或工作区扫描等待租约到期时间；扫描中断后等待文件转为失败';
 
-CREATE TABLE ocean_gis.gis_file_spatial_metadata (
+CREATE TABLE ocean_gis.gis_raster_spatial_metadata (
     id                      BIGINT PRIMARY KEY,
     file_meta_id            BIGINT NOT NULL REFERENCES ocean_gis.gis_file_meta(id) ON DELETE CASCADE,
+    file_group_id           BIGINT NOT NULL REFERENCES ocean_gis.gis_file_group(id) ON DELETE CASCADE,
+    input_revision          BIGINT NOT NULL CHECK (input_revision > 0),
     layer_key               VARCHAR(255) NOT NULL,
     layer_name              VARCHAR(255),
-    data_kind               VARCHAR(16) NOT NULL CHECK (data_kind IN ('RASTER', 'VECTOR')),
     source_crs_code         VARCHAR(100),
     source_crs_wkt          TEXT,
     source_unit             VARCHAR(100),
     source_extent           JSONB NOT NULL,
     geographic_extent       public.geometry(Geometry,4326),
-    extent_kind             VARCHAR(32) NOT NULL CHECK (extent_kind IN ('RASTER_FOOTPRINT', 'VECTOR_ENVELOPE')),
+    extent_kind             VARCHAR(32) NOT NULL CHECK (extent_kind = 'RASTER_FOOTPRINT'),
     raster_width            INTEGER CHECK (raster_width > 0),
     raster_height           INTEGER CHECK (raster_height > 0),
     band_count              INTEGER CHECK (band_count > 0),
@@ -323,29 +324,75 @@ CREATE TABLE ocean_gis.gis_file_spatial_metadata (
     recommended_max_zoom    INTEGER CHECK (recommended_max_zoom BETWEEN 0 AND 22),
     calculation_details     JSONB NOT NULL DEFAULT '{}'::jsonb,
     extra_metadata          JSONB NOT NULL DEFAULT '{}'::jsonb,
-    CONSTRAINT uk_gis_file_spatial_metadata_layer UNIQUE (file_meta_id, layer_key),
-    CONSTRAINT ck_gis_file_spatial_metadata_geometry
+    CONSTRAINT uk_gis_raster_spatial_metadata_layer UNIQUE (file_group_id, input_revision, layer_key),
+    CONSTRAINT ck_gis_raster_spatial_metadata_geometry
         CHECK (geographic_extent IS NULL OR (NOT public.ST_IsEmpty(geographic_extent) AND public.ST_IsValid(geographic_extent))),
-    CONSTRAINT ck_gis_file_spatial_metadata_zoom
+    CONSTRAINT ck_gis_raster_spatial_metadata_zoom
         CHECK (recommended_max_zoom IS NULL OR (tile_matrix_set_id IS NOT NULL AND tile_width IS NOT NULL AND tile_height IS NOT NULL))
 );
 
-CREATE INDEX idx_gis_file_spatial_metadata_extent ON ocean_gis.gis_file_spatial_metadata USING GIST (geographic_extent);
-CREATE INDEX idx_gis_file_spatial_metadata_zoom ON ocean_gis.gis_file_spatial_metadata (tile_matrix_set_id, recommended_max_zoom);
-COMMENT ON TABLE ocean_gis.gis_file_spatial_metadata IS '文件各图层的源空间参考、统一检索范围及推荐层级';
-COMMENT ON COLUMN ocean_gis.gis_file_spatial_metadata.geographic_extent IS 'EPSG:4326 经度/纬度范围；空集合或无有效像元时为空，矢量包围范围不代表精确要素覆盖区';
-COMMENT ON COLUMN ocean_gis.gis_file_spatial_metadata.source_crs_wkt IS '源空间参考；无几何的属性集合可为空';
-COMMENT ON COLUMN ocean_gis.gis_file_spatial_metadata.recommended_max_zoom IS '按源分辨率估算的推荐层级，不代表成果实际层级';
+CREATE INDEX idx_gis_raster_spatial_metadata_file ON ocean_gis.gis_raster_spatial_metadata (file_meta_id);
+CREATE INDEX idx_gis_raster_spatial_metadata_extent ON ocean_gis.gis_raster_spatial_metadata USING GIST (geographic_extent);
+CREATE INDEX idx_gis_raster_spatial_metadata_zoom ON ocean_gis.gis_raster_spatial_metadata (tile_matrix_set_id, recommended_max_zoom);
+COMMENT ON TABLE ocean_gis.gis_raster_spatial_metadata IS '当前文件组修订的栅格集合空间信息与推荐层级';
+COMMENT ON COLUMN ocean_gis.gis_raster_spatial_metadata.geographic_extent IS 'EPSG:4326 经度/纬度范围';
+COMMENT ON COLUMN ocean_gis.gis_raster_spatial_metadata.recommended_max_zoom IS '按源分辨率估算的推荐层级，不代表成果实际层级';
 
 -- =========================================================
 -- GIS 文件操作逐文件明细
 -- =========================================================
+
+CREATE TABLE ocean_gis.gis_ingestion_batch (
+    id VARCHAR(120) PRIMARY KEY,
+    data_set_id BIGINT NOT NULL REFERENCES ocean_gis.gis_data_set(id) ON DELETE CASCADE,
+    category_id BIGINT NOT NULL,
+    type VARCHAR(32) NOT NULL CHECK (type IN ('GIS_UPLOAD','GIS_WORKSPACE_IMPORT')),
+    title VARCHAR(300) NOT NULL,
+    operator_id BIGINT,
+    workspace_request TEXT,
+    scan_token VARCHAR(36),
+    scan_lease_until TIMESTAMP,
+    input_error VARCHAR(1000),
+    skipped_count INTEGER NOT NULL DEFAULT 0 CHECK (skipped_count >= 0),
+    create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sealed_at TIMESTAMP
+);
+CREATE INDEX idx_gis_ingestion_batch_workspace ON ocean_gis.gis_ingestion_batch(create_time)
+    WHERE workspace_request IS NOT NULL AND sealed_at IS NULL;
+COMMENT ON TABLE ocean_gis.gis_ingestion_batch IS '数据接入来源及封存状态，执行结果以文件组任务汇总';
+
+CREATE TABLE ocean_gis.gis_ingestion_job (
+    id BIGINT PRIMARY KEY,
+    batch_id VARCHAR(120) NOT NULL REFERENCES ocean_gis.gis_ingestion_batch(id) ON DELETE CASCADE,
+    category_id BIGINT NOT NULL,
+    group_key VARCHAR(64) NOT NULL,
+    group_name VARCHAR(255) NOT NULL,
+    member_manifest TEXT NOT NULL,
+    registered_files TEXT,
+    file_group_id BIGINT REFERENCES ocean_gis.gis_file_group(id) ON DELETE SET NULL,
+    input_revision BIGINT CHECK (input_revision IS NULL OR input_revision >= 0),
+    status VARCHAR(16) NOT NULL CHECK (status IN ('QUEUED','RUNNING','COMPLETED','SKIPPED','FAILED')),
+    stage VARCHAR(48) NOT NULL,
+    error_message VARCHAR(1000),
+    claim_version BIGINT NOT NULL DEFAULT 0 CHECK (claim_version >= 0),
+    available_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    lease_expires_at TIMESTAMP,
+    UNIQUE (batch_id,group_key),
+    CHECK ((status='RUNNING') = (lease_expires_at IS NOT NULL))
+);
+CREATE INDEX idx_gis_ingestion_job_dispatch ON ocean_gis.gis_ingestion_job(category_id,id)
+    WHERE status IN ('QUEUED','RUNNING');
+CREATE INDEX idx_gis_ingestion_job_group ON ocean_gis.gis_ingestion_job(file_group_id,input_revision)
+    WHERE file_group_id IS NOT NULL AND status IN ('QUEUED','RUNNING');
+COMMENT ON TABLE ocean_gis.gis_ingestion_job IS '文件组确定输入、执行租约及最后一次持久化阶段';
 
 -- 原始快照、工作包与发布快照分别拥有独立的存储生命周期。
 CREATE TABLE ocean_gis.gis_vector_resource (
     id BIGINT PRIMARY KEY,
     data_set_id BIGINT REFERENCES ocean_gis.gis_data_set(id) ON DELETE SET NULL,
     source_file_id BIGINT REFERENCES ocean_gis.gis_file_meta(id) ON DELETE SET NULL,
+    file_group_id BIGINT REFERENCES ocean_gis.gis_file_group(id) ON DELETE SET NULL,
+    input_revision BIGINT CHECK (input_revision > 0),
     resource_kind VARCHAR(20) NOT NULL CHECK (resource_kind IN ('SOURCE','WORKING','PUBLICATION')),
     storage_type VARCHAR(20) NOT NULL CHECK (storage_type IN ('GPKG','POSTGIS')),
     storage_key VARCHAR(200),
@@ -358,7 +405,7 @@ CREATE TABLE ocean_gis.gis_vector_resource (
     CHECK (status='RETIRED' OR storage_type = 'POSTGIS' OR
         (storage_key IS NOT NULL AND (resource_kind='WORKING' OR checksum IS NOT NULL)))
 );
-CREATE UNIQUE INDEX uk_vector_source_snapshot ON ocean_gis.gis_vector_resource(source_file_id)
+CREATE UNIQUE INDEX uk_vector_source_snapshot ON ocean_gis.gis_vector_resource(file_group_id,input_revision)
     WHERE resource_kind='SOURCE' AND status='READY';
 CREATE INDEX idx_vector_resource_dataset ON ocean_gis.gis_vector_resource(data_set_id,resource_kind,status);
 
@@ -396,15 +443,24 @@ CREATE TRIGGER trg_vector_dataset_change AFTER UPDATE OF data_revision
 
 CREATE TABLE ocean_gis.gis_vector_source_layer (
     id BIGINT PRIMARY KEY,
-    resource_id BIGINT NOT NULL REFERENCES ocean_gis.gis_vector_resource(id),
+    file_group_id BIGINT REFERENCES ocean_gis.gis_file_group(id) ON DELETE SET NULL,
+    input_revision BIGINT NOT NULL CHECK (input_revision > 0),
+    resource_id BIGINT REFERENCES ocean_gis.gis_vector_resource(id),
     layer_key VARCHAR(255) NOT NULL,
     layer_name TEXT NOT NULL,
-    table_name VARCHAR(100) NOT NULL,
-    feature_count BIGINT NOT NULL CHECK (feature_count >= 0),
+    table_name VARCHAR(100),
+    feature_count BIGINT CHECK (feature_count >= 0),
     source_crs TEXT,
+    source_extent JSONB,
+    geographic_extent public.geometry(Geometry,4326),
     schema_definition JSONB NOT NULL,
-    UNIQUE(resource_id,layer_key)
+    UNIQUE(file_group_id,input_revision,layer_key),
+    CHECK ((resource_id IS NULL) = (table_name IS NULL)),
+    CHECK (geographic_extent IS NULL OR
+        (NOT public.ST_IsEmpty(geographic_extent) AND public.ST_IsValid(geographic_extent)))
 );
+CREATE INDEX idx_gis_vector_source_layer_extent
+ON ocean_gis.gis_vector_source_layer USING GIST (geographic_extent);
 
 CREATE TABLE ocean_gis.gis_vector_style_scheme (
     id BIGINT PRIMARY KEY,

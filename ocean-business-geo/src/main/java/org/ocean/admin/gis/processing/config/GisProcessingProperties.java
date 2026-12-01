@@ -52,5 +52,5 @@ public class GisProcessingProperties {
     @Min(1024)
     private int gdalMaxMetadataBytes = 16777216;
     @Positive
-    private long gdalMaxOutputBytes = 107374182400L;
+    private long gdalMaxOutputBytes = 214748364800L;
 }

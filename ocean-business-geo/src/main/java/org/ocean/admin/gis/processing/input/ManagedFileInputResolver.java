@@ -150,7 +150,7 @@ public class ManagedFileInputResolver implements GisProcessingInputResolver {
                         .stream()
                         .collect(
                                 java.util.stream.Collectors.groupingBy(
-                                        org.ocean.admin.gis.entity.GisFileSpatialMetadata
+                                        org.ocean.admin.gis.entity.GisRasterSpatialMetadata
                                                 ::getFileMetaId));
         Map<Long, GisDataSet> dataSets = new LinkedHashMap<>();
         for (int i = 0; i < snapshots.size(); i++) {
@@ -188,7 +188,7 @@ public class ManagedFileInputResolver implements GisProcessingInputResolver {
             }
             if (selectedKeys != null
                     && !layers.stream()
-                            .map(org.ocean.admin.gis.entity.GisFileSpatialMetadata::getLayerKey)
+                            .map(org.ocean.admin.gis.entity.GisRasterSpatialMetadata::getLayerKey)
                             .collect(java.util.stream.Collectors.toSet())
                             .containsAll(selectedKeys)) {
                 throw new IllegalArgumentException("文件组不包含所选栅格集合: " + group.getId());
