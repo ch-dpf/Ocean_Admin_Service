@@ -1,5 +1,11 @@
 package org.ocean.admin.gis.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 
 import lombok.RequiredArgsConstructor;
@@ -24,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** 登录后按文件组读取预览，图像与要素请求绑定来源修订。 */
+@Tag(name = "文件组预览", description = "登录后查看原始文件的预览信息、矢量要素和栅格图像")
 @RestController
 @RequestMapping("/api/gis/previews/groups/{groupId}")
 @RequiredArgsConstructor
@@ -31,7 +38,12 @@ public class FilePreviewController {
     private final FilePreviewService previews;
 
     @GetMapping
-    public ResponseEntity<?> describe(@PathVariable Long groupId, HttpServletRequest request)
+    @Operation(
+            summary = "查询文件组预览信息",
+            description = "返回文件名称、格式、预览集合及其标识，以及后续预览请求所需的来源修订标识。")
+    public ResponseEntity<?> describe(
+            @Parameter(description = "文件组 ID") @PathVariable Long groupId,
+            HttpServletRequest request)
             throws IOException {
         return ResponseEntity.ok()
                 .header("Cache-Control", "private, no-store")
@@ -39,12 +51,16 @@ public class FilePreviewController {
     }
 
     @GetMapping("/features")
+    @Operation(
+            summary = "分页预览原始矢量要素",
+            description = "从指定集合的原始快照读取要素。来源修订已变化时，请重新查询预览信息。")
     public ResponseEntity<?> features(
-            @PathVariable Long groupId,
-            @RequestParam String revision,
-            @RequestParam String layerKey,
+            @Parameter(description = "文件组 ID") @PathVariable Long groupId,
+            @Parameter(description = "预览信息返回的来源修订标识") @RequestParam String revision,
+            @Parameter(description = "预览信息返回的矢量集合标识") @RequestParam String layerKey,
+            @Parameter(description = "分页游标，首次传 0，后续传上一页返回的 nextAfter")
             @RequestParam(defaultValue = "0") long after,
-            @RequestParam(defaultValue = "50") int limit,
+            @Parameter(description = "每页要素数量，范围为 1 至 50") @RequestParam(defaultValue = "50") int limit,
             HttpServletRequest request)
             throws IOException {
         return ResponseEntity.ok()
@@ -61,9 +77,24 @@ public class FilePreviewController {
     }
 
     @GetMapping("/image")
+    @Operation(summary = "获取栅格预览图像", description = "返回指定栅格集合的预览图像，响应格式为 PNG、JPEG 或 GIF。")
+    @Parameters({
+        @Parameter(name = "revision", in = ParameterIn.QUERY, required = true,
+                schema = @Schema(type = "string"), description = "预览信息返回的来源修订标识"),
+        @Parameter(name = "layerKey", in = ParameterIn.QUERY, required = true,
+                schema = @Schema(type = "string"), description = "预览信息返回的栅格集合标识"),
+        @Parameter(name = "band", in = ParameterIn.QUERY,
+                schema = @Schema(type = "integer"), description = "可渲染的波段编号，省略时使用默认显示方式"),
+        @Parameter(name = "width", in = ParameterIn.QUERY,
+                schema = @Schema(type = "integer", minimum = "1", maximum = "2048", defaultValue = "1600"),
+                description = "渲染宽度，单位为像素"),
+        @Parameter(name = "height", in = ParameterIn.QUERY,
+                schema = @Schema(type = "integer", minimum = "1", maximum = "2048", defaultValue = "1200"),
+                description = "渲染高度，单位为像素")
+    })
     public ResponseEntity<byte[]> image(
-            @PathVariable Long groupId,
-            @RequestParam Map<String, String> parameters,
+            @Parameter(description = "文件组 ID") @PathVariable Long groupId,
+            @Parameter(hidden = true) @RequestParam Map<String, String> parameters,
             HttpServletRequest request)
             throws IOException {
         var image =
@@ -82,11 +113,46 @@ public class FilePreviewController {
                 .body(image.bytes());
     }
 
-    /** 内部WMS仅提供1.3.0，固定单个来源集合，仅返回PNG图像。 */
     @GetMapping("/wms")
+    @Operation(
+            summary = "通过 WMS 预览栅格地图",
+            description = "支持 WMS 1.3.0。GetCapabilities 返回 XML 服务能力文档，GetMap 返回单个栅格集合的 PNG 地图。")
+    @Parameters({
+        @Parameter(name = "SERVICE", in = ParameterIn.QUERY, required = true,
+                schema = @Schema(type = "string"), description = "服务类型，填写 WMS"),
+        @Parameter(name = "VERSION", in = ParameterIn.QUERY,
+                schema = @Schema(type = "string", defaultValue = "1.3.0"), description = "协议版本，仅支持 1.3.0"),
+        @Parameter(name = "REQUEST", in = ParameterIn.QUERY, required = true,
+                schema = @Schema(type = "string"), description = "操作名称，填写 GetCapabilities 或 GetMap"),
+        @Parameter(name = "REVISION", in = ParameterIn.QUERY,
+                schema = @Schema(type = "string"), description = "来源修订标识，从预览信息获取，GetMap 必填"),
+        @Parameter(name = "LAYERS", in = ParameterIn.QUERY,
+                schema = @Schema(type = "string"), description = "单个可用于地图预览的栅格集合标识，GetMap 必填"),
+        @Parameter(name = "CRS", in = ParameterIn.QUERY,
+                schema = @Schema(type = "string"), description = "坐标参考系，支持 EPSG:4326、EPSG:3857 和 CRS:84，GetMap 必填"),
+        @Parameter(name = "BBOX", in = ParameterIn.QUERY, schema = @Schema(type = "string"),
+                description = "地图边界，格式为第一轴最小值、第二轴最小值、第一轴最大值、第二轴最大值，以逗号分隔。"
+                        + "EPSG:4326 的第一轴为纬度，第二轴为经度。GetMap 必填。"),
+        @Parameter(name = "WIDTH", in = ParameterIn.QUERY,
+                schema = @Schema(type = "integer", minimum = "1", maximum = "2048"),
+                description = "地图宽度，单位为像素，GetMap 必填"),
+        @Parameter(name = "HEIGHT", in = ParameterIn.QUERY,
+                schema = @Schema(type = "integer", minimum = "1", maximum = "2048"),
+                description = "地图高度，单位为像素，GetMap 必填"),
+        @Parameter(name = "FORMAT", in = ParameterIn.QUERY,
+                schema = @Schema(type = "string", defaultValue = "image/png"), description = "地图图像格式，仅支持 image/png"),
+        @Parameter(name = "STYLES", in = ParameterIn.QUERY,
+                schema = @Schema(type = "string"), description = "地图样式，留空以使用默认样式"),
+        @Parameter(name = "BAND", in = ParameterIn.QUERY,
+                schema = @Schema(type = "integer"), description = "可渲染的波段编号，省略时使用默认显示方式"),
+        @Parameter(name = "TRANSPARENT", in = ParameterIn.QUERY,
+                schema = @Schema(type = "string", defaultValue = "FALSE"), description = "是否使用透明背景，填写 TRUE 或 FALSE"),
+        @Parameter(name = "BGCOLOR", in = ParameterIn.QUERY,
+                schema = @Schema(type = "string", defaultValue = "0xFFFFFF"), description = "不透明背景的颜色，格式为 0xRRGGBB")
+    })
     public ResponseEntity<?> wms(
-            @PathVariable Long groupId,
-            @RequestParam Map<String, String> input,
+            @Parameter(description = "文件组 ID") @PathVariable Long groupId,
+            @Parameter(hidden = true) @RequestParam Map<String, String> input,
             HttpServletRequest request)
             throws IOException {
         Map<String, String> parameters = new LinkedHashMap<>();
